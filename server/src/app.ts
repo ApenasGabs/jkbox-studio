@@ -813,8 +813,23 @@ export const createApp = ({
   // --- Frontend (SPA) -----------------------------------------------------
   const indexHtml = path.join(config.webDir, 'index.html');
   if (fs.existsSync(indexHtml)) {
-    app.use(express.static(config.webDir, { index: false, maxAge: '1h' }));
-    app.get(/^(?!\/api\/|\/ws).*/, (_req, res) => res.sendFile(indexHtml));
+    app.use(
+      express.static(config.webDir, {
+        index: false,
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (base === 'sw.js') {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Service-Worker-Allowed', '/');
+          } else if (base === 'manifest.webmanifest') {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
+    app.get(/^(?!\/api\/|\/ws).*/, (_req, res) => res.sendFile('index.html', { root: config.webDir }));
   }
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

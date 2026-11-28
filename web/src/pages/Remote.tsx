@@ -41,6 +41,7 @@ import {
   STANDALONE_KIOSK_RETURN_HREF,
   STANDALONE_KIOSK_RETURN_LABEL,
 } from '../lib/kioskGuestMode';
+import { usePwaAccessSync } from '../lib/pwa';
 import { formatSpotifyOutputBadge } from '../lib/spotifyConnect';
 import { useQueueRetryActions } from '../lib/queueRetry';
 import {
@@ -100,6 +101,7 @@ export interface RemoteProps {
   initialDownloads?: Record<string, DownloadInfo>;
   initialConfig?: AppConfig | null;
   initialHostVerified?: boolean;
+  initialHostPanelOpen?: boolean;
   clientId?: string;
 }
 
@@ -119,6 +121,7 @@ export const Remote = ({
   initialDownloads,
   initialConfig = null,
   initialHostVerified = false,
+  initialHostPanelOpen = false,
   clientId: clientIdOverride,
 }: RemoteProps = {}) => {
   const {
@@ -166,7 +169,7 @@ export const Remote = ({
   const [importError, setImportError] = useState<PlaylistImportErrorInfo | null>(null);
   const [hostVerified, setHostVerified] = useState(initialHostVerified);
   const [hostPinOpen, setHostPinOpen] = useState(false);
-  const [hostPanelOpen, setHostPanelOpen] = useState(false);
+  const [hostPanelOpen, setHostPanelOpen] = useState(initialHostPanelOpen);
   const [spotifyVolume, setSpotifyVolume] = useState(80);
   const [pinInput, setPinInput] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
@@ -191,6 +194,7 @@ export const Remote = ({
     lyricsOffset,
   );
   const canEditMetadata = resolveEffectiveRemoteRole(config, hostVerified, embedded) === 'host';
+  usePwaAccessSync({ hasHostAccess: canEditMetadata, embedded });
   const spotifyBadge = formatSpotifyOutputBadge(playbackOutput);
   const detectedPlaylist = detectPlaylistLink(query);
 
@@ -525,15 +529,17 @@ export const Remote = ({
             {canEditMetadata && (
               <button
                 type="button"
+                data-remote-settings-btn="true"
+                aria-label="Abrir configurações do Controlador Principal"
                 onClick={() => setHostPanelOpen(true)}
-                title="Painel do Controlador Principal: Player & TV, Auto-DJ, Spotify, Acervo & Rede"
+                title="Configurações do Controlador Principal: Instalar app, Player & TV, Auto-DJ, Spotify, Acervo & Rede"
                 className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
                   spotifyBadge
                     ? 'border-green-400/50 bg-green-500/20 text-green-200 hover:bg-green-500/30'
                     : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15'
                 }`}
               >
-                {spotifyBadge ? '🔊 Spotify Connect' : '🎛 Controles'}
+                {spotifyBadge ? '⚙︎ Config · Spotify' : '⚙︎ Configurações'}
               </button>
             )}
             {!embedded && config?.hostPinRequired && (

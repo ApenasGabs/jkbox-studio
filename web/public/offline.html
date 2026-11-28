@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0b12" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <title>Sem conexão · jkbox-studio</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1.5rem;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: radial-gradient(circle at 30% 20%, #1d1836 0%, #0b0b12 70%);
+        color: #f4f4f5;
+      }
+      .card {
+        width: 100%;
+        max-width: 24rem;
+        padding: 1.75rem 1.5rem;
+        border-radius: 1.5rem;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(21, 21, 34, 0.9);
+        text-align: center;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      }
+      .brand {
+        font-size: 1.35rem;
+        font-weight: 900;
+        letter-spacing: -0.02em;
+        margin-bottom: 0.75rem;
+      }
+      .brand span {
+        color: #a855f7;
+      }
+      h1 {
+        margin: 0 0 0.5rem;
+        font-size: 1.125rem;
+        font-weight: 700;
+      }
+      p {
+        margin: 0 0 1.25rem;
+        font-size: 0.875rem;
+        line-height: 1.5;
+        color: #a1a1aa;
+      }
+      .actions {
+        display: flex;
+        flex-direction: column;
+        gap: 0.625rem;
+      }
+      button,
+      a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        padding: 0.75rem 1rem;
+        border-radius: 0.875rem;
+        font-size: 0.875rem;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        border: 0;
+      }
+      button {
+        background: #a855f7;
+        color: #ffffff;
+      }
+      a {
+        background: rgba(255, 255, 255, 0.08);
+        color: #e4e4e7;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="brand">jkbox<span>studio</span></div>
+      <h1>Sem conexão com a Jukebox</h1>
+      <p>Verifique se o seu celular está conectado à mesma rede da Jukebox ou se o servidor está ativo.</p>
+      <div class="actions">
+        <button type="button" onclick="window.location.reload()">Tentar reconectar</button>
+        <a href="/remote">Abrir Controlador Remoto</a>
+      </div>
+    </main>
+  </body>
+</html>

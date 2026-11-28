@@ -7,6 +7,7 @@ import { DiscoveryModal, type DiscoveryRequestContext } from '../components/Disc
 import { GenreBadges } from '../components/GenreBadges';
 import { LyricsView } from '../components/LyricsView';
 import { MdnsHostnamePanel } from '../components/MdnsHostnamePanel';
+import { PwaInstallPanel } from '../components/PwaInstallPanel';
 import { SystemUpdatePanel } from '../components/SystemUpdatePanel';
 import { PlaylistManagerPanel } from '../components/PlaylistManagerPanel';
 import { QrAccessCard } from '../components/QrAccessCard';
@@ -47,6 +48,7 @@ import {
 } from '../lib/format';
 import { computeStageLayoutFlags, type StageMode } from '../lib/immersiveStage';
 import { interpolatePlaybackSec } from '../lib/lrc';
+import { usePwaAccessSync } from '../lib/pwa';
 import { activateFocusedElement, findNextSpatialCandidate, getFocusableElements } from '../lib/spatialNav';
 import { formatSpotifyOutputBadge, formatSpotifyVideoSyncBadge } from '../lib/spotifyConnect';
 import { clampVideoSeekSec, planSpotifyVideoSync } from '../lib/videoSync';
@@ -171,6 +173,7 @@ export function Kiosk() {
   const [videoFailedQueueId, setVideoFailedQueueId] = useState<number | null>(null);
   const [embedSrc, setEmbedSrc] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [kioskHostAuthorized, setKioskHostAuthorized] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [guestModeOpen, setGuestModeOpen] = useState(false);
   const [catalogTab, setCatalogTab] = useState<CatalogTab>('categories');
@@ -266,6 +269,9 @@ export function Kiosk() {
   );
 
   const refreshConfig = useCallback(() => api.config().then(setConfig).catch(() => {}), []);
+  usePwaAccessSync({
+    hasHostAccess: Boolean(config && (!config.hostPinRequired || kioskHostAuthorized)) && !guestModeOpen,
+  });
   const handleMdnsUpdated = useCallback(
     (nextMdns: MdnsStatus) => {
       setMdns(nextMdns);
@@ -285,8 +291,11 @@ export function Kiosk() {
       .hostPinStatus()
       .then((status) => {
         if (status.pin && getHostPin() !== status.pin) setHostPin(status.pin);
+        setKioskHostAuthorized(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        setKioskHostAuthorized(false);
+      });
     const params = new URLSearchParams(window.location.search);
     const spotify = params.get('spotify');
     if (spotify) {
@@ -2442,6 +2451,30 @@ function HostPanel({
 }: HostPanelProps) {
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
   const [pinUnlockTick, setPinUnlockTick] = useState(0);
+  const [hostUnlocked, setHostUnlocked] = useState(() => config?.hostPinRequired === false);
+
+  useEffect(() => {
+    if (!config) {
+      setHostUnlocked(false);
+      return;
+    }
+    if (!config.hostPinRequired) {
+      setHostUnlocked(true);
+      return;
+    }
+    let cancelled = false;
+    api
+      .hostPinStatus()
+      .then(() => {
+        if (!cancelled) setHostUnlocked(true);
+      })
+      .catch(() => {
+        if (!cancelled) setHostUnlocked(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [config, pinUnlockTick]);
 
   const loadPlaylists = useCallback((signal?: AbortSignal) => {
     api
@@ -2490,6 +2523,8 @@ function HostPanel({
           onSelectMode={onSelectQrMode}
           onToggleMode={onToggleQrMode}
         />
+
+        <PwaInstallPanel allowed={hostUnlocked} onToast={onToast} />
 
         <MdnsHostnamePanel mdns={config?.mdns} onUpdated={onMdnsUpdated} onToast={onToast} />
 
