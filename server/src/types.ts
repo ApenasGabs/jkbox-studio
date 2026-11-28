@@ -84,6 +84,14 @@ export interface AutoDjConfig {
   playlistId: string | null;
 }
 
+export interface SmartShuffleState {
+  enabled: boolean;
+}
+
+export interface SmartShuffleUpdateResponse extends SmartShuffleState {
+  removed: number;
+}
+
 export type PlaylistSource = 'youtube' | 'spotify';
 
 export interface PlaylistSummary {

@@ -1,3 +1,5 @@
+import { SMART_SHUFFLE_INTERLEAVE_EVERY, isSmartShuffleItem } from './smartShuffle.js';
+
 export interface Orderable {
   id: number;
   requesterId: string;
@@ -10,6 +12,14 @@ export interface Orderable {
 export interface BoostCandidate {
   votes: number;
   pinnedByHost?: boolean;
+}
+
+export interface OrderQueueContext {
+  /**
+   * Number of consecutive non-Smart-Shuffle tracks that have already started/played
+   * since the most recent Smart Shuffle track. Defaults to 0.
+   */
+  nonSmartStreak?: number;
 }
 
 /**
@@ -32,15 +42,7 @@ export function voteBoostPercent(votes: number): number {
   return Math.round(voteBoostChance(votes) * 100);
 }
 
-/**
- * Orders queued items into two tiers:
- *  1. Host sovereign block (`pinnedByHost === true`): always at the top,
- *     ordered by `hostOrder ASC`, then `addedAt ASC`, `id ASC`.
- *  2. Collaborative guest block (`!pinnedByHost`): fair round-robin per
- *     `requesterId`, then `addedAt ASC`, breaking simultaneous ties by `votes DESC`,
- *     then `id ASC` (so 1 individual vote never deterministically jumps the whole queue).
- */
-export function orderQueue<T extends Orderable>(items: readonly T[]): T[] {
+function orderRegularItems<T extends Orderable>(items: readonly T[]): T[] {
   const byTime = [...items].sort((a, b) => a.addedAt - b.addedAt || a.id - b.id);
   const seen = new Map<string, number>();
   const rounds = new Map<number, number>();
@@ -106,4 +108,73 @@ export function pickNextPlayableWithBoost<T extends BoostCandidate>(
     if (target < cumulative) return candidate;
   }
   return pool[pool.length - 1];
+}
+
+/**
+ * Orders queued items into two tiers plus Smart Shuffle interleaving:
+ *  1. Host sovereign block (`pinnedByHost === true`): always at the top,
+ *     ordered by `hostOrder ASC`, then `addedAt ASC`, `id ASC`.
+ *  2. Collaborative guest block (`!pinnedByHost`): fair round-robin per
+ *     `requesterId`, then `addedAt ASC`, breaking simultaneous ties by `votes DESC`.
+ *  3. Unvoted, non-pinned `smart-shuffle` suggestions never jump ahead of sovereign
+ *     Host tracks, voted tracks, or a guest's initial song, interleaving every ~2 regular songs.
+ */
+export function orderQueue<T extends Orderable>(
+  items: readonly T[],
+  context: OrderQueueContext = {},
+): T[] {
+  const unvotedSmart: T[] = [];
+  const regular: T[] = [];
+  for (const item of items) {
+    if (!item.pinnedByHost && isSmartShuffleItem(item) && item.votes === 0) {
+      unvotedSmart.push(item);
+    } else {
+      regular.push(item);
+    }
+  }
+
+  if (unvotedSmart.length === 0) {
+    return orderRegularItems(regular);
+  }
+
+  unvotedSmart.sort((a, b) => a.addedAt - b.addedAt || a.id - b.id);
+  const regularOrdered = orderRegularItems(regular);
+  if (regularOrdered.length === 0) {
+    return unvotedSmart;
+  }
+
+  const merged: T[] = [];
+  let smartIdx = 0;
+  let regularSinceLastSmart = Math.max(0, Math.trunc(context.nonSmartStreak ?? 0));
+
+  if (
+    smartIdx < unvotedSmart.length &&
+    regularSinceLastSmart >= SMART_SHUFFLE_INTERLEAVE_EVERY &&
+    !regularOrdered[0].pinnedByHost &&
+    regularOrdered[0].votes === 0
+  ) {
+    merged.push(unvotedSmart[smartIdx++]);
+    regularSinceLastSmart = 0;
+  }
+
+  for (let i = 0; i < regularOrdered.length; i++) {
+    merged.push(regularOrdered[i]);
+    regularSinceLastSmart += 1;
+    const nextRegular = regularOrdered[i + 1];
+    const nextIsProtected = Boolean(nextRegular && (nextRegular.pinnedByHost || nextRegular.votes > 0));
+    if (
+      smartIdx < unvotedSmart.length &&
+      regularSinceLastSmart >= SMART_SHUFFLE_INTERLEAVE_EVERY &&
+      !nextIsProtected
+    ) {
+      merged.push(unvotedSmart[smartIdx++]);
+      regularSinceLastSmart = 0;
+    }
+  }
+
+  while (smartIdx < unvotedSmart.length) {
+    merged.push(unvotedSmart[smartIdx++]);
+  }
+
+  return merged;
 }

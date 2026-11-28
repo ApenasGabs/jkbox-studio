@@ -4,7 +4,13 @@ import type { KioskControl } from './lib/kioskControl.js';
 import { type EffectivePublicUrlResult, resolveEffectivePublicUrl } from './lib/networkUrl.js';
 import type { Jukebox } from './services/jukebox.js';
 import type { MdnsService, MdnsStatus } from './services/mdns.js';
-import { type AutoDjConfig, type PlaybackOutput, REACTION_EMOJIS, type ReactionEmoji } from './types.js';
+import {
+  type AutoDjConfig,
+  type PlaybackOutput,
+  REACTION_EMOJIS,
+  type ReactionEmoji,
+  type SmartShuffleState,
+} from './types.js';
 
 export const KIOSK_COMMANDS = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'SELECT', 'PLAY', 'BACK', 'MENU', 'SKIP'] as const;
 export type KioskCommand = (typeof KIOSK_COMMANDS)[number];
@@ -33,7 +39,14 @@ export interface RealtimeOptions {
 }
 
 export type ServerMessage =
-  | { type: 'state'; state: ReturnType<Jukebox['queue']['state']>; playbackOutput: PlaybackOutput; autoDj: AutoDjConfig }
+  | {
+      type: 'state';
+      state: ReturnType<Jukebox['queue']['state']>;
+      playbackOutput: PlaybackOutput;
+      autoDj: AutoDjConfig;
+      smartShuffle: SmartShuffleState;
+    }
+  | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
   | { type: 'progress'; positionSec: number; paused: boolean }
   | { type: 'download'; trackId: string; status: string; progress: number; error: string | null }
   | { type: 'lyrics_offset'; trackId: string; offsetMs: number }
@@ -142,6 +155,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         state: queue.state(),
         playbackOutput: jukebox.playbackOutput,
         autoDj: jukebox.autoDjConfig,
+        smartShuffle: jukebox.smartShuffleState,
       });
     });
   };
@@ -151,6 +165,9 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
   jukebox.on('notice', (message, error) => broadcast({ type: 'notice', message, error }));
   const onKioskControl = (control: KioskControl) => broadcast({ type: 'kiosk_control', control });
   jukebox.on('kiosk_control', onKioskControl);
+  const onSmartShuffle = (smartShuffle: SmartShuffleState) =>
+    broadcast({ type: 'smart_shuffle', smartShuffle });
+  jukebox.on('smart_shuffle', onSmartShuffle);
   queue.on('progress', (positionSec, paused) => broadcast({ type: 'progress', positionSec, paused }));
   const onDownload = (track: { id: string; status: string; progress: number; error: string | null }) =>
     broadcast({ type: 'download', trackId: track.id, status: track.status, progress: track.progress, error: track.error });
@@ -208,6 +225,13 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         state: queue.state(),
         playbackOutput: jukebox.playbackOutput,
         autoDj: jukebox.autoDjConfig,
+        smartShuffle: jukebox.smartShuffleState,
+      } satisfies ServerMessage),
+    );
+    socket.send(
+      JSON.stringify({
+        type: 'smart_shuffle',
+        smartShuffle: jukebox.smartShuffleState,
       } satisfies ServerMessage),
     );
     if (options.mdns) {
@@ -277,6 +301,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
     options.mdns?.off('change', onMdnsChange);
     options.mdns?.off('network', onNetworkChange);
     jukebox.off('kiosk_control', onKioskControl);
+    jukebox.off('smart_shuffle', onSmartShuffle);
   });
 
   return wss;

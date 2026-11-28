@@ -122,6 +122,8 @@ export const createApp = ({
       autoDjCategory: jukebox.autoDjCategory,
       autoDjSubgenre: jukebox.autoDjSubgenre,
       autoDjPlaylistId: jukebox.autoDjPlaylistId,
+      smartShuffle: jukebox.smartShuffleState,
+      smartShuffleEnabled: jukebox.smartShuffleEnabled,
       playbackOutput: jukebox.playbackOutput,
       spotify: spotify.status(),
       mdns: mdns?.status() ?? null,
@@ -280,6 +282,18 @@ export const createApp = ({
       autoDjSubgenre: jukebox.autoDjSubgenre,
       autoDjPlaylistId: jukebox.autoDjPlaylistId,
     });
+  });
+
+  api.get('/smart-shuffle', (_req, res) => {
+    res.json(jukebox.smartShuffleState);
+  });
+
+  api.put('/smart-shuffle', requireHost, (req, res) => {
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== 'boolean') {
+      return void res.status(400).json({ error: 'enabled deve ser booleano' });
+    }
+    res.json(jukebox.setSmartShuffleEnabled(enabled));
   });
 
   api.get('/state', (_req, res) => {

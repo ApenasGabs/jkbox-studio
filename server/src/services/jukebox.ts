@@ -1,8 +1,15 @@
 import { EventEmitter } from 'node:events';
 import type { KioskControl } from '../lib/kioskControl.js';
 import type { Settings } from '../db.js';
-import { DEFAULT_AUTO_DJ_RECENT_WINDOW, pickAutoDjTrack } from '../lib/autoDj.js';
+import { DEFAULT_AUTO_DJ_RECENT_WINDOW, isGospelGenre, pickAutoDjTrack } from '../lib/autoDj.js';
 import { parseInput } from '../lib/parseInput.js';
+import {
+  SMART_SHUFFLE_REQUESTER_ID,
+  SMART_SHUFFLE_REQUESTER_NAME,
+  computeSmartShuffleNeeded,
+  isSmartShuffleItem,
+  resolveSessionGospelScope,
+} from '../lib/smartShuffle.js';
 import { sanitizeResult } from '../lib/validate.js';
 import type {
   AutoDjConfig,
@@ -12,13 +19,15 @@ import type {
   PlaylistSource,
   QueueEntryView,
   SearchResult,
+  SmartShuffleState,
+  SmartShuffleUpdateResponse,
   SpotifyDevice,
   SpotifyPlaybackState,
   Track,
   TrackSource,
 } from '../types.js';
 import { isCanonicalCategory, type AutocategorizeSummary, type ClassifierService } from './classifier.js';
-import type { DiscoveryService } from './discovery.js';
+import { normalizeTrackDedupeKey, type DiscoveryService } from './discovery.js';
 import type { DownloadManager } from './downloads.js';
 import type { LyricsPrefetchSummary, LyricsService } from './lyrics.js';
 import { PlaylistError, type PlaylistRepository } from './playlists.js';
@@ -55,6 +64,7 @@ export interface JukeboxEvents {
   output: [output: PlaybackOutput];
   notice: [message: string, error: boolean];
   kiosk_control: [control: KioskControl];
+  smart_shuffle: [state: SmartShuffleState];
 }
 
 const MAX_BATCH = 50;
@@ -106,10 +116,17 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private _autoDjCategory: string | null;
   private _autoDjSubgenre: string | null;
   private _autoDjPlaylistId: string | null;
+  private _smartShuffleEnabled: boolean;
+  private smartShuffleGen = 0;
+  private smartShuffleInFlight: Promise<Track[]> | null = null;
+  private smartShuffleNeedsRecheck = false;
+  private smartShuffleCooldownUntil = 0;
+  private lastEmptyReplenishKey: string | null = null;
+  public smartShuffleErrorCooldownMs = 15_000;
   private _playbackOutput: PlaybackOutput;
   private autocategorizeInFlight: Promise<AutocategorizeSummary> | null = null;
   private autocategorizeInFlightForce = false;
-  private readonly classifyingTrackIds = new Set<string>();
+  private readonly classifyingPromises = new Map<string, Promise<void>>();
   private readonly pendingClassifications = new Set<Promise<void>>();
   public playlistImportMaxTracks = DEFAULT_PLAYLIST_IMPORT_MAX_TRACKS;
   /** Auto-prefetch lyrics after downloads/imports so tracks keep lyrics offline (#64). */
@@ -137,6 +154,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     this._autoDjCategory = this.settings?.get<string | null>('autoDjCategory') ?? null;
     this._autoDjSubgenre = this.settings?.get<string | null>('autoDjSubgenre') ?? null;
     this._autoDjPlaylistId = this.settings?.get<string | null>('autoDjPlaylistId') ?? null;
+    this._smartShuffleEnabled = this.settings?.get<boolean>('smartShuffleEnabled') ?? false;
     if (this._autoDjMode === 'playlist' && this._autoDjPlaylistId && this.playlists && !this.playlists.get(this._autoDjPlaylistId)) {
       this._autoDjMode = 'vibe';
       this._autoDjPlaylistId = null;
@@ -167,14 +185,27 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         void this.playCurrentOnSpotify(entry);
         this.ensureCurrentVideoForSpotify(entry.trackId);
       }
+      if (this._smartShuffleEnabled) {
+        this.lastEmptyReplenishKey = null;
+        void this.maybeReplenishSmartShuffle();
+      }
     });
     queue.on('ended', (entry) => {
       const latest = this.tracks.get(entry.trackId);
-      if (!latest || this.tracks.isCached(latest)) return;
-      try {
-        this.downloads.ensure(latest.id);
-      } catch (err) {
-        this.log(`[downloads] falha ao baixar faixa finalizada (${latest.title}): ${errorMessage(err)}`);
+      if (latest && !this.tracks.isCached(latest)) {
+        try {
+          this.downloads.ensure(latest.id);
+        } catch (err) {
+          this.log(`[downloads] falha ao baixar faixa finalizada (${latest.title}): ${errorMessage(err)}`);
+        }
+      }
+      if (this._smartShuffleEnabled) {
+        void this.maybeReplenishSmartShuffle();
+      }
+    });
+    queue.on('change', () => {
+      if (this._smartShuffleEnabled) {
+        void this.maybeReplenishSmartShuffle();
       }
     });
     queue.on('drained', () => {
@@ -444,6 +475,9 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   /** Resumes Spotify Connect playback/polling or starts Auto-DJ after a server restart when idle. */
   syncStartupPlayback(): void {
     this.queue.advanceIfIdle();
+    if (this._smartShuffleEnabled) {
+      void this.maybeReplenishSmartShuffle();
+    }
     if (this._playbackOutput.type !== 'spotify') {
       if (this._autoDjEnabled && this.queue.isIdleWithoutPlayable()) {
         this.maybeEnqueueAutoDj();
@@ -767,6 +801,276 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     this.queue.emit('change');
   }
 
+  get smartShuffleEnabled(): boolean {
+    return this._smartShuffleEnabled;
+  }
+
+  get smartShuffleState(): SmartShuffleState {
+    return { enabled: this._smartShuffleEnabled };
+  }
+
+  setSmartShuffleEnabled(enabled: boolean): SmartShuffleUpdateResponse {
+    const changed = this._smartShuffleEnabled !== enabled;
+    this._smartShuffleEnabled = enabled;
+    this.smartShuffleGen += 1;
+    this.settings?.set('smartShuffleEnabled', enabled);
+    this.lastEmptyReplenishKey = null;
+
+    let removed = 0;
+    if (!enabled) {
+      this.smartShuffleNeedsRecheck = false;
+      removed = this.queue.purgeUnvotedByRequester(SMART_SHUFFLE_REQUESTER_ID);
+    } else {
+      this.smartShuffleCooldownUntil = 0;
+      void this.maybeReplenishSmartShuffle();
+    }
+
+    if (changed) {
+      this.emit('smart_shuffle', this.smartShuffleState);
+      if (removed === 0) {
+        this.queue.emit('change');
+      }
+    }
+
+    return { enabled: this._smartShuffleEnabled, removed };
+  }
+
+  /** Resolves once any in-flight Smart Shuffle replenishment pass has settled. */
+  async smartShuffleIdle(): Promise<void> {
+    while (this.smartShuffleInFlight) {
+      await this.smartShuffleInFlight.catch(() => {});
+    }
+  }
+
+  /**
+   * Replenishes Smart Shuffle recommendations in background when enabled and an active session exists.
+   * Guarded against concurrent invocations (`smartShuffleInFlight`) and error retry storms.
+   */
+  maybeReplenishSmartShuffle(): Promise<Track[]> {
+    if (!this._smartShuffleEnabled) return Promise.resolve([]);
+    if (this.smartShuffleInFlight) {
+      this.smartShuffleNeedsRecheck = true;
+      return this.smartShuffleInFlight;
+    }
+
+    const run = (async () => {
+      const addedAll: Track[] = [];
+      do {
+        this.smartShuffleNeedsRecheck = false;
+        const batch = await this.replenishSmartShuffleOnce();
+        addedAll.push(...batch);
+      } while (
+        this._smartShuffleEnabled &&
+        this.smartShuffleNeedsRecheck &&
+        Date.now() >= this.smartShuffleCooldownUntil
+      );
+      return addedAll;
+    })();
+
+    this.smartShuffleInFlight = run;
+    void run.finally(() => {
+      if (this.smartShuffleInFlight === run) {
+        this.smartShuffleInFlight = null;
+      }
+    });
+    return run;
+  }
+
+  private async replenishSmartShuffleOnce(): Promise<Track[]> {
+    if (!this._smartShuffleEnabled || Date.now() < this.smartShuffleCooldownUntil) {
+      return [];
+    }
+
+    const gen = this.smartShuffleGen;
+    const snapshot = this.queue.state();
+    const initialNeeded = computeSmartShuffleNeeded({
+      enabled: this._smartShuffleEnabled,
+      nowPlaying: snapshot.nowPlaying?.item ?? null,
+      queue: snapshot.queue,
+    });
+    if (initialNeeded <= 0) return [];
+
+    const humanQueued = snapshot.queue.filter((item) => !isSmartShuffleItem(item) || item.votes > 0);
+    const seedSignature = `${snapshot.nowPlaying?.item.trackId ?? 'none'}|${humanQueued.map((q) => q.trackId).join(',')}`;
+    if (this.lastEmptyReplenishKey === seedSignature) {
+      return [];
+    }
+
+    const seedTrackIds = [
+      ...(snapshot.nowPlaying ? [snapshot.nowPlaying.item.trackId] : []),
+      ...humanQueued.slice(0, 3).map((q) => q.trackId),
+    ];
+    for (const id of seedTrackIds) {
+      const t = this.tracks.get(id);
+      if (t && !t.genre) {
+        await this.classifyTrackInBackground(id);
+      }
+      if (!this._smartShuffleEnabled || gen !== this.smartShuffleGen) return [];
+    }
+
+    const afterClassify = this.queue.state();
+    const neededBeforeFetch = computeSmartShuffleNeeded({
+      enabled: this._smartShuffleEnabled,
+      nowPlaying: afterClassify.nowPlaying?.item ?? null,
+      queue: afterClassify.queue,
+    });
+    if (neededBeforeFetch <= 0) return [];
+
+    const recentTracks = this.queue.recentTracks(DEFAULT_AUTO_DJ_RECENT_WINDOW * 2);
+    const seedTracks: Track[] = [
+      ...(afterClassify.nowPlaying ? [afterClassify.nowPlaying.item.track] : []),
+      ...afterClassify.queue.filter((q) => !isSmartShuffleItem(q) || q.votes > 0).map((q) => q.track),
+      ...recentTracks,
+    ];
+    const isGospelSession = resolveSessionGospelScope(seedTracks);
+    const referenceSeed = seedTracks.find((t) => Boolean(t.genre?.trim())) ?? seedTracks[0] ?? null;
+
+    let discoverySuggestions: SearchResult[] = [];
+    let hadDiscoveryError = false;
+    if (this.discovery) {
+      try {
+        const res = await this.discovery.suggest({
+          mode: 'vibe',
+          limit: Math.min(20, Math.max(4, neededBeforeFetch * 3)),
+        });
+        discoverySuggestions = res.suggestions;
+      } catch (err) {
+        hadDiscoveryError = true;
+        this.log(`[smart-shuffle] falha na descoberta automática: ${errorMessage(err)}`);
+      }
+    }
+
+    if (!this._smartShuffleEnabled || gen !== this.smartShuffleGen) return [];
+
+    const liveState = this.queue.state();
+    const activeTrackIds = new Set<string>([
+      ...(liveState.nowPlaying ? [liveState.nowPlaying.item.trackId] : []),
+      ...liveState.queue.map((q) => q.trackId),
+    ]);
+    const activeNormKeys = new Set<string>();
+    const registerNormKey = (artist: string, title: string) => {
+      const norm = normalizeTrackDedupeKey(artist, title);
+      if (norm !== '::') activeNormKeys.add(norm);
+    };
+    if (liveState.nowPlaying) {
+      registerNormKey(liveState.nowPlaying.item.track.artist, liveState.nowPlaying.item.track.title);
+    }
+    for (const entry of liveState.queue) {
+      registerNormKey(entry.track.artist, entry.track.title);
+    }
+
+    const recentNormKeys = new Set<string>();
+    for (const recent of recentTracks.slice(0, DEFAULT_AUTO_DJ_RECENT_WINDOW)) {
+      const norm = normalizeTrackDedupeKey(recent.artist, recent.title);
+      if (norm !== '::') recentNormKeys.add(norm);
+    }
+
+    const added: Track[] = [];
+    const currentNeeded = () => {
+      const cur = this.queue.state();
+      return computeSmartShuffleNeeded({
+        enabled: this._smartShuffleEnabled,
+        nowPlaying: cur.nowPlaying?.item ?? null,
+        queue: cur.queue,
+      });
+    };
+
+    for (const candidate of discoverySuggestions) {
+      if (!this._smartShuffleEnabled || gen !== this.smartShuffleGen) return added;
+      if (currentNeeded() <= 0) break;
+
+      if (isGospelSession) {
+        if (!isGospelGenre(candidate.genre)) continue;
+      } else if (isGospelGenre(candidate.genre)) {
+        continue;
+      }
+
+      const normKey = normalizeTrackDedupeKey(candidate.artist, candidate.title);
+      if (normKey !== '::' && (activeNormKeys.has(normKey) || recentNormKeys.has(normKey))) continue;
+
+      const existingTrack = this.tracks.findBySource(candidate.source, candidate.sourceId);
+      const track = existingTrack ?? this.tracks.upsertFromResult(candidate);
+      if (activeTrackIds.has(track.id)) continue;
+
+      if (track.genre?.trim()) {
+        if (isGospelSession && !isGospelGenre(track.genre)) continue;
+        if (!isGospelSession && isGospelGenre(track.genre)) continue;
+      }
+
+      try {
+        this.downloads.ensure(track.id, 'low');
+        void this.classifyTrackInBackground(track.id);
+        const outcome = this.queue.enqueue(track.id, SMART_SHUFFLE_REQUESTER_ID, SMART_SHUFFLE_REQUESTER_NAME);
+        activeTrackIds.add(track.id);
+        if (normKey !== '::') activeNormKeys.add(normKey);
+        if (!outcome.duplicate) {
+          added.push(this.tracks.get(track.id) ?? track);
+          this.log(`[smart-shuffle] sugerida: ${track.title}${track.artist ? ` — ${track.artist}` : ''}`);
+        }
+      } catch (err) {
+        hadDiscoveryError = true;
+        this.log(`[smart-shuffle] falha ao enfileirar sugestão (${track.title}): ${errorMessage(err)}`);
+      }
+    }
+
+    // Fallback to local cached library via `pickAutoDjTrack` (e.g. offline mode or matching tracks already cached)
+    if (this._smartShuffleEnabled && gen === this.smartShuffleGen && currentNeeded() > 0) {
+      const recentIds = recentTracks.map((t) => t.id);
+      const recentRemovedSmartIds = this.queue.recentRemovedTrackIds(SMART_SHUFFLE_REQUESTER_ID, 20);
+      const avoidIds = [...recentIds, ...recentRemovedSmartIds];
+
+      while (this._smartShuffleEnabled && gen === this.smartShuffleGen && currentNeeded() > 0) {
+        const pool = this.tracks.listCached().filter((t) => {
+          if (activeTrackIds.has(t.id)) return false;
+          if (this._playbackOutput.type === 'spotify' && this.spotifyUnavailableTrackIds.has(t.id)) return false;
+          const norm = normalizeTrackDedupeKey(t.artist, t.title);
+          if (norm !== '::' && activeNormKeys.has(norm)) return false;
+          return isGospelSession ? isGospelGenre(t.genre) : !isGospelGenre(t.genre);
+        });
+        if (pool.length === 0) break;
+
+        const picked = pickAutoDjTrack(pool, avoidIds, {
+          recentWindow: DEFAULT_AUTO_DJ_RECENT_WINDOW,
+          mode: 'vibe',
+          lastTrack: referenceSeed,
+        });
+        if (!picked) break;
+        if (isGospelSession ? !isGospelGenre(picked.genre) : isGospelGenre(picked.genre)) {
+          activeTrackIds.add(picked.id);
+          continue;
+        }
+
+        try {
+          this.downloads.ensure(picked.id, 'low');
+          void this.classifyTrackInBackground(picked.id);
+          const outcome = this.queue.enqueue(picked.id, SMART_SHUFFLE_REQUESTER_ID, SMART_SHUFFLE_REQUESTER_NAME);
+          activeTrackIds.add(picked.id);
+          registerNormKey(picked.artist, picked.title);
+          if (!outcome.duplicate) {
+            added.push(picked);
+            this.log(`[smart-shuffle:acervo] sugerida: ${picked.title}${picked.artist ? ` — ${picked.artist}` : ''}`);
+          }
+        } catch (err) {
+          hadDiscoveryError = true;
+          this.log(`[smart-shuffle] falha ao enfileirar faixa local (${picked.title}): ${errorMessage(err)}`);
+          break;
+        }
+      }
+    }
+
+    if (added.length === 0) {
+      if (hadDiscoveryError) {
+        this.smartShuffleCooldownUntil = Date.now() + this.smartShuffleErrorCooldownMs;
+      } else {
+        this.lastEmptyReplenishKey = seedSignature;
+      }
+    } else {
+      this.lastEmptyReplenishKey = null;
+    }
+
+    return added;
+  }
+
   private hasActiveTrack(trackIds: ReadonlySet<string>): boolean {
     const { nowPlaying, queue: queued } = this.queue.state();
     if (nowPlaying && trackIds.has(nowPlaying.item.trackId)) return true;
@@ -774,21 +1078,26 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   }
 
   async classifyTrackInBackground(trackId: string): Promise<void> {
-    if (!this.classifier || this.classifyingTrackIds.has(trackId)) return;
+    if (!this.classifier) return;
+    const inFlight = this.classifyingPromises.get(trackId);
+    if (inFlight) return inFlight;
     const track = this.tracks.get(trackId);
     if (!track || track.genreManual) return;
     if (isCanonicalCategory(track.genre) && track.subgenre?.trim()) return;
-    this.classifyingTrackIds.add(trackId);
-    try {
-      const res = await this.classifier.classifyTrack(track);
-      if (res.updated && this.hasActiveTrack(new Set([trackId]))) {
-        this.queue.emit('change');
+    const task = (async () => {
+      try {
+        const res = await this.classifier!.classifyTrack(track);
+        if (res.updated && this.hasActiveTrack(new Set([trackId]))) {
+          this.queue.emit('change');
+        }
+      } catch (err) {
+        this.log(`[classifier] falha em segundo plano (${track.title}): ${errorMessage(err)}`);
+      } finally {
+        this.classifyingPromises.delete(trackId);
       }
-    } catch (err) {
-      this.log(`[classifier] falha em segundo plano (${track.title}): ${errorMessage(err)}`);
-    } finally {
-      this.classifyingTrackIds.delete(trackId);
-    }
+    })();
+    this.classifyingPromises.set(trackId, task);
+    return task;
   }
 
   private scheduleBatchClassification(trackIds: string[]): void {

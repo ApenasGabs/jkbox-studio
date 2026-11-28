@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { Db } from '../db.js';
 import { orderQueue, pickNextPlayableWithBoost, voteBoostPercent } from '../lib/fairQueue.js';
+import { SMART_SHUFFLE_REQUESTER_ID } from '../lib/smartShuffle.js';
 import type { JukeboxState, NowPlaying, QueueEntryView, QueueItem, QueueStatus, Track } from '../types.js';
 import type { TrackRepository } from './tracks.js';
 
@@ -211,6 +212,25 @@ export class QueueService extends EventEmitter<QueueEvents> {
     return removed;
   }
 
+  /**
+   * Removes all queued items from `requesterId` that are neither Host-pinned nor voted (`votes` table).
+   * Items pinned by Host or with >= 1 vote are preserved ("adopted" by the party).
+   */
+  purgeUnvotedByRequester(requesterId: string): number {
+    const result = this.db
+      .prepare(
+        `UPDATE queue SET status = 'removed', finished_at = ?
+         WHERE status = 'queued'
+           AND requester_id = ?
+           AND pinned_by_host = 0
+           AND NOT EXISTS (SELECT 1 FROM votes WHERE votes.queue_id = queue.id)`,
+      )
+      .run(Date.now(), requesterId);
+    const removed = Number(result.changes);
+    if (removed > 0) this.emit('change');
+    return removed;
+  }
+
   skip(random?: () => number): void {
     if (!this.currentRow()) return;
     this.finishCurrent('played');
@@ -311,11 +331,44 @@ export class QueueService extends EventEmitter<QueueEvents> {
       .filter((t): t is Track => t !== null);
   }
 
+  /** Returns recently removed track IDs for a given requester (most recent first). */
+  recentRemovedTrackIds(requesterId: string, limit = 20): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT track_id FROM queue
+         WHERE status = 'removed' AND requester_id = ?
+         ORDER BY finished_at DESC, id DESC
+         LIMIT ?`,
+      )
+      .all(requesterId, limit) as unknown as { track_id: string }[];
+    return rows.map((r) => r.track_id);
+  }
+
+  private currentNonSmartStreak(): number {
+    const recentRows = this.db
+      .prepare(
+        `SELECT requester_id FROM queue
+         WHERE status IN ('playing', 'played')
+         ORDER BY COALESCE(started_at, finished_at, added_at) DESC, id DESC
+         LIMIT 10`,
+      )
+      .all() as unknown as { requester_id: string }[];
+    let nonSmartStreak = 0;
+    for (const r of recentRows) {
+      if (r.requester_id === SMART_SHUFFLE_REQUESTER_ID) break;
+      nonSmartStreak += 1;
+    }
+    return nonSmartStreak;
+  }
+
   private ordered(): QueueEntryView[] {
     const rows = this.db
       .prepare("SELECT * FROM queue WHERE status = 'queued'")
       .all() as unknown as QueueRow[];
-    return orderQueue(rows.map((row) => this.view(row)));
+    return orderQueue(
+      rows.map((row) => this.view(row)),
+      { nonSmartStreak: this.currentNonSmartStreak() },
+    );
   }
 
   private currentRow(): QueueRow | undefined {
@@ -377,6 +430,7 @@ export class QueueService extends EventEmitter<QueueEvents> {
     }
 
     let pinUntil = desired.length - 1;
+    const nonSmartStreak = this.currentNonSmartStreak();
     for (let k = startK; k < desired.length; k++) {
       const simulated = orderQueue(
         desired.map((item, idx) => ({
@@ -384,6 +438,7 @@ export class QueueService extends EventEmitter<QueueEvents> {
           pinnedByHost: idx <= k,
           hostOrder: idx <= k ? idx : null,
         })),
+        { nonSmartStreak },
       );
       if (simulated.every((item, idx) => item.id === desired[idx].id)) {
         pinUntil = k;
