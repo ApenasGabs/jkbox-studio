@@ -14,7 +14,12 @@ import {
   type ServerMessage,
   type TrackStatus,
 } from './types';
-import { type LiveReaction, MAX_VISIBLE_REACTIONS, REACTION_TTL_MS } from './liveReactions';
+import {
+  appendIncomingReaction,
+  type LiveReaction,
+  MAX_VISIBLE_REACTIONS,
+  REACTION_TTL_MS,
+} from './liveReactions';
 
 export type { LiveReaction } from './liveReactions';
 
@@ -38,8 +43,6 @@ export interface JukeboxNotice {
   message: string;
   error: boolean;
 }
-
-const MAX_ACTIVE_REACTIONS = MAX_VISIBLE_REACTIONS;
 
 /** Applies live WebSocket Auto-DJ configuration updates onto the loaded AppConfig. */
 export function mergeAutoDjIntoConfig(prev: AppConfig | null, autoDj: AutoDjConfig | null): AppConfig | null {
@@ -139,10 +142,13 @@ export function useJukebox() {
         } else if (msg.type === 'reaction') {
           const id = ++reactionSeqRef.current;
           const createdAt = Date.now();
-          setReactions((prev) => [
-            ...prev.slice(-(MAX_ACTIVE_REACTIONS - 1)),
-            { id, emoji: msg.emoji, senderName: msg.senderName, createdAt },
-          ]);
+          setReactions((prev) =>
+            appendIncomingReaction(
+              prev,
+              { id, emoji: msg.emoji, senderName: msg.senderName, createdAt },
+              MAX_VISIBLE_REACTIONS,
+            ),
+          );
           const expireTimer = setTimeout(() => {
             reactionTimersRef.current.delete(expireTimer);
             setReactions((prev) => prev.filter((item) => item.id !== id));

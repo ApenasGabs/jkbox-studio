@@ -6,6 +6,14 @@ export interface LiveReaction {
   emoji: ReactionEmoji;
   senderName?: string;
   createdAt: number;
+  isBurst: boolean;
+}
+
+export interface IncomingReactionInput {
+  id: number;
+  emoji: ReactionEmoji;
+  senderName?: string;
+  createdAt: number;
 }
 
 export interface ReactionParticleStyle extends CSSProperties {
@@ -24,7 +32,6 @@ export interface ReactionParticle {
   leftPct: number;
   bottomPct: number;
   travelVh: number;
-  swayPx: number;
   swayMidPx: number;
   swayEndPx: number;
   tiltDeg: number;
@@ -101,8 +108,8 @@ export function computeReactionLeftPct(id: number): number {
 }
 
 /**
- * Detects party burst/combo state when 3+ reactions arrive within `1200ms`
- * up to `target.createdAt` or when `activeCount >= 5` reactions are on screen.
+ * Detects party burst/combo state at arrival time when 3+ reactions arrive
+ * within `1200ms` up to `target.createdAt` or when `activeCount >= 5` reactions are active.
  */
 export function isBurstReaction(
   target: Pick<LiveReaction, 'id' | 'createdAt'>,
@@ -124,6 +131,33 @@ export function isBurstReaction(
   return false;
 }
 
+/**
+ * Appends a newly received reaction while freezing `isBurst` once on arrival so
+ * in-flight reactions never jump in scale or toggle aura mid-animation.
+ */
+export function appendIncomingReaction(
+  prev: readonly LiveReaction[],
+  incoming: IncomingReactionInput,
+  maxVisible: number = MAX_VISIBLE_REACTIONS,
+): LiveReaction[] {
+  const limit = Math.max(0, Math.trunc(maxVisible));
+  if (limit === 0) return [];
+  const retained = limit > 1 ? prev.slice(-(limit - 1)) : [];
+  const candidateWindow = [...retained, { id: incoming.id, createdAt: incoming.createdAt }];
+  const isBurst = isBurstReaction({ id: incoming.id, createdAt: incoming.createdAt }, candidateWindow);
+
+  return [
+    ...retained,
+    {
+      id: incoming.id,
+      emoji: incoming.emoji,
+      senderName: incoming.senderName,
+      createdAt: incoming.createdAt,
+      isBurst,
+    },
+  ];
+}
+
 /** Caps simultaneously rendered reactions to the most recent `maxVisible` items. */
 export function selectVisibleReactions(
   reactions: readonly LiveReaction[],
@@ -134,13 +168,13 @@ export function selectVisibleReactions(
   return reactions.length > limit ? reactions.slice(-limit) : [...reactions];
 }
 
-/** Computes deterministic GPU-friendly trajectory and burst styling for a single reaction. */
-export function computeReactionParticle(
-  reaction: LiveReaction,
-  activeReactions: readonly LiveReaction[],
-): ReactionParticle {
+/**
+ * Computes deterministic GPU-friendly trajectory and styling for a single reaction.
+ * Respects the reaction's immutable `isBurst` flag captured upon arrival.
+ */
+export function computeReactionParticle(reaction: LiveReaction): ReactionParticle {
   const safeId = normalizeReactionId(reaction.id);
-  const isBurst = isBurstReaction(reaction, activeReactions);
+  const isBurst = Boolean(reaction.isBurst);
 
   const leftPct = computeReactionLeftPct(safeId);
   const bottomPct = round2(lerp(MIN_BOTTOM_PCT, MAX_BOTTOM_PCT, unitHash(safeId, 0x1f123bb5)));
@@ -177,7 +211,6 @@ export function computeReactionParticle(
     leftPct,
     bottomPct,
     travelVh,
-    swayPx: swayMidPx,
     swayMidPx,
     swayEndPx,
     tiltDeg,
@@ -194,5 +227,5 @@ export function buildReactionParticles(
   maxVisible: number = MAX_VISIBLE_REACTIONS,
 ): ReactionParticle[] {
   const visible = selectVisibleReactions(reactions, maxVisible);
-  return visible.map((reaction) => computeReactionParticle(reaction, visible));
+  return visible.map((reaction) => computeReactionParticle(reaction));
 }

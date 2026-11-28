@@ -47,7 +47,7 @@ export const LiveReactionsOverlay = ({ reactions, enabled }: LiveReactionsOverla
             </span>
           </div>
           {particle.senderName && (
-            <span className="max-w-36 truncate rounded-full border border-white/15 bg-zinc-950/85 px-2.5 py-0.5 text-xs font-semibold text-zinc-100 shadow-md sm:max-w-44 sm:text-sm">
+            <span className="max-w-36 truncate rounded-full border border-white/15 bg-zinc-950/75 px-2.5 py-0.5 text-xs font-semibold text-zinc-100 shadow-md backdrop-blur-sm sm:max-w-44 sm:text-sm">
               {particle.senderName}
             </span>
           )}
