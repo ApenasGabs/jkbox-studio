@@ -12,6 +12,7 @@ import {
   type NetworkInfo,
   type PlaybackOutput,
   type ServerMessage,
+  type SmartShuffleState,
   type TrackStatus,
 } from './types';
 import {
@@ -66,11 +67,41 @@ export function mergeAutoDjIntoConfig(prev: AppConfig | null, autoDj: AutoDjConf
   };
 }
 
+/** Applies live WebSocket Smart Shuffle updates onto the loaded AppConfig. */
+export function mergeSmartShuffleIntoConfig(
+  prev: AppConfig | null,
+  smartShuffle: SmartShuffleState | null,
+): AppConfig | null {
+  if (!prev || !smartShuffle) return prev;
+  if (
+    prev.smartShuffle?.enabled === smartShuffle.enabled &&
+    prev.smartShuffleEnabled === smartShuffle.enabled
+  ) {
+    return prev;
+  }
+  return {
+    ...prev,
+    smartShuffle: { enabled: smartShuffle.enabled },
+    smartShuffleEnabled: smartShuffle.enabled,
+  };
+}
+
+/** Resolves effective Smart Shuffle state from live WebSocket state and initial AppConfig. */
+export function resolveSmartShuffleEnabled(
+  smartShuffle: SmartShuffleState | null,
+  config: AppConfig | null,
+): boolean {
+  if (smartShuffle) return smartShuffle.enabled;
+  if (config?.smartShuffle) return config.smartShuffle.enabled;
+  return Boolean(config?.smartShuffleEnabled);
+}
+
 /** Live jukebox state over WebSocket with automatic reconnection. */
 export function useJukebox() {
   const [state, setState] = useState<JukeboxState>({ nowPlaying: null, queue: [] });
   const [playbackOutput, setPlaybackOutput] = useState<PlaybackOutput>({ type: 'local' });
   const [autoDj, setAutoDj] = useState<AutoDjConfig | null>(null);
+  const [smartShuffle, setSmartShuffle] = useState<SmartShuffleState | null>(null);
   const [position, setPosition] = useState({ positionSec: 0, paused: false });
   const [downloads, setDownloads] = useState<Record<string, DownloadInfo>>({});
   const [lyricsOffset, setLyricsOffset] = useState<LyricsOffsetEvent | null>(null);
@@ -124,7 +155,12 @@ export function useJukebox() {
           setState(msg.state);
           if (msg.playbackOutput) setPlaybackOutput(msg.playbackOutput);
           if (msg.autoDj) setAutoDj(msg.autoDj);
+          if (msg.smartShuffle) setSmartShuffle(msg.smartShuffle);
           setPosition({ positionSec: msg.state.nowPlaying?.positionSec ?? 0, paused: msg.state.nowPlaying?.paused ?? false });
+        } else if (msg.type === 'smart_shuffle') {
+          if (msg.smartShuffle && typeof msg.smartShuffle.enabled === 'boolean') {
+            setSmartShuffle({ enabled: msg.smartShuffle.enabled });
+          }
         } else if (msg.type === 'progress') {
           setPosition({ positionSec: msg.positionSec, paused: msg.paused });
         } else if (msg.type === 'download') {
@@ -196,6 +232,8 @@ export function useJukebox() {
     state,
     playbackOutput,
     autoDj,
+    smartShuffle,
+    setSmartShuffle,
     position,
     downloads,
     lyricsOffset,

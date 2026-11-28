@@ -8,6 +8,7 @@ import { KioskRemoteControls } from './KioskRemoteControls';
 import { MdnsHostnamePanel } from './MdnsHostnamePanel';
 import { PlaylistManagerPanel } from './PlaylistManagerPanel';
 import { PwaInstallPanel } from './PwaInstallPanel';
+import { SmartShuffleToggle } from './SmartShuffleToggle';
 import { SpotifyConnectSelector } from './SpotifyConnectSelector';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
 
@@ -18,6 +19,9 @@ export interface RemoteHostPanelProps {
   currentTitle: string | null;
   spotifyVolume: number;
   onSpotifyVolumeChange: (volume: number) => void;
+  smartShuffleEnabled?: boolean;
+  smartShuffleBusy?: boolean;
+  onToggleSmartShuffle?: (enabled: boolean) => void | Promise<unknown>;
   playlists: PlaylistSummary[];
   reloadKey: number;
   mdns: MdnsStatus | null | undefined;
@@ -44,6 +48,9 @@ export function RemoteHostPanel({
   currentTitle,
   spotifyVolume,
   onSpotifyVolumeChange,
+  smartShuffleEnabled,
+  smartShuffleBusy = false,
+  onToggleSmartShuffle,
   playlists,
   reloadKey,
   mdns,
@@ -161,15 +168,27 @@ export function RemoteHostPanel({
           )}
 
           {tab === 'autodj' && (
-            <AutoDjPanel
-              config={config}
-              playlists={playlists}
-              reloadKey={reloadKey}
-              onDiscoverQueueVibe={onDiscoverVibe}
-              onToast={onToast}
-              onChanged={onConfigChanged}
-              run={run}
-            />
+            <>
+              <SmartShuffleToggle
+                enabled={
+                  smartShuffleEnabled ??
+                  config?.smartShuffle?.enabled ??
+                  Boolean(config?.smartShuffleEnabled)
+                }
+                isHost
+                busy={smartShuffleBusy}
+                onToggle={onToggleSmartShuffle}
+              />
+              <AutoDjPanel
+                config={config}
+                playlists={playlists}
+                reloadKey={reloadKey}
+                onDiscoverQueueVibe={onDiscoverVibe}
+                onToast={onToast}
+                onChanged={onConfigChanged}
+                run={run}
+              />
+            </>
           )}
 
           {tab === 'spotify' && (
