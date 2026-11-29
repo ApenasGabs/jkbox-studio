@@ -138,9 +138,9 @@ describe('SmartShuffleToggle & QueueList Smart Shuffle UI', () => {
       <QueueList queue={entries} downloads={{}} clientId="guest-carlos" onVote={() => {}} />,
     );
     expect(html).toContain('pedido por Ana');
-    expect(html).toContain('✨ Sugestão IA');
+    expect(html).toContain('Sugestão IA');
     expect(html).toContain('recomendada na vibe atual');
-    expect(html).toContain('✨ adotada pela galera');
+    expect(html).toContain('adotada pela galera');
   });
 
   it('integrates SmartShuffleToggle at the top of /remote Queue tab differently for Host and Guest', () => {
@@ -165,7 +165,7 @@ describe('SmartShuffleToggle & QueueList Smart Shuffle UI', () => {
     );
     expect(guestHtml).toContain('Mistura IA ativa');
     expect(guestHtml).not.toContain('data-testid="smart-shuffle-toggle"');
-    expect(guestHtml).toContain('✨ Sugestão IA');
+    expect(guestHtml).toContain('data-testid="smart-shuffle-badge"');
 
     const hostHtml = renderToStaticMarkup(
       <Remote

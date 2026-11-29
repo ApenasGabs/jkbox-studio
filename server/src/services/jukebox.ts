@@ -838,7 +838,11 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   /** Resolves once any in-flight Smart Shuffle replenishment pass has settled. */
   async smartShuffleIdle(): Promise<void> {
     while (this.smartShuffleInFlight) {
-      await this.smartShuffleInFlight.catch(() => {});
+      try {
+        await this.smartShuffleInFlight;
+      } catch (err) {
+        this.log(`[smart-shuffle] ciclo em andamento falhou: ${errorMessage(err)}`);
+      }
     }
   }
 
