@@ -37,6 +37,10 @@ export interface DownloadQueueSlot {
 export interface DownloadManagerOptions {
   videoMode?: VideoMode;
   videoMaxHeight?: number;
+  /** Minimum delay (ms) between consecutive YouTube download starts to avoid burst bot checks (#105). */
+  minIntervalMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
   log?: (msg: string) => void;
 }
 
@@ -60,7 +64,11 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
   private readonly lastEmit = new Map<string, number>();
   private readonly videoMode: VideoMode;
   private readonly videoMaxHeight: number;
+  private readonly minIntervalMs: number;
+  private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (msg: string) => void;
+  private nextSlotAtMs = 0;
 
   constructor(
     private readonly tracks: TrackRepository,
@@ -74,8 +82,23 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     super();
     this.videoMode = options.videoMode ?? 'cache';
     this.videoMaxHeight = options.videoMaxHeight ?? 720;
+    this.minIntervalMs = Math.max(0, options.minIntervalMs ?? 0);
+    this.now = options.now ?? Date.now;
+    this.sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = options.log ?? console.warn;
     fs.mkdirSync(musicDir, { recursive: true });
+  }
+
+  /** Serializes YouTube download starts so burst imports/queues don't trip YouTube's bot limiter (#105). */
+  private async acquireDownloadSlot(): Promise<void> {
+    if (this.minIntervalMs <= 0) return;
+    const now = this.now();
+    const scheduled = Math.max(now, this.nextSlotAtMs);
+    this.nextSlotAtMs = scheduled + this.minIntervalMs;
+    const waitMs = scheduled - now;
+    if (waitMs > 0) {
+      await this.sleep(waitMs);
+    }
   }
 
   /**
@@ -420,6 +443,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
   ): Promise<string | null> {
     if (this.videoMode !== 'cache' || !this.media.downloadVideo) return null;
     try {
+      await this.acquireDownloadSlot();
       const { filePath } = await this.media.downloadVideo(
         youtubeId,
         path.join(this.musicDir, `${trackId}.video`),
@@ -460,6 +484,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
         }
       }
 
+      await this.acquireDownloadSlot();
       const { filePath } = await this.media.download(youtubeId, path.join(this.musicDir, trackId), (fraction) => {
         this.emitThrottledProgress(trackId, fraction);
       });

@@ -323,7 +323,7 @@ sync_os_artifacts() {
 
   local systemd_changed=0
   local unit
-  for unit in jkbox.service jkbox-update.service jkbox-update.timer jkbox-buttons.service jkbox-usb-mount@.service jkbox-wifi-fallback.service; do
+  for unit in jkbox.service jkbox-pot.service jkbox-update.service jkbox-update.timer jkbox-buttons.service jkbox-usb-mount@.service jkbox-wifi-fallback.service; do
     if sync_file_if_changed "${os_src}/systemd/${unit}" "${JKBOX_SYSTEMD_DIR}/${unit}" 0644; then
       log "Unit systemd sincronizada: ${unit}"
       systemd_changed=1
@@ -604,7 +604,7 @@ fi
 if [ ! -f "${STAGING_DIR}/VERSION" ]; then
   printf '%s\n' "$LATEST_TAG" > "${STAGING_DIR}/VERSION"
 fi
-for os_bin in jkbox-update.sh install-kiosk.sh jkbox-usb-mount.sh jkbox-wifi-fallback.sh jkbox-kiosk-browser.sh jkbox-hostname.sh jkbox-buttons; do
+for os_bin in jkbox-update.sh jkbox-ytdlp-update.sh install-kiosk.sh jkbox-usb-mount.sh jkbox-wifi-fallback.sh jkbox-kiosk-browser.sh jkbox-hostname.sh jkbox-buttons; do
   if [ -f "${STAGING_DIR}/os/${os_bin}" ]; then
     chmod +x "${STAGING_DIR}/os/${os_bin}"
   fi

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { AudioFormat } from '../config.js';
 import type { SearchResult } from '../types.js';
 import { YOUTUBE_ID_RE } from '../lib/validate.js';
@@ -151,6 +152,121 @@ function assertVideoId(videoId: string): void {
 export interface YtDlpOptions {
   /** Netscape cookies file passed via `--cookies` whenever it exists (checked on every call). */
   cookiesFile?: string | null;
+  /** Chromium profile directory passed via `--cookies-from-browser chromium:<dir>` when logged into YouTube on the TV. */
+  kioskProfileDir?: string | null;
+  /** Minimum delay in seconds between yt-dlp HTTP sub-requests (`--sleep-requests`). */
+  sleepRequestsSec?: number;
+}
+
+export interface KioskYoutubeSessionInfo {
+  connected: boolean;
+  account: string | null;
+  updatedAt: number | null;
+}
+
+const YOUTUBE_AUTH_COOKIE_NAMES = [
+  'LOGIN_INFO',
+  'SAPISID',
+  '__Secure-3PSID',
+  '__Secure-1PSID',
+  'SID',
+  'SSID',
+  'HSID',
+] as const;
+
+function resolveChromiumCookiesDbPath(profileDir: string): string | null {
+  for (const rel of [path.join('Network', 'Cookies'), 'Cookies']) {
+    const candidate = path.join(profileDir, rel);
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Ignore unreadable path
+    }
+  }
+  return null;
+}
+
+function readChromiumAccountLabel(profileDir: string): string | null {
+  const prefsPath = path.join(profileDir, 'Preferences');
+  try {
+    if (!fs.existsSync(prefsPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(prefsPath, 'utf8')) as {
+      account_info?: Array<{ email?: unknown; full_name?: unknown }>;
+      google?: { services?: { username?: unknown; last_username?: unknown } };
+      signin?: { allowed_username?: unknown };
+    };
+    const first = Array.isArray(raw.account_info) ? raw.account_info[0] : undefined;
+    for (const candidate of [
+      first?.email,
+      first?.full_name,
+      raw.google?.services?.username,
+      raw.google?.services?.last_username,
+      raw.signin?.allowed_username,
+    ]) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim();
+      }
+    }
+  } catch {
+    // Ignore malformed or missing Preferences
+  }
+  return null;
+}
+
+/**
+ * Inspects a Chromium profile directory (`~/.config/chromium/Default`) without locking it
+ * to detect whether an authenticated YouTube/Google session exists.
+ */
+export function inspectKioskYoutubeSession(profileDir?: string | null): KioskYoutubeSessionInfo {
+  if (!profileDir) return { connected: false, account: null, updatedAt: null };
+  const dbPath = resolveChromiumCookiesDbPath(profileDir);
+  if (!dbPath) return { connected: false, account: null, updatedAt: null };
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jkbox-kiosk-cookies-'));
+  try {
+    const tmpDb = path.join(tmpDir, 'Cookies');
+    fs.copyFileSync(dbPath, tmpDb);
+    for (const suffix of ['-wal', '-shm', '-journal']) {
+      const sidecar = `${dbPath}${suffix}`;
+      if (fs.existsSync(sidecar)) {
+        try {
+          fs.copyFileSync(sidecar, `${tmpDb}${suffix}`);
+        } catch {
+          // Best-effort sidecar copy
+        }
+      }
+    }
+
+    const db = new DatabaseSync(tmpDb, { open: true });
+    try {
+      const placeholders = YOUTUBE_AUTH_COOKIE_NAMES.map(() => '?').join(', ');
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM cookies
+           WHERE (host_key LIKE '%youtube.com' OR host_key LIKE '%google.com')
+             AND name IN (${placeholders})`,
+        )
+        .get(...YOUTUBE_AUTH_COOKIE_NAMES) as { cnt?: number } | undefined;
+      const connected = typeof row?.cnt === 'number' && row.cnt > 0;
+      if (!connected) {
+        return { connected: false, account: null, updatedAt: null };
+      }
+      const stat = fs.statSync(dbPath);
+      return {
+        connected: true,
+        account: readChromiumAccountLabel(profileDir),
+        updatedAt: Math.round(stat.mtimeMs),
+      };
+    } finally {
+      db.close();
+    }
+  } catch {
+    return { connected: false, account: null, updatedAt: null };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 /** Stable, public, short video used to probe whether YouTube accepts this machine. */
@@ -158,6 +274,8 @@ export const SELF_TEST_VIDEO_ID = 'jNQXAC9IVRw';
 
 export class YtDlp implements MediaProvider {
   private readonly cookiesFile: string | null;
+  private readonly kioskProfileDir: string | null;
+  private readonly sleepRequestsSec: number;
 
   constructor(
     private readonly bin: string,
@@ -166,18 +284,44 @@ export class YtDlp implements MediaProvider {
     options: YtDlpOptions = {},
   ) {
     this.cookiesFile = options.cookiesFile ?? null;
+    this.kioskProfileDir = options.kioskProfileDir ?? null;
+    this.sleepRequestsSec =
+      typeof options.sleepRequestsSec === 'number' && Number.isFinite(options.sleepRequestsSec) && options.sleepRequestsSec > 0
+        ? options.sleepRequestsSec
+        : 0;
   }
 
   private cookieArgs(): string[] {
-    if (!this.cookiesFile || this.extraArgs.some((arg) => arg === '--cookies' || arg.startsWith('--cookies='))) {
+    const hasCustomCookies = this.extraArgs.some(
+      (arg) =>
+        arg === '--cookies' ||
+        arg.startsWith('--cookies=') ||
+        arg === '--cookies-from-browser' ||
+        arg.startsWith('--cookies-from-browser='),
+    );
+    if (hasCustomCookies) {
       return [];
     }
-    return fs.existsSync(this.cookiesFile) ? ['--cookies', this.cookiesFile] : [];
+    if (this.cookiesFile && fs.existsSync(this.cookiesFile)) {
+      return ['--cookies', this.cookiesFile];
+    }
+    if (this.kioskProfileDir && inspectKioskYoutubeSession(this.kioskProfileDir).connected) {
+      return ['--cookies-from-browser', `chromium:${this.kioskProfileDir}`];
+    }
+    return [];
+  }
+
+  private sleepArgs(): string[] {
+    if (this.sleepRequestsSec <= 0) return [];
+    if (this.extraArgs.some((arg) => arg === '--sleep-requests' || arg.startsWith('--sleep-requests='))) {
+      return [];
+    }
+    return ['--sleep-requests', String(this.sleepRequestsSec)];
   }
 
   private baseArgs(): string[] {
     // yt-dlp needs a JavaScript runtime for YouTube; Node is always available in our image.
-    return ['--no-warnings', '--js-runtimes', 'node', ...this.cookieArgs(), ...this.extraArgs];
+    return ['--no-warnings', '--js-runtimes', 'node', ...this.cookieArgs(), ...this.sleepArgs(), ...this.extraArgs];
   }
 
   /** Probes YouTube with a metadata-only request; resolves on success, rejects with a classified YtdlpError. */

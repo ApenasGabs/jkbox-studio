@@ -17,6 +17,7 @@ export interface ContainerOverrides {
   fetchFn?: FetchFn;
   log?: (msg: string) => void;
   externalClassifierLookup?: boolean;
+  runKioskBrowser?: (args: string[]) => Promise<void>;
 }
 
 /** Wires all services together (overridable for tests). */
@@ -27,7 +28,11 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
   const playlists = new PlaylistRepository(db, tracks);
   const media =
     overrides.media ??
-    new YtDlp(config.ytdlpPath, config.audioFormat, config.ytdlpExtraArgs, { cookiesFile: config.ytdlpCookiesFile });
+    new YtDlp(config.ytdlpPath, config.audioFormat, config.ytdlpExtraArgs, {
+      cookiesFile: config.ytdlpCookiesFile,
+      kioskProfileDir: config.ytdlpKioskProfileDir,
+      sleepRequestsSec: config.ytdlpSleepRequestsSec,
+    });
   const spotify = new SpotifyService(config.spotify, settings, overrides.fetchFn);
   const lyrics = new LyricsService(db, config.musicDir, overrides.fetchFn, overrides.log, undefined, {
     concurrency: config.lyricsPrefetchConcurrency,
@@ -52,6 +57,7 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
     {
       videoMode: config.videoMode,
       videoMaxHeight: config.videoMaxHeight,
+      minIntervalMs: config.downloadMinIntervalMs,
       log: overrides.log,
     },
   );
@@ -68,7 +74,13 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
     playlists,
   );
   jukebox.playlistImportMaxTracks = config.playlistImportMaxTracks;
-  jukebox.mediaHealth = new MediaHealthService(media, config.ytdlpCookiesFile, overrides.log ?? console.log);
+  jukebox.mediaHealth = new MediaHealthService(media, config.ytdlpCookiesFile, overrides.log ?? console.log, Date.now, {
+    potProviderUrl: config.ytdlpPotProviderUrl,
+    kioskProfileDir: config.ytdlpKioskProfileDir,
+    kioskBrowserHelper: config.kioskBrowserHelper,
+    fetchFn: overrides.fetchFn,
+    runKioskBrowser: overrides.runKioskBrowser,
+  });
   jukebox.lyricsPrefetchEnabled = config.lyricsPrefetch;
   jukebox.discovery = new DiscoveryService(
     tracks,

@@ -263,22 +263,14 @@ ensure_nodejs() {
 }
 
 ensure_ytdlp() {
-  if [ -x /usr/local/bin/yt-dlp ]; then
-    log "yt-dlp já presente em /usr/local/bin/yt-dlp; atualizando..."
-    if [ "$DRY_RUN" -eq 1 ]; then
-      log "[dry-run] Executaria /usr/local/bin/yt-dlp -U"
-      return 0
-    fi
-    timeout 60 /usr/local/bin/yt-dlp -U || log "AVISO: falha ao atualizar o yt-dlp; mantendo a versão atual."
-    return 0
-  fi
-  log "Instalando binário oficial yt-dlp em /usr/local/bin/yt-dlp..."
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "[dry-run] Baixaria yt-dlp para /usr/local/bin/yt-dlp"
+    log "[dry-run] Executaria ${SCRIPT_DIR}/jkbox-ytdlp-update.sh (yt-dlp + provedor PO token bgutil)"
     return 0
   fi
-  curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
-  chmod 0755 /usr/local/bin/yt-dlp
+  JKBOX_BASE_DIR="$JKBOX_BASE_DIR" \
+  JKBOX_USER="$JKBOX_USER" \
+  JKBOX_ENV_FILE="/etc/jkbox/jkbox.env" \
+    bash "${SCRIPT_DIR}/jkbox-ytdlp-update.sh" || log "AVISO: falha ao atualizar yt-dlp / provedor PO token; continuando."
 }
 
 install_packages() {
@@ -373,6 +365,8 @@ AUDIO_FORMAT=m4a
 VIDEO_MODE=cache
 VIDEO_MAX_HEIGHT=720
 JKBOX_YTDLP_AUTO_UPDATE=true
+YTDLP_SLEEP_REQUESTS_SEC=0.75
+DOWNLOAD_MIN_INTERVAL_MS=1500
 MDNS_HOSTNAME=${JKBOX_HOSTNAME}
 JKBOX_HOSTNAME_HELPER=/usr/local/bin/jkbox-hostname
 JKBOX_HOTSPOT_SSID=${JKBOX_HOTSPOT_SSID}
@@ -630,7 +624,7 @@ EOF
   mv -f /etc/polkit-1/rules.d/.50-jkbox-update.rules.tmp /etc/polkit-1/rules.d/50-jkbox-update.rules
 
   local unit
-  for unit in jkbox.service jkbox-update.service jkbox-update.timer jkbox-buttons.service jkbox-usb-mount@.service jkbox-wifi-fallback.service; do
+  for unit in jkbox.service jkbox-pot.service jkbox-update.service jkbox-update.timer jkbox-buttons.service jkbox-usb-mount@.service jkbox-wifi-fallback.service; do
     if [ -f "${os_src}/systemd/${unit}" ]; then
       cp "${os_src}/systemd/${unit}" "/etc/systemd/system/${unit}"
       chmod 0644 "/etc/systemd/system/${unit}"
@@ -638,10 +632,11 @@ EOF
   done
 
   systemctl daemon-reload
-  systemctl enable jkbox.service jkbox-update.timer jkbox-buttons.service jkbox-wifi-fallback.service
+  systemctl enable jkbox.service jkbox-pot.service jkbox-update.timer jkbox-buttons.service jkbox-wifi-fallback.service
   systemctl restart polkit.service >/dev/null 2>&1 || true
 
   if [ -e "${JKBOX_BASE_DIR}/current/server/dist/index.js" ]; then
+    systemctl restart jkbox-pot.service || true
     systemctl restart jkbox.service
     systemctl restart jkbox-buttons.service || true
   fi

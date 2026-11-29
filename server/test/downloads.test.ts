@@ -223,4 +223,34 @@ describe('DownloadManager audio-first & prioritized backfill', () => {
     expect(finalTrack.filePath).toBeTruthy();
     expect(finalTrack.videoPath).toBeNull();
   });
+
+  it('spaces consecutive YouTube download starts according to minIntervalMs (#105)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jkbox-dl-pace-'));
+    const db = openDb(path.join(dir, 'test.db'));
+    const tracks = new TrackRepository(db);
+    const media = new ControllableMedia();
+    let currentNow = 10_000;
+    const sleepCalls: number[] = [];
+    const manager = new DownloadManager(tracks, media, path.join(dir, 'music'), 2, async () => null, {
+      videoMode: 'off',
+      minIntervalMs: 1500,
+      now: () => currentNow,
+      sleep: async (ms) => {
+        sleepCalls.push(ms);
+        currentNow += ms;
+      },
+      log: () => {},
+    });
+
+    const t1 = tracks.upsertFromResult(ytResult('paceTrack01', 'Pace 1'));
+    const t2 = tracks.upsertFromResult(ytResult('paceTrack02', 'Pace 2'));
+    const t3 = tracks.upsertFromResult(ytResult('paceTrack03', 'Pace 3'));
+    manager.ensure(t1.id);
+    manager.ensure(t2.id);
+    manager.ensure(t3.id);
+    await manager.idle();
+
+    expect(media.audioCalls).toEqual(['paceTrack01', 'paceTrack02', 'paceTrack03']);
+    expect(sleepCalls).toEqual([1500, 1500]);
+  });
 });

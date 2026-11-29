@@ -250,6 +250,9 @@ export const api = {
   applySystemUpdate: () => post<SystemUpdateApplyResult>('/api/system/update/apply'),
   mediaStatus: () => request<MediaStatus>('/api/system/media'),
   checkMedia: () => post<MediaStatus>('/api/system/media/check'),
+  startYoutubeTvLogin: () => post<MediaStatus>('/api/system/youtube-tv-login/start'),
+  finishYoutubeTvLogin: () => post<MediaStatus>('/api/system/youtube-tv-login/finish'),
+  logoutYoutubeTv: () => request<MediaStatus>('/api/system/youtube-tv-login', { method: 'DELETE' }),
   uploadYoutubeCookies: (content: string) =>
     request<MediaStatus>('/api/system/youtube-cookies', {
       method: 'PUT',

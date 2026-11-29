@@ -10,6 +10,9 @@ export interface YoutubeMediaPanelProps {
   /** Overridable transport for tests. */
   fetchStatus?: () => Promise<MediaStatus>;
   runCheck?: () => Promise<MediaStatus>;
+  startTvLogin?: () => Promise<MediaStatus>;
+  finishTvLogin?: () => Promise<MediaStatus>;
+  logoutTv?: () => Promise<MediaStatus>;
   uploadCookies?: (content: string) => Promise<MediaStatus>;
   removeCookies?: () => Promise<MediaStatus>;
 }
@@ -27,6 +30,17 @@ const HEALTH_LABEL: Record<YoutubeHealth, string> = {
 export const youtubeHealthLabel = (status: MediaStatus | null): string =>
   status?.youtube ? HEALTH_LABEL[status.youtube.status] : 'Não testado';
 
+export const formatYoutubeAccountLabel = (status: MediaStatus | null): string => {
+  const login = status?.kioskLogin;
+  if (login?.connected) {
+    return login.account ? `Conectado ao YouTube ✓ (conta ${login.account})` : 'Conectado ao YouTube ✓ (na TV)';
+  }
+  if (status?.cookies.present) {
+    return 'Configurados via cookies.txt';
+  }
+  return 'Não conectada';
+};
+
 const formatDateTime = (ts: number | null): string | null =>
   ts ? new Date(ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : null;
 
@@ -34,8 +48,10 @@ const BUTTON =
   'inline-flex min-h-11 items-center justify-center rounded-lg px-3 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-2 disabled:opacity-50';
 
 /**
- * Host card that diagnoses yt-dlp/YouTube (version, cookies, bot check) and manages the
- * cookies.txt that lets downloads pass YouTube's "confirm you're not a bot" wall (#92).
+ * Host card that diagnoses yt-dlp/YouTube across layers (#92, #105):
+ * 1) Automatic PO token (bgutil-ytdlp-pot-provider),
+ * 2) TV login directly in the Kiosk Chromium profile without a PC,
+ * 3) Manual Netscape `cookies.txt` upload under a collapsed "Avançado" section.
  */
 export function YoutubeMediaPanel({
   onToast,
@@ -43,13 +59,16 @@ export function YoutubeMediaPanel({
   initialStatus,
   fetchStatus = () => api.mediaStatus(),
   runCheck = () => api.checkMedia(),
+  startTvLogin = () => api.startYoutubeTvLogin(),
+  finishTvLogin = () => api.finishYoutubeTvLogin(),
+  logoutTv = () => api.logoutYoutubeTv(),
   uploadCookies = (content) => api.uploadYoutubeCookies(content),
   removeCookies = () => api.removeYoutubeCookies(),
 }: YoutubeMediaPanelProps) {
   const [status, setStatus] = useState<MediaStatus | null>(initialStatus ?? null);
   const [loading, setLoading] = useState(initialStatus === undefined);
   const [locked, setLocked] = useState(false);
-  const [busy, setBusy] = useState<'check' | 'upload' | 'remove' | null>(null);
+  const [busy, setBusy] = useState<'check' | 'tv-start' | 'tv-finish' | 'tv-logout' | 'upload' | 'remove' | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -102,6 +121,52 @@ export function YoutubeMediaPanel({
     }
   };
 
+  const onStartTvLogin = async () => {
+    setBusy('tv-start');
+    try {
+      const next = await startTvLogin();
+      setStatus(next);
+      onToast('Tela de login aberta na TV — entre com uma conta secundária e toque em "Concluir login na TV"');
+    } catch (err) {
+      handleError(err, 'Falha ao abrir login na TV');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onFinishTvLogin = async () => {
+    setBusy('tv-finish');
+    try {
+      const next = await finishTvLogin();
+      setStatus(next);
+      if (next.youtube?.status === 'ok') {
+        onToast('Login concluído — YouTube liberado ✓');
+      } else if (next.kioskLogin?.connected) {
+        onToast(`Conta conectada, mas o YouTube respondeu: ${youtubeHealthLabel(next)}`, true);
+      } else {
+        onToast('Nenhuma sessão detectada na TV. Conclua o login na tela da TV e tente novamente.', true);
+      }
+    } catch (err) {
+      handleError(err, 'Falha ao concluir o login na TV');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onLogoutTv = async () => {
+    if (!window.confirm('Sair da conta do YouTube conectada na TV desta jukebox?')) return;
+    setBusy('tv-logout');
+    try {
+      const next = await logoutTv();
+      setStatus(next);
+      onToast('Conta do YouTube desconectada da TV');
+    } catch (err) {
+      handleError(err, 'Falha ao sair da conta do YouTube');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const onFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -138,6 +203,10 @@ export function YoutubeMediaPanel({
 
   const health = status?.youtube?.status ?? null;
   const healthy = health === 'ok';
+  const poTokenActive = Boolean(status?.poToken?.active);
+  const poTokenVersion = status?.poToken?.version ?? null;
+  const tvConnected = Boolean(status?.kioskLogin?.connected);
+  const tvLoginOpen = Boolean(status?.kioskLogin?.loginOpen);
   const cookiesDate = formatDateTime(status?.cookies.updatedAt ?? null);
   const checkedAt = formatDateTime(status?.youtube?.checkedAt ?? null);
 
@@ -170,16 +239,27 @@ export function YoutubeMediaPanel({
         <p className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-200">{loadError}</p>
       ) : (
         <>
-          <dl className="grid grid-cols-2 gap-2 text-xs">
+          <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+            <div className="rounded-lg bg-black/25 px-3 py-2">
+              <dt className="text-[11px] text-zinc-400">Token automático</dt>
+              <dd className="mt-0.5 font-semibold text-zinc-100">
+                <span className={poTokenActive ? 'text-emerald-300' : 'text-zinc-300'}>
+                  Token automático: {poTokenActive ? 'ativo' : 'inativo'}
+                </span>
+                {poTokenVersion ? <span className="ml-1 font-mono text-[11px] text-zinc-400">(v{poTokenVersion})</span> : null}
+              </dd>
+            </div>
+            <div className="rounded-lg bg-black/25 px-3 py-2">
+              <dt className="text-[11px] text-zinc-400">Conta conectada</dt>
+              <dd className="mt-0.5 font-semibold text-zinc-100">{formatYoutubeAccountLabel(status)}</dd>
+            </div>
+            <div className="rounded-lg bg-black/25 px-3 py-2">
+              <dt className="text-[11px] text-zinc-400">Último teste</dt>
+              <dd className="mt-0.5 font-semibold text-zinc-100">{checkedAt ?? 'Ainda não testado'}</dd>
+            </div>
             <div className="rounded-lg bg-black/25 px-3 py-2">
               <dt className="text-[11px] text-zinc-400">Versão do yt-dlp</dt>
               <dd className="mt-0.5 font-mono font-semibold text-zinc-100">{status?.ytdlpVersion ?? 'indisponível'}</dd>
-            </div>
-            <div className="rounded-lg bg-black/25 px-3 py-2">
-              <dt className="text-[11px] text-zinc-400">Cookies</dt>
-              <dd className="mt-0.5 font-semibold text-zinc-100">
-                {status?.cookies.present ? `Configurados${cookiesDate ? ` · ${cookiesDate}` : ''}` : 'Não configurados'}
-              </dd>
             </div>
           </dl>
 
@@ -189,6 +269,12 @@ export function YoutubeMediaPanel({
             </p>
           )}
           {checkedAt && <p className="text-[11px] text-zinc-400">Último teste: {checkedAt}</p>}
+
+          <p className="text-xs text-zinc-400">
+            Se o YouTube pedir confirmação de robô na festa, toque em{' '}
+            <strong className="font-semibold text-zinc-200">Entrar no YouTube pela TV</strong>. Recomendamos usar uma{' '}
+            <strong className="font-semibold text-zinc-200">conta secundária</strong> do Google/YouTube.
+          </p>
 
           <div className="flex flex-wrap gap-2">
             <button
@@ -201,39 +287,79 @@ export function YoutubeMediaPanel({
             </button>
             <button
               type="button"
-              onClick={() => fileInput.current?.click()}
+              onClick={() => void onStartTvLogin()}
               disabled={busy !== null}
               className={`${BUTTON} bg-accent text-white hover:brightness-110`}
             >
-              {busy === 'upload' ? 'Enviando…' : status?.cookies.present ? 'Trocar cookies.txt' : 'Enviar cookies.txt'}
+              {busy === 'tv-start' ? 'Abrindo na TV…' : 'Entrar no YouTube pela TV'}
             </button>
-            {status?.cookies.present && (
+            {tvLoginOpen && (
               <button
                 type="button"
-                onClick={() => void remove()}
+                onClick={() => void onFinishTvLogin()}
+                disabled={busy !== null}
+                className={`${BUTTON} bg-emerald-600 text-white hover:brightness-110`}
+              >
+                {busy === 'tv-finish' ? 'Validando…' : 'Concluir login na TV'}
+              </button>
+            )}
+            {tvConnected && (
+              <button
+                type="button"
+                onClick={() => void onLogoutTv()}
                 disabled={busy !== null}
                 className={`${BUTTON} border border-white/15 text-zinc-200 hover:bg-white/10`}
               >
-                {busy === 'remove' ? 'Removendo…' : 'Remover cookies'}
+                {busy === 'tv-logout' ? 'Saindo…' : 'Sair'}
               </button>
             )}
-            <input
-              ref={fileInput}
-              type="file"
-              accept=".txt,text/plain"
-              className="sr-only"
-              aria-label="Arquivo cookies.txt do YouTube"
-              onChange={(event) => void onFile(event)}
-            />
           </div>
 
-          <details className="text-xs text-zinc-300">
-            <summary className="min-h-11 cursor-pointer py-3 leading-5 font-semibold text-zinc-200">Como gerar o cookies.txt</summary>
-            <ol className="ml-4 mt-1 list-decimal space-y-1 text-zinc-400">
-              <li>Num navegador de computador, entre no YouTube com uma conta (de preferência secundária).</li>
-              <li>Instale a extensão “Get cookies.txt LOCALLY” e exporte os cookies de youtube.com.</li>
-              <li>Envie o arquivo aqui. Ele fica só nesta jukebox, legível apenas pelo serviço.</li>
-            </ol>
+          <details className="rounded-xl border border-white/10 bg-black/20 px-3 py-1 text-xs text-zinc-300">
+            <summary className="min-h-11 cursor-pointer py-3 leading-5 font-semibold text-zinc-200">
+              Avançado (enviar cookies.txt manual)
+            </summary>
+            <div className="flex flex-col gap-2.5 pb-3 pt-1">
+              <p className="text-zinc-400">
+                Cookies manuais:{' '}
+                <strong className="text-zinc-200">
+                  {status?.cookies.present ? `Configurados${cookiesDate ? ` · ${cookiesDate}` : ''}` : 'Não configurados'}
+                </strong>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInput.current?.click()}
+                  disabled={busy !== null}
+                  className={`${BUTTON} bg-white/10 text-zinc-100 hover:bg-white/20`}
+                >
+                  {busy === 'upload' ? 'Enviando…' : status?.cookies.present ? 'Trocar cookies.txt' : 'Enviar cookies.txt'}
+                </button>
+                {status?.cookies.present && (
+                  <button
+                    type="button"
+                    onClick={() => void remove()}
+                    disabled={busy !== null}
+                    className={`${BUTTON} border border-white/15 text-zinc-200 hover:bg-white/10`}
+                  >
+                    {busy === 'remove' ? 'Removendo…' : 'Remover cookies'}
+                  </button>
+                )}
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept=".txt,text/plain"
+                  className="sr-only"
+                  aria-label="Arquivo cookies.txt do YouTube"
+                  onChange={(event) => void onFile(event)}
+                />
+              </div>
+              <ol className="ml-4 list-decimal space-y-1 text-zinc-400">
+                <li>Num navegador de computador, entre no YouTube com uma conta secundária.</li>
+                <li>Instale a extensão “Get cookies.txt LOCALLY” e exporte os cookies de youtube.com.</li>
+                <li>Envie o arquivo aqui. Ele fica só nesta jukebox, legível apenas pelo serviço.</li>
+              </ol>
+            </div>
           </details>
         </>
       )}

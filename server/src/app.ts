@@ -13,7 +13,7 @@ import { HostAuth, HostAuthError, memorySettings } from './services/hostAuth.js'
 import type { Jukebox, SearchSource } from './services/jukebox.js';
 import { scanLibrary } from './services/library.js';
 import { LyricsError } from './services/lyrics.js';
-import { CookiesValidationError, MAX_COOKIES_BYTES } from './services/mediaHealth.js';
+import { CookiesValidationError, KioskLoginError, MAX_COOKIES_BYTES } from './services/mediaHealth.js';
 import { MdnsError, type MdnsService } from './services/mdns.js';
 import { PlaylistError } from './services/playlists.js';
 import { QueueError } from './services/queue.js';
@@ -209,6 +209,33 @@ export const createApp = ({
     try {
       res.json(await jukebox.mediaHealth!.removeCookies());
     } catch (err) {
+      next(err);
+    }
+  });
+
+  api.post('/system/youtube-tv-login/start', requireHost, requireMediaHealth, async (_req, res, next) => {
+    try {
+      res.json(await jukebox.mediaHealth!.startTvLogin());
+    } catch (err) {
+      if (err instanceof KioskLoginError) return void res.status(err.status).json({ error: err.message });
+      next(err);
+    }
+  });
+
+  api.post('/system/youtube-tv-login/finish', requireHost, requireMediaHealth, async (_req, res, next) => {
+    try {
+      res.json(await jukebox.mediaHealth!.finishTvLogin());
+    } catch (err) {
+      if (err instanceof KioskLoginError) return void res.status(err.status).json({ error: err.message });
+      next(err);
+    }
+  });
+
+  api.delete('/system/youtube-tv-login', requireHost, requireMediaHealth, async (_req, res, next) => {
+    try {
+      res.json(await jukebox.mediaHealth!.logoutTv());
+    } catch (err) {
+      if (err instanceof KioskLoginError) return void res.status(err.status).json({ error: err.message });
       next(err);
     }
   });

@@ -29,6 +29,8 @@ interface Props {
   onMoveItem?: (entry: QueueEntry, toIndex: number) => void | Promise<unknown>;
   drag?: QueueListDragProps;
   compact?: boolean;
+  /** True when Spotify Connect is the active audio output (YouTube failures only affect the video clip, never audio). */
+  isSpotifyOutput?: boolean;
 }
 
 function readSafeClientId(override?: string): string {
@@ -43,15 +45,25 @@ function DownloadStatus({
   entry,
   live,
   retryControl,
+  isSpotifyOutput = false,
 }: {
   entry: QueueEntry;
   live?: DownloadInfo;
   retryControl?: React.ReactNode;
+  isSpotifyOutput?: boolean;
 }) {
   const status = live?.status ?? entry.track.status;
   const progress = live?.progress ?? entry.track.progress;
   if (status === 'ready') return null;
   if (status === 'error') {
+    if (isSpotifyOutput) {
+      return (
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-xs text-zinc-400">áudio via Spotify Connect (sem clipe do YouTube)</span>
+          {retryControl}
+        </div>
+      );
+    }
     return (
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="text-xs text-red-300">falha no download</span>
@@ -59,6 +71,7 @@ function DownloadStatus({
       </div>
     );
   }
+  if (isSpotifyOutput && status === 'pending') return null;
   return (
     <div className="mt-1 flex items-center gap-2">
       <div className="h-1 w-24 overflow-hidden rounded-full bg-white/10">
@@ -94,6 +107,7 @@ export function QueueList({
   onMoveItem,
   drag,
   compact,
+  isSpotifyOutput = false,
 }: Props) {
   const me = readSafeClientId(clientId);
   if (queue.length === 0) {
@@ -114,7 +128,7 @@ export function QueueList({
     (count, entry) => ((downloads[entry.trackId]?.status ?? entry.track.status) === 'error' ? count + 1 : count),
     0,
   );
-  const showBatchActions = canManageFailed && failedCount > 0 && Boolean(onRetryAllFailed || onClearFailed);
+  const showBatchActions = !isSpotifyOutput && canManageFailed && failedCount > 0 && Boolean(onRetryAllFailed || onClearFailed);
   const hasPositionHandlers = Boolean(onMoveItem || onReorder);
   const hasPlayNextHandler = Boolean(onPlayNext || onMoveItem || onReorder);
 
@@ -289,7 +303,12 @@ export function QueueList({
                       )}
                     </div>
                   )}
-                  <DownloadStatus entry={entry} live={downloads[entry.trackId]} retryControl={retryControl} />
+                  <DownloadStatus
+                    entry={entry}
+                    live={downloads[entry.trackId]}
+                    retryControl={retryControl}
+                    isSpotifyOutput={isSpotifyOutput}
+                  />
                 </div>
               </div>
               <div

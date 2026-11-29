@@ -411,9 +411,24 @@ export type SystemUpdateMode = 'kiosk-os' | 'docker' | 'dev';
 
 export type YoutubeHealth = 'ok' | 'bot_check' | 'outdated' | 'missing' | 'unavailable' | 'network' | 'unknown';
 
-/** `GET /api/system/media` — yt-dlp/YouTube diagnostics for the Host (#92). */
+export interface PoTokenStatus {
+  active: boolean;
+  version: string | null;
+}
+
+export interface KioskLoginStatus {
+  connected: boolean;
+  account: string | null;
+  updatedAt: number | null;
+  loginOpen: boolean;
+  supported: boolean;
+}
+
+/** `GET /api/system/media` — yt-dlp/YouTube diagnostics for the Host (#92, #105). */
 export interface MediaStatus {
   ytdlpVersion: string | null;
+  poToken?: PoTokenStatus;
+  kioskLogin?: KioskLoginStatus;
   cookies: { present: boolean; updatedAt: number | null; sizeBytes: number | null };
   youtube: { status: YoutubeHealth; message: string | null; checkedAt: number } | null;
 }

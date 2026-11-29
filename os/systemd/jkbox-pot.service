@@ -1,0 +1,25 @@
+[Unit]
+Description=jkbox-studio YouTube PO Token Provider (bgutil)
+Documentation=https://github.com/Brainicism/bgutil-ytdlp-pot-provider
+After=network.target
+PartOf=jkbox.service
+
+[Service]
+Type=simple
+User=jkbox
+Group=jkbox
+WorkingDirectory=/opt/jkbox/bgutil-pot-provider/server
+Environment=NODE_ENV=production
+EnvironmentFile=-/etc/jkbox/jkbox.env
+ConditionPathExists=/opt/jkbox/bgutil-pot-provider/server/build/main.js
+ExecStart=/usr/bin/env node /opt/jkbox/bgutil-pot-provider/server/build/main.js --host 127.0.0.1 --port 4416
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
