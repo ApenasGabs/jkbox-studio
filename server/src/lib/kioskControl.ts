@@ -8,7 +8,8 @@ export type KioskControl =
   | { action: 'toggle' }
   | { action: 'volume'; value: number }
   | { action: 'stage'; value: KioskStageView }
-  | { action: 'reactions'; value: boolean };
+  | { action: 'reactions'; value: boolean }
+  | { action: 'videoLyricsOverlay'; value: boolean };
 
 const STAGE_VIEWS = new Set<string>(KIOSK_STAGE_VIEWS);
 
@@ -33,9 +34,10 @@ export function parseKioskControl(body: unknown): ParseKioskControlResult {
       }
       return { ok: true, control: { action, value: value as KioskStageView } };
     case 'reactions':
+    case 'videoLyricsOverlay':
       if (typeof value !== 'boolean') return { ok: false, error: 'value deve ser booleano' };
       return { ok: true, control: { action, value } };
     default:
-      return { ok: false, error: 'action deve ser play, pause, toggle, volume, stage ou reactions' };
+      return { ok: false, error: 'action deve ser play, pause, toggle, volume, stage, reactions ou videoLyricsOverlay' };
   }
 }

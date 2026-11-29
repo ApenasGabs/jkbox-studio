@@ -156,6 +156,7 @@ export function Kiosk() {
     autoDj,
     smartShuffle,
     setSmartShuffle,
+    kioskSettings: liveKioskSettings,
     position,
     downloads,
     lyricsOffset,
@@ -709,9 +710,33 @@ export function Kiosk() {
       case 'reactions':
         setReactionsEnabled(control.value);
         return;
+      case 'videoLyricsOverlay':
+        setVideoLyricsOverlay(control.value);
+        return;
     }
   };
   useEffect(() => subscribeKioskControl((control) => kioskControlRef.current(control)), [subscribeKioskControl]);
+
+  const syncedKioskSettings = liveKioskSettings ?? config?.kioskSettings ?? null;
+  const initialLocalDefaultViewRef = useRef(defaultView);
+  const lastSyncedDefaultViewRef = useRef<DefaultStageView | null>(null);
+  useEffect(() => {
+    if (!syncedKioskSettings) return;
+    if (lastSyncedDefaultViewRef.current !== syncedKioskSettings.defaultStageView) {
+      const prevSynced = lastSyncedDefaultViewRef.current;
+      lastSyncedDefaultViewRef.current = syncedKioskSettings.defaultStageView;
+      setDefaultView(syncedKioskSettings.defaultStageView);
+      if (prevSynced !== null || syncedKioskSettings.defaultStageView !== initialLocalDefaultViewRef.current) {
+        setStageMode(
+          syncedKioskSettings.defaultStageView === 'video-lyrics' ? 'video' : syncedKioskSettings.defaultStageView,
+        );
+      }
+    }
+    setVideoLyricsOverlay(syncedKioskSettings.videoLyricsOverlay);
+    setReactionsEnabled(syncedKioskSettings.reactionsEnabled);
+    setQrModeOverride(syncedKioskSettings.qrAddressMode);
+    setGestureSettings((prev) => saveGestureSettings({ ...prev, ...syncedKioskSettings.gesture }));
+  }, [syncedKioskSettings]);
 
   const handleStageVolumeError = useCallback(
     (info: { message: string }) => toast.show(info.message, true),
@@ -719,10 +744,17 @@ export function Kiosk() {
   );
   const applyStageSpotifyVolume = useSpotifyVolumeControl(setSpotifyVolume, handleStageVolumeError);
 
+  const persistKioskSettings = useCallback((patch: Parameters<typeof api.updateKioskSettings>[0]) => {
+    void api.updateKioskSettings(patch).catch((err) => {
+      console.warn('[kiosk] falha ao sincronizar configuracao do Kiosk:', err);
+    });
+  }, []);
+
   const handleDefaultViewChange = (next: DefaultStageView) => {
     setDefaultView(next);
     setStageMode(next === 'video-lyrics' ? 'video' : next);
     setVideoLyricsOverlay(next === 'video-lyrics');
+    persistKioskSettings({ defaultStageView: next, videoLyricsOverlay: next === 'video-lyrics' });
   };
 
   const run: RunFn = async (action, ok) => {
@@ -816,15 +848,21 @@ export function Kiosk() {
   );
   const url = accessTargets.qrUrl;
   const publicUrlWarning = network?.publicUrlWarning ?? config?.publicUrlWarning ?? null;
-  const handleSelectQrMode = useCallback((mode: QrAddressMode) => {
-    setQrModeOverride(mode);
-  }, []);
+  const handleSelectQrMode = useCallback(
+    (mode: QrAddressMode) => {
+      setQrModeOverride(mode);
+      persistKioskSettings({ qrAddressMode: mode });
+    },
+    [persistKioskSettings],
+  );
   const handleToggleQrMode = useCallback(() => {
     setQrModeOverride((prev) => {
       const currentMode = prev ?? (accessTargets.activeMode === 'mdns' ? 'mdns' : 'ip');
-      return currentMode === 'mdns' ? 'ip' : 'mdns';
+      const nextMode: QrAddressMode = currentMode === 'mdns' ? 'ip' : 'mdns';
+      persistKioskSettings({ qrAddressMode: nextMode });
+      return nextMode;
     });
-  }, [accessTargets.activeMode]);
+  }, [accessTargets.activeMode, persistKioskSettings]);
   const effectiveDuration = isSpotifyOutput ? current?.track.durationSec || 0 : time.duration || current?.track.durationSec || 0;
   const progressPct = effectiveDuration > 0 ? Math.min(100, (effectiveCurrentSec / effectiveDuration) * 100) : 0;
   const remainingSec = effectiveDuration > 0 ? Math.max(0, effectiveDuration - effectiveCurrentSec) : Number.POSITIVE_INFINITY;
@@ -1231,9 +1269,22 @@ export function Kiosk() {
 
   const [gestureSettings, setGestureSettings] = useState<GestureSettings>(loadGestureSettings);
 
-  const handleGestureSettingsChange = useCallback((next: GestureSettings) => {
-    setGestureSettings(saveGestureSettings(next));
-  }, []);
+  const handleGestureSettingsChange = useCallback(
+    (next: GestureSettings) => {
+      const saved = saveGestureSettings(next);
+      setGestureSettings(saved);
+      persistKioskSettings({
+        gesture: {
+          enabled: saved.enabled,
+          resolution: saved.resolution,
+          hudMode: saved.hudMode,
+          dwellMs: saved.dwellMs,
+          minHandScale: saved.minHandScale,
+        },
+      });
+    },
+    [persistKioskSettings],
+  );
 
   const gestureContext: GestureContextMode =
     activeScope === 'main' || activeScope === 'unlock' ? 'stage' : 'modal';
@@ -2037,7 +2088,13 @@ export function Kiosk() {
           defaultView={defaultView}
           onDefaultViewChange={handleDefaultViewChange}
           reactionsEnabled={reactionsEnabled}
-          onToggleReactions={() => setReactionsEnabled((v) => !v)}
+          onToggleReactions={() =>
+            setReactionsEnabled((prev) => {
+              const next = !prev;
+              persistKioskSettings({ reactionsEnabled: next });
+              return next;
+            })
+          }
           onEditCurrentTrack={() => {
             if (!current) return;
             setSettingsOpen(false);

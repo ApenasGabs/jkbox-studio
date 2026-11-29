@@ -49,6 +49,7 @@ import { useQueueRetryActions } from '../lib/queueRetry';
 import {
   type AppConfig,
   type JukeboxState,
+  type KioskSettingsPatch,
   type PlaylistImportResult,
   type PlaylistSummary,
   type QueueEntry,
@@ -142,11 +143,14 @@ export const Remote = ({
     autoDj,
     smartShuffle,
     setSmartShuffle,
+    kioskSettings,
+    setKioskSettings,
     position,
     downloads: liveDownloads,
     lyricsOffset,
     mdns,
     setMdns,
+    network,
     notice,
     connected,
     send,
@@ -190,6 +194,7 @@ export const Remote = ({
   const [pinInput, setPinInput] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
+  const [lyricsSyncBusy, setLyricsSyncBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const importingPlaylistRef = useRef(false);
@@ -206,10 +211,52 @@ export const Remote = ({
   const duration = current?.track.durationSec ?? 0;
   const livePositionSec = useInterpolatedTime(position, Boolean(current), connected, current?.track.durationSec);
   const queueRemainingSec = current ? (duration > 0 ? Math.max(0, duration - livePositionSec) : null) : 0;
-  const { lyrics, loading: lyricsLoading, error: lyricsError, reload: reloadLyrics } = useTrackLyrics(
+  const { lyrics, setLyrics, loading: lyricsLoading, error: lyricsError, reload: reloadLyrics } = useTrackLyrics(
     current?.trackId,
     lyricsOffset,
   );
+  const effectiveKioskSettings = kioskSettings ?? config?.kioskSettings ?? null;
+  const activeDownloadsCount = Object.values(downloads).filter(
+    (d) => d.status === 'downloading' || d.status === 'pending',
+  ).length;
+  const updateKioskSettings = useCallback(
+    async (patch: KioskSettingsPatch) => {
+      const res = await api.updateKioskSettings(patch);
+      setKioskSettings(res.kioskSettings);
+      setConfig((prev) => (prev ? { ...prev, kioskSettings: res.kioskSettings } : prev));
+      return res.kioskSettings;
+    },
+    [setKioskSettings],
+  );
+  const adjustLyricsOffset = useCallback(
+    async (nextOffsetMs: number) => {
+      if (!current || lyricsSyncBusy) return;
+      const clamped = Math.max(-300_000, Math.min(300_000, Math.round(nextOffsetMs)));
+      setLyricsSyncBusy(true);
+      try {
+        const updated = await api.updateLyricsOffset(current.trackId, clamped);
+        setLyrics(updated);
+      } catch (err) {
+        toast.show((err as Error).message, true);
+      } finally {
+        setLyricsSyncBusy(false);
+      }
+    },
+    [current, lyricsSyncBusy, setLyrics, toast.show],
+  );
+  const refreshTrackLyrics = useCallback(async () => {
+    if (!current || lyricsSyncBusy) return;
+    setLyricsSyncBusy(true);
+    try {
+      await api.clearLyrics(current.trackId);
+      reloadLyrics();
+      toast.show('Buscando letra novamente…');
+    } catch (err) {
+      toast.show((err as Error).message, true);
+    } finally {
+      setLyricsSyncBusy(false);
+    }
+  }, [current, lyricsSyncBusy, reloadLyrics, toast.show]);
   const canEditMetadata = resolveEffectiveRemoteRole(config, hostVerified, embedded) === 'host';
   usePwaAccessSync({ hasHostAccess: canEditMetadata, embedded });
   const spotifyBadge = formatSpotifyOutputBadge(playbackOutput);
@@ -971,17 +1018,67 @@ export const Remote = ({
           />
         </section>
       ) : view === 'lyrics' ? (
-        <section className="px-4">
+        <section className="flex flex-col gap-2.5 px-4">
           {current ? (
-            <LyricsView
-              variant="remote"
-              lyrics={lyrics}
-              loading={lyricsLoading}
-              error={lyricsError}
-              currentTimeSec={livePositionSec}
-              onRetry={reloadLyrics}
-              className="h-[58dvh] min-h-[300px] max-h-[560px]"
-            />
+            <>
+              {canEditMetadata && (
+                <div
+                  className="glass flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                  aria-label="Sincronia da letra pelo Host"
+                >
+                  <span className="text-zinc-300">
+                    Sincronia da letra:{' '}
+                    <code className="font-mono font-semibold text-white">
+                      {((lyrics?.offsetMs ?? 0) / 1000 >= 0 ? '+' : '')}
+                      {((lyrics?.offsetMs ?? 0) / 1000).toFixed(1)}s
+                    </code>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={lyricsSyncBusy}
+                      onClick={() => void adjustLyricsOffset((lyrics?.offsetMs ?? 0) - 500)}
+                      className="rounded-lg bg-white/10 px-2.5 py-1.5 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
+                    >
+                      -0.5s
+                    </button>
+                    <button
+                      type="button"
+                      disabled={lyricsSyncBusy || (lyrics?.offsetMs ?? 0) === 0}
+                      onClick={() => void adjustLyricsOffset(0)}
+                      className="rounded-lg bg-white/10 px-2.5 py-1.5 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
+                    >
+                      Zerar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={lyricsSyncBusy}
+                      onClick={() => void adjustLyricsOffset((lyrics?.offsetMs ?? 0) + 500)}
+                      className="rounded-lg bg-white/10 px-2.5 py-1.5 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
+                    >
+                      +0.5s
+                    </button>
+                    <button
+                      type="button"
+                      disabled={lyricsSyncBusy}
+                      onClick={() => void refreshTrackLyrics()}
+                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 font-semibold text-zinc-200 hover:bg-white/15 disabled:opacity-50"
+                    >
+                      Rebuscar
+                    </button>
+                  </div>
+                </div>
+              )}
+              <LyricsView
+                variant="remote"
+                lyrics={lyrics}
+                loading={lyricsLoading}
+                error={lyricsError}
+                currentTimeSec={livePositionSec}
+                onRetry={reloadLyrics}
+                className="h-[58dvh] min-h-[300px] max-h-[560px]"
+              />
+            </>
           ) : (
             <div className="glass flex flex-col items-center gap-3 px-6 py-12 text-center">
               <span className="text-4xl">🎤</span>
@@ -1182,6 +1279,10 @@ export const Remote = ({
           smartShuffleEnabled={smartShuffleEnabled}
           smartShuffleBusy={smartShuffleBusy}
           onToggleSmartShuffle={toggleSmartShuffle}
+          kioskSettings={effectiveKioskSettings}
+          onUpdateKioskSettings={updateKioskSettings}
+          network={network}
+          downloadsActive={activeDownloadsCount}
           playlists={hostPlaylists}
           reloadKey={catalogReloadKey}
           mdns={mdns}
@@ -1214,6 +1315,14 @@ export const Remote = ({
             setHostPanelOpen(false);
             setDiscoveryContext(buildDiscoveryContext({ mode: 'vibe' }));
           }}
+          onEditCurrentTrack={
+            current
+              ? () => {
+                  setHostPanelOpen(false);
+                  setEditingTrack(editableFromTrack(current.track));
+                }
+              : undefined
+          }
           onAddCurrentToPlaylist={() => {
             if (!current) return;
             setHostPanelOpen(false);

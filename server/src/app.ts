@@ -3,6 +3,7 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { Config } from './config.js';
 import { parseKioskControl } from './lib/kioskControl.js';
+import { parseKioskSettingsPatch } from './lib/kioskSettings.js';
 import { parseMetadataPatch } from './lib/metadata.js';
 import { resolveEffectivePublicUrl } from './lib/networkUrl.js';
 import { streamFile } from './lib/stream.js';
@@ -125,6 +126,7 @@ export const createApp = ({
       smartShuffle: jukebox.smartShuffleState,
       smartShuffleEnabled: jukebox.smartShuffleEnabled,
       playbackOutput: jukebox.playbackOutput,
+      kioskSettings: jukebox.kioskSettings,
       spotify: spotify.status(),
       mdns: mdns?.status() ?? null,
     });
@@ -190,8 +192,20 @@ export const createApp = ({
   api.post('/kiosk/control', requireHost, (req, res) => {
     const parsed = parseKioskControl(req.body);
     if (!parsed.ok) return void res.status(400).json({ error: parsed.error });
+    if (parsed.control.action === 'reactions') {
+      jukebox.updateKioskSettings({ reactionsEnabled: parsed.control.value });
+    } else if (parsed.control.action === 'videoLyricsOverlay') {
+      jukebox.updateKioskSettings({ videoLyricsOverlay: parsed.control.value });
+    }
     jukebox.emit('kiosk_control', parsed.control);
     res.json({ ok: true, control: parsed.control });
+  });
+
+  api.patch('/kiosk/settings', requireHost, (req, res) => {
+    const parsed = parseKioskSettingsPatch(req.body);
+    if (!parsed.ok) return void res.status(400).json({ error: parsed.error });
+    const kioskSettings = jukebox.updateKioskSettings(parsed.patch);
+    res.json({ kioskSettings });
   });
 
   api.patch('/host/settings', requireHost, (req, res) => {

@@ -29,6 +29,8 @@ import type {
   TrackMetadataPatch,
   HostPinStatus,
   KioskControl,
+  KioskSettings,
+  KioskSettingsPatch,
   SystemUpdateApplyResult,
   SystemUpdateStatus,
 } from './types';
@@ -202,11 +204,18 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ offsetMs }),
     }),
+  clearLyrics: (trackId: string) =>
+    request<void>(`/api/tracks/${encodeURIComponent(trackId)}/lyrics`, { method: 'DELETE' }),
   verifyPin: (pin?: string) => post<{ ok: boolean }>('/api/host/verify', pin === undefined ? undefined : { pin }),
   hostPinStatus: () => request<HostPinStatus>('/api/host/pin'),
   updateHostPin: (patch: { pin?: string; enabled?: boolean }) =>
     request<HostPinStatus>('/api/host/pin', { method: 'PATCH', body: JSON.stringify(patch) }),
   kioskControl: (control: KioskControl) => post<{ ok: boolean; control: KioskControl }>('/api/kiosk/control', control),
+  updateKioskSettings: (patch: KioskSettingsPatch) =>
+    request<{ kioskSettings: KioskSettings }>('/api/kiosk/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
   updateHostSettings: (settings: { autoDjEnabled: boolean }) =>
     request<{ autoDjEnabled: boolean }>('/api/host/settings', {
       method: 'PATCH',

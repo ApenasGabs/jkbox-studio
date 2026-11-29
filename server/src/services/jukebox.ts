@@ -1,5 +1,11 @@
 import { EventEmitter } from 'node:events';
 import type { KioskControl } from '../lib/kioskControl.js';
+import {
+  type KioskSettings,
+  type KioskSettingsPatch,
+  mergeKioskSettings,
+  normalizeKioskSettings,
+} from '../lib/kioskSettings.js';
 import type { Settings } from '../db.js';
 import { DEFAULT_AUTO_DJ_RECENT_WINDOW, isGospelGenre, pickAutoDjTrack } from '../lib/autoDj.js';
 import { parseInput } from '../lib/parseInput.js';
@@ -64,6 +70,7 @@ export interface JukeboxEvents {
   output: [output: PlaybackOutput];
   notice: [message: string, error: boolean];
   kiosk_control: [control: KioskControl];
+  kiosk_settings: [settings: KioskSettings];
   smart_shuffle: [state: SmartShuffleState];
 }
 
@@ -124,6 +131,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private lastEmptyReplenishKey: string | null = null;
   public smartShuffleErrorCooldownMs = 15_000;
   private _playbackOutput: PlaybackOutput;
+  private _kioskSettings: KioskSettings;
   private autocategorizeInFlight: Promise<AutocategorizeSummary> | null = null;
   private autocategorizeInFlightForce = false;
   private readonly classifyingPromises = new Map<string, Promise<void>>();
@@ -162,6 +170,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       this.settings?.set('autoDjPlaylistId', null);
     }
     this._playbackOutput = normalizePlaybackOutput(this.settings?.get<unknown>('playback_output'), spotify.connected);
+    this._kioskSettings = normalizeKioskSettings(this.settings?.get<unknown>('kiosk_settings'));
     queue.setPlayablePredicate((track) => this.isTrackPlayable(track));
     downloads.on('ready', (track) => {
       const advanced = queue.advanceIfIdle();
@@ -222,6 +231,21 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
   get playbackOutput(): PlaybackOutput {
     return this._playbackOutput;
+  }
+
+  get kioskSettings(): KioskSettings {
+    return {
+      ...this._kioskSettings,
+      gesture: { ...this._kioskSettings.gesture },
+    };
+  }
+
+  updateKioskSettings(patch: KioskSettingsPatch): KioskSettings {
+    this._kioskSettings = mergeKioskSettings(this._kioskSettings, patch);
+    this.settings?.set('kiosk_settings', this._kioskSettings);
+    const snapshot = this.kioskSettings;
+    this.emit('kiosk_settings', snapshot);
+    return snapshot;
   }
 
   setSpotifyPollIntervalMs(ms: number): void {

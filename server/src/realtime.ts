@@ -1,6 +1,7 @@
 import type { IncomingMessage, Server } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { KioskControl } from './lib/kioskControl.js';
+import type { KioskSettings } from './lib/kioskSettings.js';
 import { type EffectivePublicUrlResult, resolveEffectivePublicUrl } from './lib/networkUrl.js';
 import type { Jukebox } from './services/jukebox.js';
 import type { MdnsService, MdnsStatus } from './services/mdns.js';
@@ -45,8 +46,10 @@ export type ServerMessage =
       playbackOutput: PlaybackOutput;
       autoDj: AutoDjConfig;
       smartShuffle: SmartShuffleState;
+      kioskSettings: KioskSettings;
     }
   | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
+  | { type: 'kiosk_settings'; kioskSettings: KioskSettings }
   | { type: 'progress'; positionSec: number; paused: boolean }
   | { type: 'download'; trackId: string; status: string; progress: number; error: string | null }
   | { type: 'lyrics_offset'; trackId: string; offsetMs: number }
@@ -156,6 +159,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         playbackOutput: jukebox.playbackOutput,
         autoDj: jukebox.autoDjConfig,
         smartShuffle: jukebox.smartShuffleState,
+        kioskSettings: jukebox.kioskSettings,
       });
     });
   };
@@ -165,6 +169,8 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
   jukebox.on('notice', (message, error) => broadcast({ type: 'notice', message, error }));
   const onKioskControl = (control: KioskControl) => broadcast({ type: 'kiosk_control', control });
   jukebox.on('kiosk_control', onKioskControl);
+  const onKioskSettings = (kioskSettings: KioskSettings) => broadcast({ type: 'kiosk_settings', kioskSettings });
+  jukebox.on('kiosk_settings', onKioskSettings);
   const onSmartShuffle = (smartShuffle: SmartShuffleState) =>
     broadcast({ type: 'smart_shuffle', smartShuffle });
   jukebox.on('smart_shuffle', onSmartShuffle);
@@ -226,6 +232,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         playbackOutput: jukebox.playbackOutput,
         autoDj: jukebox.autoDjConfig,
         smartShuffle: jukebox.smartShuffleState,
+        kioskSettings: jukebox.kioskSettings,
       } satisfies ServerMessage),
     );
     socket.send(
@@ -301,6 +308,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
     options.mdns?.off('change', onMdnsChange);
     options.mdns?.off('network', onNetworkChange);
     jukebox.off('kiosk_control', onKioskControl);
+    jukebox.off('kiosk_settings', onKioskSettings);
     jukebox.off('smart_shuffle', onSmartShuffle);
   });
 

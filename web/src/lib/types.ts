@@ -231,6 +231,35 @@ export interface AutoDjConfig {
   playlistId: string | null;
 }
 
+export type DefaultStageView = 'cover' | 'video' | 'video-lyrics' | 'lyrics';
+export type QrAddressMode = 'mdns' | 'ip';
+export type GestureResolutionId = '240p' | '480p';
+export type GestureHudMode = 'skeleton' | 'video' | 'compact';
+
+export interface KioskGestureSettings {
+  enabled: boolean;
+  resolution: GestureResolutionId;
+  hudMode: GestureHudMode;
+  dwellMs: number;
+  minHandScale: number;
+}
+
+export interface KioskSettings {
+  defaultStageView: DefaultStageView;
+  videoLyricsOverlay: boolean;
+  reactionsEnabled: boolean;
+  qrAddressMode: QrAddressMode | null;
+  gesture: KioskGestureSettings;
+}
+
+export interface KioskSettingsPatch {
+  defaultStageView?: DefaultStageView;
+  videoLyricsOverlay?: boolean;
+  reactionsEnabled?: boolean;
+  qrAddressMode?: QrAddressMode | null;
+  gesture?: Partial<KioskGestureSettings>;
+}
+
 export interface AppConfig {
   publicUrl: string | null;
   lanIps?: string[];
@@ -247,6 +276,7 @@ export interface AppConfig {
   smartShuffle?: SmartShuffleState;
   smartShuffleEnabled?: boolean;
   playbackOutput: PlaybackOutput;
+  kioskSettings?: KioskSettings;
   spotify: SpotifyStatus;
   mdns?: MdnsStatus | null;
 }
@@ -316,8 +346,10 @@ export type ServerMessage =
       playbackOutput?: PlaybackOutput;
       autoDj?: AutoDjConfig;
       smartShuffle?: SmartShuffleState;
+      kioskSettings?: KioskSettings;
     }
   | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
+  | { type: 'kiosk_settings'; kioskSettings: KioskSettings }
   | { type: 'progress'; positionSec: number; paused: boolean }
   | { type: 'download'; trackId: string; status: TrackStatus; progress: number; error: string | null }
   | { type: 'lyrics_offset'; trackId: string; offsetMs: number }
@@ -345,7 +377,8 @@ export type KioskControl =
   | { action: 'toggle' }
   | { action: 'volume'; value: number }
   | { action: 'stage'; value: KioskStageView }
-  | { action: 'reactions'; value: boolean };
+  | { action: 'reactions'; value: boolean }
+  | { action: 'videoLyricsOverlay'; value: boolean };
 
 export type SystemUpdateMode = 'kiosk-os' | 'docker' | 'dev';
 
