@@ -49,7 +49,9 @@ interface Props {
   karaoke?: boolean;
   reloadKey: number;
   addingKey: string | null;
+  addingNextKey?: string | null;
   onAdd: (result: SearchResult) => void;
+  onPlayNext?: (result: SearchResult) => void;
   onAddAlbum?: (results: SearchResult[], albumName: string) => Promise<void>;
   onAddPlaylist?: (playlist: PlaylistSummary, shuffle: boolean) => Promise<void>;
   onAddToPlaylist?: (track: PlaylistPickerTrack) => void;
@@ -75,7 +77,9 @@ export function CatalogBrowser({
   karaoke = false,
   reloadKey,
   addingKey,
+  addingNextKey = null,
   onAdd,
+  onPlayNext,
   onAddAlbum,
   onAddPlaylist,
   onAddToPlaylist,
@@ -368,38 +372,49 @@ export function CatalogBrowser({
         : (result.trackNumber ?? (index != null ? index + 1 : null))
       : null;
 
+    const busy = addingKey === key || addingNextKey === key;
+
     return (
-      <li key={key} className="flex items-center gap-2.5 rounded-xl bg-white/5 p-2 sm:gap-3">
-        {showTrackNumber ? (
-          <span className="w-6 shrink-0 text-right text-xs font-semibold tabular-nums text-zinc-500">
-            {orderNum ?? '—'}
-          </span>
-        ) : (
-          <Cover src={result.thumbnail} alt={result.title} className="h-12 w-12 shrink-0 rounded-lg" />
-        )}
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">{result.title}</p>
-          <p className="truncate text-xs text-zinc-400">
-            {result.artist || '—'}
-            {!showTrackNumber && result.album ? ` · ${result.album}` : ''}
-            {' · '}
-            {formatTime(result.durationSec)}
-          </p>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <SourceBadge source={result.source} cached={result.cached} />
-            {result.genre && (
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-zinc-300">
-                {result.genre}
-              </span>
-            )}
-            {result.subgenre && (
-              <span className="rounded-full border border-accent/30 bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-purple-200">
-                {result.subgenre}
-              </span>
-            )}
+      <li
+        key={key}
+        className={
+          canEditMetadata
+            ? 'flex flex-col gap-2 rounded-xl bg-white/5 p-2.5 sm:flex-row sm:items-center sm:gap-3 sm:p-2'
+            : 'flex items-center gap-2.5 rounded-xl bg-white/5 p-2 sm:gap-3'
+        }
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+          {showTrackNumber ? (
+            <span className="w-6 shrink-0 text-right text-xs font-semibold tabular-nums text-zinc-500">
+              {orderNum ?? '—'}
+            </span>
+          ) : (
+            <Cover src={result.thumbnail} alt={result.title} className="h-12 w-12 shrink-0 rounded-lg" />
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-medium">{result.title}</p>
+            <p className="truncate text-xs text-zinc-400">
+              {result.artist || '—'}
+              {!showTrackNumber && result.album ? ` · ${result.album}` : ''}
+              {' · '}
+              {formatTime(result.durationSec)}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <SourceBadge source={result.source} cached={result.cached} />
+              {result.genre && (
+                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-zinc-300">
+                  {result.genre}
+                </span>
+              )}
+              {result.subgenre && (
+                <span className="rounded-full border border-accent/30 bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-purple-200">
+                  {result.subgenre}
+                </span>
+              )}
+            </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           {editable && (
             <button
               type="button"
@@ -435,11 +450,23 @@ export function CatalogBrowser({
               {removingTrackId === result.trackId ? '…' : '✕'}
             </button>
           )}
+          {canEditMetadata && onPlayNext && (
+            <button
+              type="button"
+              onClick={() => onPlayNext(result)}
+              disabled={busy}
+              title="Tocar a seguir"
+              aria-label={`Tocar a seguir ${result.title}`}
+              className="shrink-0 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-2.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
+            >
+              {addingNextKey === key ? '…' : '⏭ A seguir'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onAdd(result)}
-            disabled={addingKey === key}
-            className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-200 disabled:opacity-50"
+            disabled={busy}
+            className="shrink-0 whitespace-nowrap rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-200 disabled:opacity-50"
           >
             {addingKey === key ? '…' : '+ Fila'}
           </button>

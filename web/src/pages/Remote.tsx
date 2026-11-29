@@ -43,6 +43,7 @@ import {
 } from '../lib/kioskGuestMode';
 import { usePwaAccessSync } from '../lib/pwa';
 import { formatSpotifyOutputBadge } from '../lib/spotifyConnect';
+import { useQueueReorder } from '../lib/queueReorder';
 import { useQueueRetryActions } from '../lib/queueRetry';
 import {
   type AppConfig,
@@ -102,6 +103,8 @@ export interface RemoteProps {
   initialConfig?: AppConfig | null;
   initialHostVerified?: boolean;
   initialHostPanelOpen?: boolean;
+  initialResults?: SearchResult[];
+  initialHistory?: QueueEntry[];
   clientId?: string;
 }
 
@@ -122,6 +125,8 @@ export const Remote = ({
   initialConfig = null,
   initialHostVerified = false,
   initialHostPanelOpen = false,
+  initialResults = [],
+  initialHistory = [],
   clientId: clientIdOverride,
 }: RemoteProps = {}) => {
   const {
@@ -147,11 +152,12 @@ export const Remote = ({
   const [query, setQuery] = useState('');
   const [source, setSource] = useState<SearchSource>('all');
   const [karaoke, setKaraoke] = useState(false);
-  const [results, setResults] = useState<SearchResult[]>([]);
+  const [results, setResults] = useState<SearchResult[]>(initialResults);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
-  const [history, setHistory] = useState<QueueEntry[]>([]);
+  const [addingNext, setAddingNext] = useState<string | null>(null);
+  const [history, setHistory] = useState<QueueEntry[]>(initialHistory);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [lastReactionEmoji, setLastReactionEmoji] = useState<ReactionEmoji | null>(null);
@@ -181,6 +187,7 @@ export const Remote = ({
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
   );
+  const queueReorder = useQueueReorder(state.queue, toast.show);
   const me = clientIdOverride ?? readSafeClientId();
   const runtimeHref = locationHref ?? (typeof window !== 'undefined' ? window.location.href : '');
   const [latchedReturnToKiosk] = useState(() => !embedded && shouldShowReturnToKiosk(runtimeHref));
@@ -363,6 +370,25 @@ export const Remote = ({
       toast.show((err as Error).message, true);
     } finally {
       setAdding(null);
+    }
+  };
+
+  const addPlayNext = async (result: SearchResult) => {
+    const key = `${result.source}:${result.sourceId}`;
+    setAddingNext(key);
+    try {
+      const outcome = await api.enqueue(result, { playNext: true });
+      toast.show(
+        outcome.duplicate
+          ? 'Movida para tocar a seguir 👑'
+          : outcome.cached
+            ? 'Marcada para tocar a seguir 👑'
+            : 'Marcada para tocar a seguir! Baixando em segundo plano… 👑',
+      );
+    } catch (err) {
+      toast.show((err as Error).message, true);
+    } finally {
+      setAddingNext(null);
     }
   };
 
@@ -744,7 +770,9 @@ export const Remote = ({
               karaoke={karaoke}
               reloadKey={catalogReloadKey}
               addingKey={adding}
+              addingNextKey={addingNext}
               onAdd={add}
+              onPlayNext={canEditMetadata ? addPlayNext : undefined}
               onAddAlbum={addAlbum}
               onAddPlaylist={addPlaylistToQueue}
               onAddToPlaylist={setPlaylistPickerTrack}
@@ -785,22 +813,32 @@ export const Remote = ({
               <ul className="flex flex-col gap-2">
                 {results.map((result) => {
                   const key = `${result.source}:${result.sourceId}`;
+                  const busy = adding === key || addingNext === key;
                   const editable = canEditMetadata ? editableFromResult(result) : null;
                   const playlistTrack = canEditMetadata && result.cached !== false ? playlistTrackFromResult(result) : null;
                   return (
-                    <li key={key} className="flex items-center gap-3 rounded-xl bg-white/5 p-2">
-                      <Cover src={result.thumbnail} alt={result.title} className="h-14 w-14 shrink-0 rounded-lg" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium">{result.title}</p>
-                        <p className="truncate text-xs text-zinc-400">
-                          {result.artist || '—'} · {formatTime(result.durationSec)}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <SourceBadge source={result.source} cached={result.cached} />
-                          <GenreBadges genre={result.genre} subgenre={result.subgenre} />
+                    <li
+                      key={key}
+                      className={
+                        canEditMetadata
+                          ? 'flex flex-col gap-2 rounded-xl bg-white/5 p-2.5 sm:flex-row sm:items-center sm:gap-3 sm:p-2'
+                          : 'flex items-center gap-3 rounded-xl bg-white/5 p-2'
+                      }
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <Cover src={result.thumbnail} alt={result.title} className="h-14 w-14 shrink-0 rounded-lg" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium">{result.title}</p>
+                          <p className="truncate text-xs text-zinc-400">
+                            {result.artist || '—'} · {formatTime(result.durationSec)}
+                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <SourceBadge source={result.source} cached={result.cached} />
+                            <GenreBadges genre={result.genre} subgenre={result.subgenre} />
+                          </div>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                         {editable && (
                           <button
                             type="button"
@@ -824,10 +862,23 @@ export const Remote = ({
                             <span className="hidden sm:inline">+ Playlist</span>
                           </button>
                         )}
+                        {canEditMetadata && (
+                          <button
+                            type="button"
+                            onClick={() => void addPlayNext(result)}
+                            disabled={busy}
+                            title="Tocar a seguir"
+                            aria-label={`Tocar a seguir ${result.title}`}
+                            className="shrink-0 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-2.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
+                          >
+                            {addingNext === key ? '…' : '⏭ A seguir'}
+                          </button>
+                        )}
                         <button
-                          onClick={() => add(result)}
-                          disabled={adding === key}
-                          className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50"
+                          type="button"
+                          onClick={() => void add(result)}
+                          disabled={busy}
+                          className="shrink-0 whitespace-nowrap rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50"
                         >
                           {adding === key ? '…' : '+ Fila'}
                         </button>
@@ -842,7 +893,7 @@ export const Remote = ({
       ) : view === 'queue' ? (
         <section className="px-4">
           <QueueList
-            queue={state.queue}
+            queue={queueReorder.orderedQueue}
             downloads={downloads}
             currentRemainingSec={queueRemainingSec}
             clientId={me}
@@ -857,6 +908,12 @@ export const Remote = ({
             onClearFailed={clearFailed}
             batchRetryBusy={batchRetryBusy}
             batchClearBusy={batchClearBusy}
+            canReorder={canEditMetadata}
+            reorderBusy={queueReorder.reorderBusy}
+            onPlayNext={canEditMetadata ? queueReorder.playNextEntry : undefined}
+            onReorder={canEditMetadata ? queueReorder.reorderEntries : undefined}
+            onMoveItem={canEditMetadata ? queueReorder.moveEntry : undefined}
+            drag={canEditMetadata ? queueReorder.dragProps : undefined}
           />
         </section>
       ) : view === 'lyrics' ? (
@@ -914,22 +971,32 @@ export const Remote = ({
             <ul className="flex flex-col gap-2">
               {history.map((entry) => {
                 const key = `${entry.track.source}:${entry.track.sourceId}`;
+                const busy = adding === key || addingNext === key;
                 const playedAt = formatPlayedAt(entry.finishedAt);
                 return (
-                  <li key={entry.id} className="flex items-center gap-3 rounded-xl bg-white/5 p-2">
-                    <Cover src={entry.track.thumbnail} alt={entry.track.title} className="h-12 w-12 shrink-0 rounded-lg" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{entry.track.title}</p>
-                      <p className="truncate text-xs text-zinc-400">
-                        {entry.track.artist || '—'} · {formatTime(entry.track.durationSec)} · por {entry.requesterName}
-                        {playedAt ? ` · ${playedAt}` : ''}
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <SourceBadge source={entry.track.source} cached={entry.track.status === 'ready'} />
-                        <GenreBadges genre={entry.track.genre} subgenre={entry.track.subgenre} />
+                  <li
+                    key={entry.id}
+                    className={
+                      canEditMetadata
+                        ? 'flex flex-col gap-2 rounded-xl bg-white/5 p-2.5 sm:flex-row sm:items-center sm:gap-3 sm:p-2'
+                        : 'flex items-center gap-3 rounded-xl bg-white/5 p-2'
+                    }
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <Cover src={entry.track.thumbnail} alt={entry.track.title} className="h-12 w-12 shrink-0 rounded-lg" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium">{entry.track.title}</p>
+                        <p className="truncate text-xs text-zinc-400">
+                          {entry.track.artist || '—'} · {formatTime(entry.track.durationSec)} · por {entry.requesterName}
+                          {playedAt ? ` · ${playedAt}` : ''}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <SourceBadge source={entry.track.source} cached={entry.track.status === 'ready'} />
+                          <GenreBadges genre={entry.track.genre} subgenre={entry.track.subgenre} />
+                        </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                       {canEditMetadata && entry.track.status === 'ready' && (
                         <>
                           <button
@@ -953,11 +1020,23 @@ export const Remote = ({
                           </button>
                         </>
                       )}
+                      {canEditMetadata && (
+                        <button
+                          type="button"
+                          onClick={() => void addPlayNext(trackToSearchResult(entry.track))}
+                          disabled={busy}
+                          title="Tocar a seguir"
+                          aria-label={`Tocar a seguir ${entry.track.title}`}
+                          className="shrink-0 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-2.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
+                        >
+                          {addingNext === key ? '…' : '⏭ A seguir'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void add(trackToSearchResult(entry.track))}
-                        disabled={adding === key}
-                        className="shrink-0 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50"
+                        disabled={busy}
+                        className="shrink-0 whitespace-nowrap rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50"
                       >
                         {adding === key ? '…' : '+ Fila'}
                       </button>

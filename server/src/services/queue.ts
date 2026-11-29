@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { Db } from '../db.js';
-import { orderQueue } from '../lib/fairQueue.js';
+import { orderQueue, pickNextPlayableWithBoost, voteBoostPercent } from '../lib/fairQueue.js';
 import type { JukeboxState, NowPlaying, QueueEntryView, QueueItem, QueueStatus, Track } from '../types.js';
 import type { TrackRepository } from './tracks.js';
 
@@ -13,6 +13,8 @@ interface QueueRow {
   status: QueueStatus;
   started_at: number | null;
   finished_at: number | null;
+  pinned_by_host: number;
+  host_order: number | null;
 }
 
 export class QueueError extends Error {
@@ -32,9 +34,13 @@ export interface QueueEvents {
   drained: [];
 }
 
+export interface EnqueueOptions {
+  playNext?: boolean;
+}
+
 export interface EnqueueResult {
   item: QueueEntryView;
-  /** The track was already in the queue; the request counted as a vote instead. */
+  /** The track was already in the queue; the request counted as a vote (or moved to play-next for Host). */
   duplicate: boolean;
 }
 
@@ -70,25 +76,94 @@ export class QueueService extends EventEmitter<QueueEvents> {
     return !this.currentRow() && !this.hasPlayableQueued();
   }
 
-  enqueue(trackId: string, requesterId: string, requesterName: string): EnqueueResult {
+  enqueue(trackId: string, requesterId: string, requesterName: string, options: EnqueueOptions = {}): EnqueueResult {
     if (!this.tracks.get(trackId)) throw new QueueError('Faixa não encontrada', 404);
+    const playNext = options.playNext === true;
     const existing = this.db
       .prepare("SELECT * FROM queue WHERE track_id = ? AND status IN ('queued', 'playing') LIMIT 1")
       .get(trackId) as QueueRow | undefined;
     if (existing) {
-      if (existing.status === 'queued' && existing.requester_id !== requesterId) {
-        this.addVote(existing.id, requesterId);
-        this.emit('change');
+      if (existing.status === 'queued') {
+        if (playNext) {
+          const topOrder = this.nextTopHostOrder(existing.id);
+          this.db
+            .prepare('UPDATE queue SET pinned_by_host = 1, host_order = ? WHERE id = ?')
+            .run(topOrder, existing.id);
+          this.advanceIfIdle();
+          this.emit('change');
+          return { item: this.view(this.getRow(existing.id)!), duplicate: true };
+        }
+        if (existing.requester_id !== requesterId) {
+          this.addVote(existing.id, requesterId);
+          this.emit('change');
+        }
       }
-      return { item: this.view(existing), duplicate: true };
+      return { item: this.view(this.getRow(existing.id)!), duplicate: true };
     }
-    const result = this.db
-      .prepare('INSERT INTO queue (track_id, requester_id, requester_name, added_at) VALUES (?, ?, ?, ?)')
-      .run(trackId, requesterId, sanitizeRequesterName(requesterName), Date.now());
-    const row = this.getRow(Number(result.lastInsertRowid))!;
+    const cleanName = sanitizeRequesterName(requesterName);
+    const now = Date.now();
+    const result = playNext
+      ? this.db
+          .prepare(
+            'INSERT INTO queue (track_id, requester_id, requester_name, added_at, pinned_by_host, host_order) VALUES (?, ?, ?, ?, 1, ?)',
+          )
+          .run(trackId, requesterId, cleanName, now, this.nextTopHostOrder())
+      : this.db
+          .prepare('INSERT INTO queue (track_id, requester_id, requester_name, added_at) VALUES (?, ?, ?, ?)')
+          .run(trackId, requesterId, cleanName, now);
+    const insertedId = Number(result.lastInsertRowid);
     this.advanceIfIdle();
     this.emit('change');
-    return { item: this.view(row), duplicate: false };
+    return { item: this.view(this.getRow(insertedId)!), duplicate: false };
+  }
+
+  /** Promotes an already-queued item to #1 of the Host sovereign block. */
+  playNext(queueId: number): QueueEntryView {
+    const row = this.getRow(queueId);
+    if (!row || row.status !== 'queued') throw new QueueError('Item não está na fila', 404);
+    const topOrder = this.nextTopHostOrder(queueId);
+    this.db.prepare('UPDATE queue SET pinned_by_host = 1, host_order = ? WHERE id = ?').run(topOrder, queueId);
+    this.advanceIfIdle();
+    this.emit('change');
+    return this.view(this.getRow(queueId)!);
+  }
+
+  /** Reorders queued items atomically by explicit ID sequence, pinning the affected prefix so the Host order holds. */
+  reorderByIds(orderedIds: readonly number[]): QueueEntryView[] {
+    const current = this.ordered();
+    if (current.length === 0 && orderedIds.length === 0) return [];
+    if (orderedIds.length === 0) throw new QueueError('orderedIds não pode ser vazio', 400);
+
+    const seen = new Set<number>();
+    for (const id of orderedIds) {
+      if (seen.has(id)) throw new QueueError('orderedIds contém IDs duplicados', 400);
+      seen.add(id);
+    }
+
+    const byId = new Map(current.map((entry) => [entry.id, entry]));
+    const desired: QueueEntryView[] = [];
+    for (const id of orderedIds) {
+      const entry = byId.get(id);
+      if (!entry) throw new QueueError('Item não está na fila', 404);
+      desired.push(entry);
+    }
+    for (const entry of current) {
+      if (!seen.has(entry.id)) desired.push(entry);
+    }
+
+    return this.applyDesiredOrder(desired, current);
+  }
+
+  /** Moves a single queued item to `toIndex` (0-based) atomically, marking items up to `toIndex` as Host-pinned. */
+  moveItem(queueId: number, toIndex: number): QueueEntryView[] {
+    const current = this.ordered();
+    const fromIndex = current.findIndex((entry) => entry.id === queueId);
+    if (fromIndex === -1) throw new QueueError('Item não está na fila', 404);
+    const clampedTo = Math.max(0, Math.min(current.length - 1, Math.trunc(toIndex)));
+    const desired = [...current];
+    const [moved] = desired.splice(fromIndex, 1);
+    desired.splice(clampedTo, 0, moved);
+    return this.applyDesiredOrder(desired, current, clampedTo);
   }
 
   /** Toggles the voter's vote on a queued item. Returns whether the vote is now active. */
@@ -134,20 +209,20 @@ export class QueueService extends EventEmitter<QueueEvents> {
     return removed;
   }
 
-  skip(): void {
+  skip(random?: () => number): void {
     if (!this.currentRow()) return;
     this.finishCurrent('played');
-    const advanced = this.advanceIfIdle();
+    const advanced = this.advanceIfIdle(random);
     this.emit('change');
     if (!advanced && this.isIdleWithoutPlayable()) this.emit('drained');
   }
 
   /** Called by the kiosk or Spotify poller when a track reaches its natural end (idempotent per item). */
-  ended(queueId: number): void {
+  ended(queueId: number, random?: () => number): void {
     const current = this.currentRow();
     if (!current || current.id !== queueId) return;
     const finished = this.view(current);
-    this.skip();
+    this.skip(random);
     this.emit('ended', finished);
   }
 
@@ -179,9 +254,10 @@ export class QueueService extends EventEmitter<QueueEvents> {
   }
 
   /** Starts the next ready track when nothing is playing. Called when downloads finish. */
-  advanceIfIdle(): boolean {
+  advanceIfIdle(random: () => number = Math.random): boolean {
     if (this.currentRow()) return false;
-    const next = this.ordered().find((entry) => this.playablePredicate(entry.track));
+    const playable = this.ordered().filter((entry) => this.playablePredicate(entry.track));
+    const next = pickNextPlayableWithBoost(playable, random);
     if (!next) return false;
     this.db.prepare("UPDATE queue SET status = 'playing', started_at = ? WHERE id = ?").run(Date.now(), next.id);
     this.positionSec = 0;
@@ -266,10 +342,77 @@ export class QueueService extends EventEmitter<QueueEvents> {
       .run(queueId, voterId, Date.now());
   }
 
+  private nextTopHostOrder(excludeId?: number): number {
+    const row = (
+      excludeId !== undefined
+        ? this.db
+            .prepare(
+              "SELECT MIN(host_order) AS min_order FROM queue WHERE status = 'queued' AND pinned_by_host = 1 AND id != ?",
+            )
+            .get(excludeId)
+        : this.db
+            .prepare("SELECT MIN(host_order) AS min_order FROM queue WHERE status = 'queued' AND pinned_by_host = 1")
+            .get()
+    ) as { min_order: number | null } | undefined;
+    return row?.min_order != null ? row.min_order - 1 : 0;
+  }
+
+  private applyDesiredOrder(
+    desired: QueueEntryView[],
+    current: QueueEntryView[],
+    minPinnedIndex?: number,
+  ): QueueEntryView[] {
+    if (desired.length === 0) return [];
+    const orderChanged = desired.some((item, idx) => item.id !== current[idx]?.id);
+    let startK =
+      minPinnedIndex !== undefined
+        ? Math.min(desired.length - 1, Math.max(0, minPinnedIndex))
+        : orderChanged
+          ? 0
+          : -1;
+    for (let i = 0; i < desired.length; i++) {
+      if (desired[i].pinnedByHost && i > startK) startK = i;
+    }
+
+    let pinUntil = desired.length - 1;
+    for (let k = startK; k < desired.length; k++) {
+      const simulated = orderQueue(
+        desired.map((item, idx) => ({
+          ...item,
+          pinnedByHost: idx <= k,
+          hostOrder: idx <= k ? idx : null,
+        })),
+      );
+      if (simulated.every((item, idx) => item.id === desired[idx].id)) {
+        pinUntil = k;
+        break;
+      }
+    }
+
+    this.db.exec('BEGIN');
+    try {
+      const stmt = this.db.prepare('UPDATE queue SET pinned_by_host = ?, host_order = ? WHERE id = ?');
+      for (let i = 0; i < desired.length; i++) {
+        const pinned = i <= pinUntil ? 1 : 0;
+        const hostOrder = i <= pinUntil ? i : null;
+        stmt.run(pinned, hostOrder, desired[i].id);
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    this.advanceIfIdle();
+    this.emit('change');
+    return this.ordered();
+  }
+
   private view(row: QueueRow): QueueEntryView {
     const voters = (
       this.db.prepare('SELECT voter_id FROM votes WHERE queue_id = ?').all(row.id) as unknown as { voter_id: string }[]
     ).map((v) => v.voter_id);
+    const votes = voters.length;
     const item: QueueItem = {
       id: row.id,
       trackId: row.track_id,
@@ -278,8 +421,11 @@ export class QueueService extends EventEmitter<QueueEvents> {
       addedAt: row.added_at,
       ...(row.finished_at != null ? { finishedAt: row.finished_at } : {}),
       status: row.status,
-      votes: voters.length,
+      votes,
       voters,
+      pinnedByHost: Boolean(row.pinned_by_host),
+      hostOrder: row.host_order ?? null,
+      boostChance: voteBoostPercent(votes),
     };
     return { ...item, track: this.tracks.get(row.track_id)! };
   }

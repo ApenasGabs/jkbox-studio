@@ -170,8 +170,19 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
-  enqueue: (result: SearchResult) =>
-    post<{ duplicate: boolean; cached: boolean }>('/api/queue', { result, clientId: getClientId(), name: getName() }),
+  enqueue: (result: SearchResult, options?: { playNext?: boolean }) =>
+    post<{ item: QueueEntry; duplicate: boolean; cached: boolean }>('/api/queue', {
+      result,
+      clientId: getClientId(),
+      name: getName(),
+      ...(options?.playNext ? { playNext: true } : {}),
+    }),
+  playNext: (queueId: number) => post<{ item: QueueEntry } & JukeboxState>(`/api/queue/${queueId}/play-next`),
+  reorderQueue: (payload: { orderedIds: number[] } | { id: number; toIndex: number }) =>
+    request<JukeboxState>('/api/queue/reorder', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
   vote: (queueId: number) => post<{ voted: boolean }>(`/api/queue/${queueId}/vote`, { clientId: getClientId() }),
   remove: (queueId: number) =>
     request<void>(`/api/queue/${queueId}`, { method: 'DELETE', body: JSON.stringify({ clientId: getClientId() }) }),

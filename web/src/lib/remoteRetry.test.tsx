@@ -18,6 +18,9 @@ function makeEntry(overrides: Partial<QueueEntry> & { id: number; trackId: strin
     addedAt: 1_700_000_000_000 + id,
     votes: 0,
     voters: [],
+    pinnedByHost: false,
+    hostOrder: null,
+    boostChance: 0,
     track: {
       id: trackId,
       source: 'youtube',

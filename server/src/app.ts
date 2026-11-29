@@ -562,9 +562,61 @@ export const createApp = ({
 
   api.post('/queue', (req, res, next) => {
     try {
-      const { result, clientId, name } = req.body ?? {};
-      const outcome = jukebox.enqueue({ result, requesterId: str(clientId), requesterName: str(name) });
+      const { result, clientId, name, playNext } = req.body ?? {};
+      if (playNext !== undefined && typeof playNext !== 'boolean') {
+        return void res.status(400).json({ error: 'playNext deve ser booleano' });
+      }
+      if (playNext === true && !isHost(req)) {
+        return void res.status(403).json({ error: 'PIN do host inválido' });
+      }
+      const outcome = jukebox.enqueue({
+        result,
+        requesterId: str(clientId),
+        requesterName: str(name),
+        playNext: playNext === true,
+      });
       res.status(outcome.duplicate ? 200 : 201).json(outcome);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.put('/queue/reorder', requireHost, (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      if (Array.isArray(body.orderedIds)) {
+        const orderedIds = body.orderedIds;
+        if (orderedIds.some((id: unknown) => typeof id !== 'number' || !Number.isInteger(id) || id < 1)) {
+          throw new QueueError('orderedIds deve conter apenas IDs inteiros positivos', 400);
+        }
+        queue.reorderByIds(orderedIds as number[]);
+        return void res.json(queue.state());
+      }
+      const rawId = body.id ?? body.queueId;
+      const rawToIndex = body.toIndex;
+      if (
+        typeof rawId === 'number' &&
+        Number.isInteger(rawId) &&
+        rawId >= 1 &&
+        typeof rawToIndex === 'number' &&
+        Number.isInteger(rawToIndex) &&
+        rawToIndex >= 0
+      ) {
+        queue.moveItem(rawId, rawToIndex);
+        return void res.json(queue.state());
+      }
+      throw new QueueError('Informe orderedIds ou { id, toIndex }', 400);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.post('/queue/:id/play-next', requireHost, (req, res, next) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id < 1) throw new QueueError('ID inválido', 400);
+      const item = queue.playNext(id);
+      res.json({ item, ...queue.state() });
     } catch (err) {
       next(err);
     }

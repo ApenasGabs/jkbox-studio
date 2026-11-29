@@ -88,8 +88,9 @@ describe('HTTP API', () => {
     const dup = await request(app).post('/api/queue').send({ result: ytResult('bbbbbbbbbbb'), clientId: 'b' }).expect(200);
     expect(dup.body.duplicate).toBe(true);
     let queue = jukebox.queue.state().queue;
-    expect(queue[0].id).toBe(queueId);
-    expect(queue[0].votes).toBe(1);
+    expect(queue[1].id).toBe(queueId);
+    expect(queue[1].votes).toBe(1);
+    expect(queue[1].boostChance).toBe(30);
 
     expect((await request(app).post(`/api/queue/${queueId}/vote`).send({ clientId: 'b' }).expect(200)).body).toEqual({
       voted: false,

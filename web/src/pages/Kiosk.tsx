@@ -76,6 +76,7 @@ import {
 import { useWebcamKioskInput } from '../lib/useWebcamKioskInput';
 import { useSpotifyVolumeControl } from '../lib/useSpotifyVolume';
 import { useTrackLyrics } from '../lib/useTrackLyrics';
+import { type QueueListDragProps, useQueueReorder } from '../lib/queueReorder';
 import { useQueueRetryActions } from '../lib/queueRetry';
 import { resolveGuestModeAfterCommand } from '../lib/kioskGuestMode';
 import { Remote } from './Remote';
@@ -185,6 +186,7 @@ export function Kiosk() {
   const [playlistPickerTrack, setPlaylistPickerTrack] = useState<PlaylistPickerTrack | null>(null);
   const [discoveryContext, setDiscoveryContext] = useState<DiscoveryRequestContext | null>(null);
   const [addingKey, setAddingKey] = useState<string | null>(null);
+  const [addingNextKey, setAddingNextKey] = useState<string | null>(null);
   const [offsetBusy, setOffsetBusy] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
   const [cinemaIdle, setCinemaIdle] = useState(false);
@@ -232,6 +234,7 @@ export function Kiosk() {
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
   );
+  const queueReorder = useQueueReorder(state.queue, toast.show);
 
   const isSpotifyOutput = playbackOutput.type === 'spotify';
   const spotifyBadge = formatSpotifyOutputBadge(playbackOutput);
@@ -827,6 +830,25 @@ export function Kiosk() {
       toast.show((err as Error).message, true);
     } finally {
       setAddingKey(null);
+    }
+  };
+
+  const playNextFromCatalog = async (result: SearchResult) => {
+    const key = `${result.source}:${result.sourceId}`;
+    setAddingNextKey(key);
+    try {
+      const outcome = await api.enqueue(result, { playNext: true });
+      toast.show(
+        outcome.duplicate
+          ? 'Movida para tocar a seguir 👑'
+          : outcome.cached
+            ? 'Marcada para tocar a seguir 👑'
+            : 'Marcada para tocar a seguir! Baixando em segundo plano… 👑',
+      );
+    } catch (err) {
+      toast.show((err as Error).message, true);
+    } finally {
+      setAddingNextKey(null);
     }
   };
 
@@ -1848,7 +1870,7 @@ export function Kiosk() {
             onSelectQrMode={handleSelectQrMode}
             onToggleQrMode={handleToggleQrMode}
             qrSize={112}
-            queue={state.queue}
+            queue={queueReorder.orderedQueue}
             downloads={downloads}
             currentRemainingSec={queueRemainingSec}
             onVote={(entry) => run(() => api.vote(entry.id))}
@@ -1860,6 +1882,12 @@ export function Kiosk() {
             onClearFailed={clearFailed}
             batchRetryBusy={batchRetryBusy}
             batchClearBusy={batchClearBusy}
+            canReorder
+            reorderBusy={queueReorder.reorderBusy}
+            onPlayNext={queueReorder.playNextEntry}
+            onReorder={queueReorder.reorderEntries}
+            onMoveItem={queueReorder.moveEntry}
+            drag={queueReorder.dragProps}
           />
         </aside>
       ) : (
@@ -1924,7 +1952,7 @@ export function Kiosk() {
               onSelectQrMode={handleSelectQrMode}
               onToggleQrMode={handleToggleQrMode}
               qrSize={84}
-              queue={state.queue}
+              queue={queueReorder.orderedQueue}
               downloads={downloads}
               currentRemainingSec={queueRemainingSec}
               onVote={(entry) => run(() => api.vote(entry.id))}
@@ -1936,6 +1964,12 @@ export function Kiosk() {
               onClearFailed={clearFailed}
               batchRetryBusy={batchRetryBusy}
               batchClearBusy={batchClearBusy}
+              canReorder
+              reorderBusy={queueReorder.reorderBusy}
+              onPlayNext={queueReorder.playNextEntry}
+              onReorder={queueReorder.reorderEntries}
+              onMoveItem={queueReorder.moveEntry}
+              drag={queueReorder.dragProps}
             />
           </div>
         </div>
@@ -2066,7 +2100,9 @@ export function Kiosk() {
                 onClearFilter={() => setCatalogFilter('')}
                 reloadKey={catalogReloadKey}
                 addingKey={addingKey}
+                addingNextKey={addingNextKey}
                 onAdd={enqueueFromCatalog}
+                onPlayNext={playNextFromCatalog}
                 onAddAlbum={enqueueAlbumFromCatalog}
                 onAddPlaylist={enqueuePlaylistFromCatalog}
                 onAddToPlaylist={setPlaylistPickerTrack}
@@ -2300,6 +2336,12 @@ function QueueSidebarContent({
   onClearFailed,
   batchRetryBusy,
   batchClearBusy,
+  canReorder,
+  reorderBusy,
+  onPlayNext,
+  onReorder,
+  onMoveItem,
+  drag,
 }: {
   accessTargets: RemoteAccessTargets;
   publicUrlWarning: string | null;
@@ -2318,6 +2360,12 @@ function QueueSidebarContent({
   onClearFailed: () => void | Promise<unknown>;
   batchRetryBusy: boolean;
   batchClearBusy: boolean;
+  canReorder?: boolean;
+  reorderBusy?: boolean;
+  onPlayNext?: (entry: QueueEntry) => void | Promise<unknown>;
+  onReorder?: (orderedIds: number[]) => void | Promise<unknown>;
+  onMoveItem?: (entry: QueueEntry, toIndex: number) => void | Promise<unknown>;
+  drag?: QueueListDragProps;
 }) {
   return (
     <>
@@ -2347,6 +2395,12 @@ function QueueSidebarContent({
             onClearFailed={onClearFailed}
             batchRetryBusy={batchRetryBusy}
             batchClearBusy={batchClearBusy}
+            canReorder={canReorder}
+            reorderBusy={reorderBusy}
+            onPlayNext={onPlayNext}
+            onReorder={onReorder}
+            onMoveItem={onMoveItem}
+            drag={drag}
             compact
           />
         </div>

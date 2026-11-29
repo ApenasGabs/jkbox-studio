@@ -65,6 +65,16 @@ describe('lyrics service and API', () => {
         created_at INTEGER NOT NULL,
         UNIQUE (source, source_id)
       );
+      CREATE TABLE queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id TEXT NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,
+        requester_id TEXT NOT NULL,
+        requester_name TEXT NOT NULL,
+        added_at INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        started_at INTEGER,
+        finished_at INTEGER
+      );
       INSERT INTO tracks (id, source, source_id, title, artist, created_at)
       VALUES ('t-legacy', 'youtube', 'dQw4w9WgXcQ', 'Never Gonna Give You Up', 'Rick Astley', 1000);
       PRAGMA user_version = 1;
@@ -73,7 +83,7 @@ describe('lyrics service and API', () => {
 
     const db = openDb(config.dbPath);
     const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-    expect(version).toBe(7);
+    expect(version).toBe(8);
 
     const tracks = new TrackRepository(db);
     expect(tracks.get('t-legacy')?.title).toBe('Never Gonna Give You Up');

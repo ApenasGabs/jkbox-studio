@@ -117,6 +117,12 @@ const MIGRATIONS: string[] = [
     ON playlists (source, source_id)
     WHERE source IS NOT NULL AND source_id IS NOT NULL;
   `,
+  // v8 — Host sovereign queue priority & manual ordering (#76).
+  `
+  ALTER TABLE queue ADD COLUMN pinned_by_host INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE queue ADD COLUMN host_order INTEGER;
+  CREATE INDEX IF NOT EXISTS idx_queue_host_order ON queue (pinned_by_host DESC, host_order ASC);
+  `,
 ];
 
 export function openDb(file: string): Db {
