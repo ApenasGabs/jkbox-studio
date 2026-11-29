@@ -36,7 +36,8 @@ describe('yt-dlp error classification (#92)', () => {
     const err = new YtdlpError(BOT_CHECK);
     expect(err.kind).toBe('bot_check');
     expect(err.message).toBe(ytdlpErrorMessage('bot_check'));
-    expect(err.message).toMatch(/cookies do YouTube/);
+    expect(err.message).toMatch(/acervo continua tocando/);
+    expect(err.message).toMatch(/liberar novos downloads/);
     expect(err.message).not.toMatch(/Sign in|ERROR/);
     expect(err.detail).toBe(BOT_CHECK);
   });
