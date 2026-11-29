@@ -21,6 +21,7 @@ import { api, getHostPin, setHostPin } from '../lib/api';
 import { takePinFromUrl } from '../lib/hostPin';
 import { HostPinPanel } from '../components/HostPinPanel';
 import { GestureHudOverlay } from '../components/GestureHudOverlay';
+import { LiveReactionsOverlay } from '../components/LiveReactionsOverlay';
 import {
   AutoDjPanel,
   GestureControlPanel,
@@ -1810,33 +1811,6 @@ export function Kiosk() {
         {!isDesktopImmersive && unlocked && (
           <KioskShortcutFooter controlsHidden={controlsHidden} />
         )}
-
-        {reactionsEnabled && reactions.length > 0 && (
-          <div
-            aria-hidden="true"
-            className={`pointer-events-none absolute right-4 z-20 flex h-64 w-36 items-end justify-end overflow-visible sm:right-8 ${
-              sidebarCollapsed ? 'bottom-24' : 'bottom-6'
-            }`}
-          >
-            {reactions.map((reaction) => {
-              const offsetPx = ((reaction.id * 29) % 72) - 36;
-              return (
-                <div
-                  key={reaction.id}
-                  style={{ right: `${36 + offsetPx}px` }}
-                  className="animate-float-reaction absolute bottom-0 flex flex-col items-center gap-0.5"
-                >
-                  <span className="text-3xl drop-shadow-[0_4px_12px_rgba(0,0,0,0.65)] sm:text-4xl">{reaction.emoji}</span>
-                  {reaction.senderName && (
-                    <span className="max-w-28 truncate rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-zinc-100 backdrop-blur-sm">
-                      {reaction.senderName}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
       </main>
 
       {/* Sidebar: QR + queue (collapsed in Modo Cinema or Desktop Immersive Clipe/Letra, replaced by discrete corner mini QR + Queue drawer) */}
@@ -1892,6 +1866,8 @@ export function Kiosk() {
           </div>
         </div>
       )}
+
+      <LiveReactionsOverlay reactions={reactions} enabled={reactionsEnabled} />
 
       {queueDrawerOpen && sidebarCollapsed && (
         <div

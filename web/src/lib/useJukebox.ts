@@ -11,10 +11,17 @@ import {
   type MdnsStatus,
   type NetworkInfo,
   type PlaybackOutput,
-  type ReactionEmoji,
   type ServerMessage,
   type TrackStatus,
 } from './types';
+import {
+  appendIncomingReaction,
+  type LiveReaction,
+  MAX_VISIBLE_REACTIONS,
+  REACTION_TTL_MS,
+} from './liveReactions';
+
+export type { LiveReaction } from './liveReactions';
 
 const ALLOWED_COMMANDS = new Set<string>(KIOSK_COMMANDS);
 const ALLOWED_PHASES = new Set<string>(['press', 'down', 'up']);
@@ -31,20 +38,11 @@ export interface LyricsOffsetEvent {
   seq: number;
 }
 
-export interface LiveReaction {
-  id: number;
-  emoji: ReactionEmoji;
-  senderName?: string;
-}
-
 export interface JukeboxNotice {
   seq: number;
   message: string;
   error: boolean;
 }
-
-const REACTION_TTL_MS = 3000;
-const MAX_ACTIVE_REACTIONS = 24;
 
 /** Applies live WebSocket Auto-DJ configuration updates onto the loaded AppConfig. */
 export function mergeAutoDjIntoConfig(prev: AppConfig | null, autoDj: AutoDjConfig | null): AppConfig | null {
@@ -143,7 +141,14 @@ export function useJukebox() {
           setNotice({ seq: noticeSeqRef.current, message: msg.message, error: Boolean(msg.error) });
         } else if (msg.type === 'reaction') {
           const id = ++reactionSeqRef.current;
-          setReactions((prev) => [...prev.slice(-(MAX_ACTIVE_REACTIONS - 1)), { id, emoji: msg.emoji, senderName: msg.senderName }]);
+          const createdAt = Date.now();
+          setReactions((prev) =>
+            appendIncomingReaction(
+              prev,
+              { id, emoji: msg.emoji, senderName: msg.senderName, createdAt },
+              MAX_VISIBLE_REACTIONS,
+            ),
+          );
           const expireTimer = setTimeout(() => {
             reactionTimersRef.current.delete(expireTimer);
             setReactions((prev) => prev.filter((item) => item.id !== id));

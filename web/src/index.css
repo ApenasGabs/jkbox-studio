@@ -43,40 +43,85 @@ body {
 @keyframes jkbox-float-reaction {
   0% {
     opacity: 0;
-    transform: translate3d(0, 16px, 0) scale(0.75);
+    transform: translate3d(-50%, 20px, 0) scale(calc(var(--rx-scale, 1) * 0.55)) rotate(0deg);
   }
-  15% {
+  14% {
     opacity: 1;
-    transform: translate3d(-4px, -16px, 0) scale(1.08);
+    transform: translate3d(
+        calc(-50% + var(--rx-sway-mid, 18px) * 0.45),
+        calc(var(--rx-travel, -74vh) * 0.14),
+        0
+      )
+      scale(calc(var(--rx-scale, 1) * 1.08))
+      rotate(calc(var(--rx-rot, 0deg) * 0.6));
   }
-  65% {
-    opacity: 0.95;
-    transform: translate3d(6px, -120px, 0) scale(1);
+  52% {
+    opacity: 0.98;
+    transform: translate3d(
+        calc(-50% + var(--rx-sway-mid, 18px)),
+        calc(var(--rx-travel, -74vh) * 0.54),
+        0
+      )
+      scale(var(--rx-scale, 1))
+      rotate(var(--rx-rot, 0deg));
+  }
+  82% {
+    opacity: 0.82;
+    transform: translate3d(
+        calc(-50% + var(--rx-sway-end, -16px) * 0.7),
+        calc(var(--rx-travel, -74vh) * 0.85),
+        0
+      )
+      scale(calc(var(--rx-scale, 1) * 0.96))
+      rotate(calc(var(--rx-rot, 0deg) * -0.45));
   }
   100% {
     opacity: 0;
-    transform: translate3d(-4px, -210px, 0) scale(0.92);
+    transform: translate3d(
+        calc(-50% + var(--rx-sway-end, -16px)),
+        var(--rx-travel, -74vh),
+        0
+      )
+      scale(calc(var(--rx-scale, 1) * 0.88))
+      rotate(calc(var(--rx-rot, 0deg) * -0.75));
   }
 }
 
 .animate-float-reaction {
-  animation: jkbox-float-reaction 2.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: jkbox-float-reaction var(--rx-duration, 3000ms) cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
+}
+
+.reaction-emoji {
+  filter: drop-shadow(0 6px 14px color-mix(in srgb, var(--color-ink) 78%, transparent));
+}
+
+.reaction-emoji-burst {
+  filter: drop-shadow(0 4px 18px color-mix(in srgb, var(--color-accent) 82%, transparent))
+    drop-shadow(0 2px 10px color-mix(in srgb, var(--color-accent-2) 45%, transparent));
+}
+
+.reaction-burst-aura {
+  filter: blur(10px);
 }
 
 @media (prefers-reduced-motion: reduce) {
   @keyframes jkbox-float-reaction {
     0% {
       opacity: 0;
+      transform: translate3d(-50%, 0, 0) scale(var(--rx-scale, 1));
     }
     20% {
       opacity: 1;
+      transform: translate3d(-50%, 0, 0) scale(var(--rx-scale, 1));
     }
     80% {
       opacity: 1;
+      transform: translate3d(-50%, 0, 0) scale(var(--rx-scale, 1));
     }
     100% {
       opacity: 0;
+      transform: translate3d(-50%, 0, 0) scale(var(--rx-scale, 1));
     }
   }
 }
