@@ -245,16 +245,22 @@ export function QueueList({
                           title="Fixada pelo Host — prioridade soberana no topo da fila"
                           className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200"
                         >
-                          👑 Fixada
+                          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3 w-3 text-amber-300">
+                            <path d="M2.2 4.6a.6.6 0 0 1 1-.2l2.3 2.5 2-3.5a.6.6 0 0 1 1 0l2 3.5 2.3-2.5a.6.6 0 0 1 1 .2l-.9 6.6a1 1 0 0 1-1 .8H4.1a1 1 0 0 1-1-.8l-.9-6.6Zm1.4 8.1h8.8a.6.6 0 0 1 0 1.2H3.6a.6.6 0 0 1 0-1.2Z" />
+                          </svg>
+                          Fixada
                         </span>
                       )}
                       {showBoostBadge && (
                         <span
                           data-testid="queue-badge-boost"
                           title={`${entry.boostChance}% de chance de furar a fila para tocar a seguir`}
-                          className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-orange-400/35 bg-orange-500/15 px-2 py-0.5 text-[11px] font-semibold text-orange-200"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-orange-400/35 bg-orange-500/15 px-2 py-0.5 text-[11px] font-semibold text-orange-200"
                         >
-                          🔥 {entry.boostChance}%
+                          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3 w-3 text-orange-300">
+                            <path d="M8.6 1.6c.3-.2.7 0 .7.4-.1 1.6.6 2.5 1.5 3.4 1.2 1.2 2.2 2.5 2.2 4.4A5 5 0 0 1 8 14.8a5 5 0 0 1-5-5c0-1.7.8-3.2 2.1-4.3.3-.2.7 0 .7.3 0 .8.3 1.4.8 1.7-.1-1.9 1-4.1 2-5.9Z" />
+                          </svg>
+                          {entry.boostChance}%
                         </span>
                       )}
                       {isDragging && (
@@ -289,7 +295,9 @@ export function QueueList({
                     aria-label={`Tocar a seguir ${entry.track.title}`}
                     className="inline-flex h-8 min-w-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-amber-300/30 bg-amber-400/15 px-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    ⏭
+                    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">
+                      <path d="M2.5 3.4a.6.6 0 0 1 .9-.5l6.4 4.6a.6.6 0 0 1 0 1l-6.4 4.6a.6.6 0 0 1-.9-.5V3.4Zm9.5-.2a.7.7 0 0 1 .7.7v8.2a.7.7 0 1 1-1.4 0V3.9a.7.7 0 0 1 .7-.7Z" />
+                    </svg>
                   </button>
                 )}
                 {canReorder && hasPositionHandlers && (

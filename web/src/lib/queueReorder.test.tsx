@@ -213,9 +213,11 @@ describe('QueueList, Remote & CatalogBrowser — Badges (👑 / 🔥 %) e Contro
       />,
     );
 
-    expect(guestHtml).toContain('👑 Fixada');
-    expect(guestHtml).toContain('🔥 55%');
-    expect(guestHtml).not.toContain('🔥 75%');
+    expect(guestHtml).toContain('data-testid="queue-badge-pinned"');
+    expect(guestHtml).toContain('Fixada');
+    expect(guestHtml).toContain('data-testid="queue-badge-boost"');
+    expect(guestHtml).toContain('55%');
+    expect(guestHtml).not.toContain('75%');
     expect(guestHtml).toContain('55% de chance de furar a fila para tocar a seguir');
 
     // Convidado NÃO vê alça ⠿ nem botões rápidos de reordenação
@@ -313,7 +315,7 @@ describe('QueueList, Remote & CatalogBrowser — Badges (👑 / 🔥 %) e Contro
       />,
     );
     expect(guestSearchHtml).toContain('+ Fila');
-    expect(guestSearchHtml).not.toContain('⏭ A seguir');
+    expect(guestSearchHtml).not.toContain('aria-label="Tocar a seguir Evidências"');
 
     const hostSearchHtml = renderToStaticMarkup(
       <Remote
@@ -324,7 +326,7 @@ describe('QueueList, Remote & CatalogBrowser — Badges (👑 / 🔥 %) e Contro
         locationHref="http://192.168.31.50:3000/remote"
       />,
     );
-    expect(hostSearchHtml).toContain('⏭ A seguir');
+    expect(hostSearchHtml).toContain('A seguir');
     expect(hostSearchHtml).toContain('aria-label="Tocar a seguir Evidências"');
     expect(hostSearchHtml).toContain('title="Tocar a seguir"');
 
