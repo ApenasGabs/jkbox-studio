@@ -7,6 +7,7 @@ import { AutoDjPanel, LibraryMaintenancePanel, makeRun, SpotifyAccountPanel } fr
 import { KioskRemoteControls } from './KioskRemoteControls';
 import { MdnsHostnamePanel } from './MdnsHostnamePanel';
 import { PlaylistManagerPanel } from './PlaylistManagerPanel';
+import { PwaInstallPanel } from './PwaInstallPanel';
 import { SpotifyConnectSelector } from './SpotifyConnectSelector';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
 
@@ -81,7 +82,7 @@ export function RemoteHostPanel({
       >
         <div className="flex items-center justify-between gap-2 px-4 pt-4">
           <h2 id="remote-host-panel-title" className="min-w-0 truncate text-base font-bold">
-            Controlador Principal
+            Configurações · Controlador Principal
           </h2>
           <button
             type="button"
@@ -113,6 +114,7 @@ export function RemoteHostPanel({
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" role="tabpanel">
           {tab === 'player' && (
             <>
+              <PwaInstallPanel compact onToast={onToast} />
               {currentTitle && (
                 <section className="glass flex flex-col gap-2 p-3">
                   <p className="truncate text-xs text-zinc-400">
@@ -198,6 +200,7 @@ export function RemoteHostPanel({
                 onOpenPlaylistsTab={onOpenPlaylistsTab}
               />
               <MdnsHostnamePanel mdns={mdns ?? config?.mdns} onUpdated={onMdnsUpdated} onToast={onToast} />
+              <PwaInstallPanel onToast={onToast} />
               <SystemUpdatePanel onToast={onToast} reloadKey={reloadKey} />
             </>
           )}
