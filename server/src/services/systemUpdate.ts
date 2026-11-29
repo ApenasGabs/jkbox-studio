@@ -135,6 +135,8 @@ export type SystemctlRunner = (args: string[]) => Promise<{ stdout: string; stde
 
 export interface SystemUpdateOptions {
   repo?: string;
+  apiUrl?: string;
+  releaseBaseUrl?: string;
   fallbackVersion?: string;
   versionFile?: string;
   updateUnitPath?: string;
@@ -160,8 +162,85 @@ function summarizeNotes(raw: unknown): string | null {
   return trimmed.length > 2000 ? `${trimmed.slice(0, 1997)}…` : trimmed;
 }
 
+const SAFE_TAG_RE = /^[A-Za-z0-9._-]+$/;
+const SHA256SUMS_TAR_RE = /(?:^|\s)\*?jkbox-studio-([A-Za-z0-9._-]+)\.tar\.gz\s*$/;
+
+export function parseTagFromSha256Sums(content: string): string | null {
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = SHA256SUMS_TAR_RE.exec(line);
+    if (match?.[1] && SAFE_TAG_RE.test(match[1]) && !match[1].includes('..')) {
+      return match[1];
+    }
+  }
+  return null;
+}
+
+interface ParsedReleasePayload {
+  latestVersion: string;
+  publishedAt: string | null;
+  releaseNotes: string | null;
+  releaseUrl: string | null;
+}
+
+export function parseReleasePayload(raw: unknown, repo: string): ParsedReleasePayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const data = raw as {
+    tag?: unknown;
+    tag_name?: unknown;
+    builtAt?: unknown;
+    publishedAt?: unknown;
+    published_at?: unknown;
+    notes?: unknown;
+    body?: unknown;
+    commit?: unknown;
+    releaseUrl?: unknown;
+    html_url?: unknown;
+  };
+
+  const rawTag =
+    typeof data.tag === 'string' && data.tag.trim()
+      ? data.tag.trim()
+      : typeof data.tag_name === 'string' && data.tag_name.trim()
+        ? data.tag_name.trim()
+        : '';
+  if (!rawTag || !SAFE_TAG_RE.test(rawTag) || rawTag.includes('..')) {
+    return null;
+  }
+
+  const publishedAt =
+    typeof data.published_at === 'string' && data.published_at.trim()
+      ? data.published_at.trim()
+      : typeof data.publishedAt === 'string' && data.publishedAt.trim()
+        ? data.publishedAt.trim()
+        : typeof data.builtAt === 'string' && data.builtAt.trim()
+          ? data.builtAt.trim()
+          : null;
+
+  const fallbackCommitNote =
+    typeof data.commit === 'string' && data.commit.trim() ? `Commit: ${data.commit.trim()}` : null;
+  const releaseNotes = summarizeNotes(data.notes ?? data.body ?? fallbackCommitNote);
+
+  const releaseUrl =
+    typeof data.html_url === 'string' && data.html_url.trim()
+      ? data.html_url.trim()
+      : typeof data.releaseUrl === 'string' && data.releaseUrl.trim()
+        ? data.releaseUrl.trim()
+        : `https://github.com/${repo}/releases/tag/${rawTag}`;
+
+  return {
+    latestVersion: rawTag,
+    publishedAt,
+    releaseNotes,
+    releaseUrl,
+  };
+}
+
 export class SystemUpdateService {
   private readonly repo: string;
+  private readonly apiUrl: string | null;
+  private readonly releaseBaseUrl: string;
   private readonly fallbackVersion: string;
   private readonly versionFile: string;
   private readonly updateUnitPath: string;
@@ -180,6 +259,16 @@ export class SystemUpdateService {
     this.env = options.env ?? process.env;
     const rawRepo = (options.repo ?? this.env.JKBOX_REPO ?? DEFAULT_REPO).trim();
     this.repo = REPO_RE.test(rawRepo) ? rawRepo : DEFAULT_REPO;
+    const rawApiUrl = (options.apiUrl ?? this.env.JKBOX_API_URL ?? '').trim();
+    this.apiUrl = rawApiUrl || null;
+    const rawReleaseBase = (
+      options.releaseBaseUrl ??
+      this.env.JKBOX_RELEASE_BASE_URL ??
+      `https://github.com/${this.repo}/releases`
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    this.releaseBaseUrl = rawReleaseBase;
     this.fallbackVersion = options.fallbackVersion ?? '0.1.0';
     const baseDir = this.env.JKBOX_BASE_DIR || '/opt/jkbox';
     this.versionFile = options.versionFile ?? this.env.JKBOX_VERSION_FILE ?? path.join(baseDir, 'current', 'VERSION');
@@ -268,80 +357,34 @@ export class SystemUpdateService {
       };
     }
 
-    const apiUrl = `https://api.github.com/repos/${this.repo}/releases/latest`;
-    const headers: Record<string, string> = {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'jkbox-studio-updater',
-    };
-    const token = this.env.JKBOX_GITHUB_TOKEN?.trim();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
-
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
 
-    try {
-      const res = await this.fetchFn(apiUrl, { headers, signal: controller.signal });
-      if (!res.ok) {
-        const message =
-          res.status === 404
-            ? 'Nenhuma release publicada ainda no GitHub.'
-            : res.status === 403 || res.status === 429
-              ? 'Limite de requisições da API do GitHub atingido; tente novamente em instantes.'
-              : `Falha ao consultar releases (HTTP ${res.status}).`;
-        return {
-          supported,
-          mode,
-          repo: this.repo,
-          currentVersion,
-          latestVersion: null,
-          updateAvailable: false,
-          publishedAt: null,
-          releaseNotes: null,
-          releaseUrl: null,
-          updating,
-          checkedAt: nowMs,
-          checkError: message,
-          dockerCommand,
-        };
-      }
+    const buildErrorStatus = (message: string): SystemUpdateStatus => ({
+      supported,
+      mode,
+      repo: this.repo,
+      currentVersion,
+      latestVersion: null,
+      updateAvailable: false,
+      publishedAt: null,
+      releaseNotes: null,
+      releaseUrl: null,
+      updating,
+      checkedAt: nowMs,
+      checkError: message,
+      dockerCommand,
+    });
 
-      const data = (await res.json()) as {
-        tag_name?: unknown;
-        published_at?: unknown;
-        body?: unknown;
-        html_url?: unknown;
-      };
-
-      const latestVersion = typeof data.tag_name === 'string' ? data.tag_name.trim() : '';
-      if (!latestVersion) {
-        return {
-          supported,
-          mode,
-          repo: this.repo,
-          currentVersion,
-          latestVersion: null,
-          updateAvailable: false,
-          publishedAt: null,
-          releaseNotes: null,
-          releaseUrl: null,
-          updating,
-          checkedAt: nowMs,
-          checkError: 'Resposta de release inválida do GitHub.',
-          dockerCommand,
-        };
-      }
-
+    const buildCachedStatus = (parsed: ParsedReleasePayload): SystemUpdateStatus => {
       const cached: CachedRelease = {
-        latestVersion,
-        publishedAt: typeof data.published_at === 'string' ? data.published_at : null,
-        releaseNotes: summarizeNotes(data.body),
-        releaseUrl: typeof data.html_url === 'string' ? data.html_url : null,
+        latestVersion: parsed.latestVersion,
+        publishedAt: parsed.publishedAt,
+        releaseNotes: parsed.releaseNotes,
+        releaseUrl: parsed.releaseUrl,
         fetchedAt: nowMs,
       };
       this.cache = cached;
-
       return {
         supported,
         mode,
@@ -357,25 +400,89 @@ export class SystemUpdateService {
         checkError: null,
         dockerCommand,
       };
+    };
+
+    try {
+      const cdnHeaders: Record<string, string> = {
+        Accept: 'application/json, text/plain;q=0.9, */*;q=0.8',
+        'User-Agent': 'jkbox-studio-updater',
+      };
+
+      if (this.apiUrl) {
+        const apiHeaders: Record<string, string> = {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'jkbox-studio-updater',
+        };
+        const token = this.env.JKBOX_GITHUB_TOKEN?.trim();
+        if (token && /^https:\/\/api\.github\.com\//i.test(this.apiUrl)) {
+          apiHeaders.Authorization = `Bearer ${token}`;
+        }
+
+        const apiRes = await this.fetchFn(this.apiUrl, { headers: apiHeaders, signal: controller.signal });
+        if (apiRes.ok) {
+          const parsed = parseReleasePayload(await apiRes.json(), this.repo);
+          if (!parsed) return buildErrorStatus('Resposta de release inválida do GitHub.');
+          return buildCachedStatus(parsed);
+        }
+
+        const canFallbackToCdn =
+          (apiRes.status === 403 || apiRes.status === 429) && /^https:\/\/api\.github\.com\//i.test(this.apiUrl);
+        if (!canFallbackToCdn) {
+          const message =
+            apiRes.status === 404
+              ? 'Nenhuma release publicada ainda no GitHub.'
+              : apiRes.status === 403 || apiRes.status === 429
+                ? 'Limite de requisições da API do GitHub atingido; tente novamente em instantes.'
+                : `Falha ao consultar releases (HTTP ${apiRes.status}).`;
+          return buildErrorStatus(message);
+        }
+      }
+
+      // Default rate-limit-free path: GitHub Release Assets CDN (RELEASE_META.json -> SHA256SUMS fallback).
+      const metaUrl = `${this.releaseBaseUrl}/latest/download/RELEASE_META.json`;
+      const metaRes = await this.fetchFn(metaUrl, { headers: cdnHeaders, signal: controller.signal });
+      if (metaRes.ok) {
+        let jsonData: unknown;
+        try {
+          jsonData = await metaRes.json();
+        } catch {
+          return buildErrorStatus('Resposta de release inválida do GitHub.');
+        }
+        const parsed = parseReleasePayload(jsonData, this.repo);
+        if (!parsed) return buildErrorStatus('Resposta de release inválida do GitHub.');
+        return buildCachedStatus(parsed);
+      }
+
+      if (metaRes.status !== 404) {
+        return buildErrorStatus(`Falha ao consultar releases (HTTP ${metaRes.status}).`);
+      }
+
+      // Older releases published before RELEASE_META.json still carry SHA256SUMS with jkbox-studio-<tag>.tar.gz.
+      const sumsUrl = `${this.releaseBaseUrl}/latest/download/SHA256SUMS`;
+      const sumsRes = await this.fetchFn(sumsUrl, { headers: cdnHeaders, signal: controller.signal });
+      if (sumsRes.ok) {
+        const tag = parseTagFromSha256Sums(await sumsRes.text());
+        if (!tag) return buildErrorStatus('Resposta de release inválida do GitHub.');
+        return buildCachedStatus({
+          latestVersion: tag,
+          publishedAt: null,
+          releaseNotes: null,
+          releaseUrl: `https://github.com/${this.repo}/releases/tag/${tag}`,
+        });
+      }
+
+      if (sumsRes.status === 404) {
+        return buildErrorStatus('Nenhuma release publicada ainda no GitHub.');
+      }
+
+      return buildErrorStatus(`Falha ao consultar releases (HTTP ${sumsRes.status}).`);
     } catch (err) {
       const isTimeout = err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError');
-      return {
-        supported,
-        mode,
-        repo: this.repo,
-        currentVersion,
-        latestVersion: null,
-        updateAvailable: false,
-        publishedAt: null,
-        releaseNotes: null,
-        releaseUrl: null,
-        updating,
-        checkedAt: nowMs,
-        checkError: isTimeout
+      return buildErrorStatus(
+        isTimeout
           ? 'Tempo esgotado ao consultar atualizações no GitHub.'
           : 'Sem conexão com o GitHub para verificar atualizações.',
-        dockerCommand,
-      };
+      );
     } finally {
       clearTimeout(timer);
     }

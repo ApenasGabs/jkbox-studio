@@ -86,6 +86,21 @@ describe('SystemUpdatePanel', () => {
     expect(html).toContain('Baixando e aplicando atualização… aguarde a reconexão automática');
     expect(html).toContain('Atualizando…');
   });
+
+  it('keeps manual update trigger available on Kiosk OS even when pre-check fails', () => {
+    const html = renderToStaticMarkup(
+      <SystemUpdatePanel
+        initialStatus={makeStatus({
+          latestVersion: null,
+          updateAvailable: false,
+          checkError: 'Sem conexão com o GitHub para verificar atualizações.',
+        })}
+        onToast={() => {}}
+      />,
+    );
+    expect(html).toContain('Sem conexão com o GitHub para verificar atualizações.');
+    expect(html).toContain('Tentar atualizar agora');
+  });
 });
 
 describe('health reconnect helpers', () => {

@@ -8,6 +8,8 @@ import {
   compareVersions,
   detectRuntimeMode,
   DOCKER_UPDATE_COMMAND,
+  parseReleasePayload,
+  parseTagFromSha256Sums,
   resolveInstalledVersion,
   SystemUpdateService,
 } from '../src/services/systemUpdate.js';
@@ -153,6 +155,91 @@ describe('SystemUpdateService & version helpers', () => {
     });
     const resErr = await svcErr.check();
     expect(resErr.checkError).toContain('Sem conexão com o GitHub');
+  });
+
+  it('resolves latest version via CDN RELEASE_META.json or SHA256SUMS without hitting api.github.com, and falls back when api.github.com returns 403', async () => {
+    const dir = makeTempDir();
+    const versionFile = path.join(dir, 'VERSION');
+    fs.writeFileSync(versionFile, 'v2026.11.28.2\n');
+
+    expect(
+      parseTagFromSha256Sums('41b1288f3ee3b0a3ee73113d4fae1e2570290814584eeb0156ae2664ef1ff128  jkbox-studio-v2026.11.29.3.tar.gz\n'),
+    ).toBe('v2026.11.29.3');
+    expect(
+      parseReleasePayload(
+        { tag: 'v2026.11.29.4', builtAt: '2026-11-29T12:00:00Z', notes: 'CDN OTA sem rate limit' },
+        'ApenasGabs/jkbox-studio',
+      ),
+    ).toMatchObject({
+      latestVersion: 'v2026.11.29.4',
+      publishedAt: '2026-11-29T12:00:00Z',
+      releaseNotes: 'CDN OTA sem rate limit',
+    });
+
+    const requestedUrls: string[] = [];
+    const svcSumsFallback = new SystemUpdateService({
+      versionFile,
+      dockerEnvPath: path.join(dir, 'no-docker'),
+      updateUnitPath: path.join(dir, 'no-unit'),
+      runSystemctl: async () => ({ stdout: 'inactive\n', stderr: '' }),
+      fetchFn: (async (input: Parameters<typeof fetch>[0]) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url.endsWith('/latest/download/RELEASE_META.json')) {
+          return new Response('Not Found', { status: 404 });
+        }
+        if (url.endsWith('/latest/download/SHA256SUMS')) {
+          return new Response(
+            '41b1288f3ee3b0a3ee73113d4fae1e2570290814584eeb0156ae2664ef1ff128  jkbox-studio-v2026.11.29.3.tar.gz\n',
+            { status: 200, headers: { 'content-type': 'text/plain' } },
+          );
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      }) as unknown as typeof fetch,
+    });
+
+    const sumsStatus = await svcSumsFallback.check();
+    expect(requestedUrls.every((u) => !u.includes('api.github.com'))).toBe(true);
+    expect(sumsStatus).toMatchObject({
+      supported: true,
+      currentVersion: 'v2026.11.28.2',
+      latestVersion: 'v2026.11.29.3',
+      updateAvailable: true,
+      checkError: null,
+    });
+
+    const svcApi403Fallback = new SystemUpdateService({
+      versionFile,
+      apiUrl: 'https://api.github.com/repos/ApenasGabs/jkbox-studio/releases/latest',
+      dockerEnvPath: path.join(dir, 'no-docker'),
+      updateUnitPath: path.join(dir, 'no-unit'),
+      runSystemctl: async () => ({ stdout: 'inactive\n', stderr: '' }),
+      fetchFn: (async (input: Parameters<typeof fetch>[0]) => {
+        const url = String(input);
+        if (url.includes('api.github.com')) {
+          return new Response('rate limit exceeded', { status: 403 });
+        }
+        if (url.endsWith('/latest/download/RELEASE_META.json')) {
+          return new Response(
+            JSON.stringify({
+              tag: 'v2026.11.29.4',
+              builtAt: '2026-11-29T13:00:00Z',
+              notes: 'Fallback automático via CDN',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response('Not Found', { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+
+    const fallbackRes = await svcApi403Fallback.check();
+    expect(fallbackRes).toMatchObject({
+      latestVersion: 'v2026.11.29.4',
+      updateAvailable: true,
+      releaseNotes: 'Fallback automático via CDN',
+      checkError: null,
+    });
   });
 
   it('starts jkbox-update.service asynchronously via systemctl --no-block in kiosk-os mode and guards duplicates', async () => {

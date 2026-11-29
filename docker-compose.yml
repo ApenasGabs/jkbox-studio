@@ -1,10 +1,11 @@
 services:
   jkbox:
+    image: ghcr.io/apenasgabs/jkbox-studio:latest
+    pull_policy: always
     build:
       context: .
       args:
         YTDLP_VERSION: latest
-    image: jkbox-studio:latest
     container_name: jkbox-studio
     restart: unless-stopped
     env_file:

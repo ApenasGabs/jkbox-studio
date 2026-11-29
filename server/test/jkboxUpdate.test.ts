@@ -162,13 +162,17 @@ exit 0
       );
       return;
     }
-    if (urlPath === `/download/${tar.tarName}`) {
+    if (urlPath === `/download/${tar.tarName}` || urlPath === `/releases/download/${latestTag}/${tar.tarName}`) {
       fixture.tarDownloads += 1;
       res.writeHead(200, { 'content-type': 'application/gzip' });
       fs.createReadStream(tar.tarPath).pipe(res);
       return;
     }
-    if (urlPath === '/download/SHA256SUMS') {
+    if (
+      urlPath === '/download/SHA256SUMS' ||
+      urlPath === '/releases/latest/download/SHA256SUMS' ||
+      urlPath === `/releases/download/${latestTag}/SHA256SUMS`
+    ) {
       res.writeHead(200, { 'content-type': 'text/plain' });
       fs.createReadStream(sha256SumsPath).pipe(res);
       return;
@@ -469,25 +473,70 @@ describe('os/jkbox-update.sh', () => {
     expect(logLines.some((line) => line.includes('daemon-reload'))).toBe(true);
     expect(logLines.some((line) => line.includes('restart jkbox.service'))).toBe(true);
   });
+
+  it('upgrades via CDN SHA256SUMS when JKBOX_API_URL is unset and syncs OS artifacts even when already up-to-date', async () => {
+    const fx = await createFixture({ initialInstalledTag: 'v0.1.0', latestTag: 'v0.2.0' });
+    const systemdDir = path.join(fx.root, 'etc', 'systemd', 'system');
+    const polkitDir = path.join(fx.root, 'etc', 'polkit-1', 'rules.d');
+    const udevDir = path.join(fx.root, 'etc', 'udev', 'rules.d');
+
+    const res = await runUpdater(fx, [], {
+      JKBOX_API_URL: undefined,
+      JKBOX_RELEASE_BASE_URL: `${fx.baseUrl}/releases`,
+      JKBOX_SYSTEMD_DIR: systemdDir,
+      JKBOX_POLKIT_DIR: polkitDir,
+      JKBOX_UDEV_DIR: udevDir,
+      JKBOX_SYNC_OS: '0',
+    });
+
+    expect(res.code).toBe(0);
+    expect(fx.tarDownloads).toBe(1);
+    expect(fs.realpathSync(fx.currentLink)).toBe(fs.realpathSync(path.join(fx.releasesDir, 'v0.2.0')));
+    expect(fs.existsSync(path.join(polkitDir, '50-jkbox-update.rules'))).toBe(false);
+
+    // Second run when already on v0.2.0 with JKBOX_SYNC_OS=1 must converge missing Polkit/systemd files!
+    const converge = await runUpdater(fx, [], {
+      JKBOX_API_URL: undefined,
+      JKBOX_RELEASE_BASE_URL: `${fx.baseUrl}/releases`,
+      JKBOX_SYSTEMD_DIR: systemdDir,
+      JKBOX_POLKIT_DIR: polkitDir,
+      JKBOX_UDEV_DIR: udevDir,
+      JKBOX_SYNC_OS: '1',
+    });
+
+    expect(converge.code).toBe(0);
+    expect(fx.tarDownloads).toBe(1);
+    expect(converge.stdout).toContain('Já atualizado (v0.2.0)');
+    expect(fs.existsSync(path.join(polkitDir, '50-jkbox-update.rules'))).toBe(true);
+    expect(fs.existsSync(path.join(systemdDir, 'jkbox.service'))).toBe(true);
+  });
 });
 
 describe('release pipeline & systemd manifests', () => {
-  it('defines release workflow with main branch + tag triggers, workflow_dispatch, SHA256SUMS, and Latest Release upload', () => {
+  it('defines release workflow with main branch + tag triggers, workflow_dispatch, SHA256SUMS, GHCR image push, and Docker pull_policy: always', () => {
     const workflow = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+    const compose = fs.readFileSync(path.join(REPO_ROOT, 'docker-compose.yml'), 'utf8');
+    const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'Dockerfile'), 'utf8');
     expect(workflow).toContain('branches:');
     expect(workflow).toContain('- main');
     expect(workflow).toContain("tags:");
     expect(workflow).toContain("'v*'");
     expect(workflow).toContain('workflow_dispatch:');
+    expect(workflow).toContain('packages: write');
     expect(workflow).toContain('npm run typecheck');
     expect(workflow).toContain('npm test');
     expect(workflow).toContain('npm run build');
     expect(workflow).toContain('SHA256SUMS');
     expect(workflow).toContain('jkbox-studio-${TAG}.tar.gz');
-    expect(workflow).toContain('RELEASE_META.json');
+    expect(workflow).toContain('dist-release/RELEASE_META.json');
+    expect(workflow).toContain('ghcr.io');
     expect(workflow).toContain('--latest');
     expect(workflow).toContain('--generate-notes');
     expect(workflow).toContain('gh release');
+    expect(compose).toContain('ghcr.io/apenasgabs/jkbox-studio:latest');
+    expect(compose).toContain('pull_policy: always');
+    expect(dockerfile).toContain('ARG JKBOX_VERSION=local');
+    expect(dockerfile).toContain('JKBOX_VERSION=${JKBOX_VERSION}');
   });
 
   it('provides systemd service, timer units, and Polkit rule for jkbox-update.service', () => {

@@ -316,7 +316,19 @@ export function SystemUpdatePanel({
           )}
 
           {status?.checkError && (
-            <p className="rounded-lg bg-red-500/10 p-2 text-[11px] text-red-200">{status.checkError}</p>
+            <div className="flex flex-col gap-2 rounded-lg bg-red-500/10 p-2.5 text-[11px] text-red-200">
+              <p>{status.checkError}</p>
+              {!updating && status.supported && !status.updateAvailable && (
+                <button
+                  type="button"
+                  disabled={applying}
+                  onClick={() => void handleApply()}
+                  className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+                >
+                  {applying ? 'Iniciando atualização…' : 'Tentar atualizar agora'}
+                </button>
+              )}
+            </div>
           )}
         </>
       )}
@@ -340,7 +352,7 @@ function DockerUpdateHint({
       }`}
     >
       <p>
-        Atualização com 1 clique é exclusiva do <strong>Kiosk OS</strong>. No Docker, atualize pelo host:
+        Atualização com 1 clique é exclusiva do <strong>Kiosk OS</strong>. No Docker (GHCR com <code>pull_policy: always</code>), atualize pelo host:
       </p>
       <div className="flex items-center justify-between gap-2 rounded-md bg-black/40 px-2.5 py-1.5">
         <code className="min-w-0 truncate font-mono text-[11px] text-accent-2">{command}</code>
