@@ -1882,7 +1882,7 @@ export function Kiosk() {
             onClearFailed={clearFailed}
             batchRetryBusy={batchRetryBusy}
             batchClearBusy={batchClearBusy}
-            canReorder
+            canReorder={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
             reorderBusy={queueReorder.reorderBusy}
             onPlayNext={queueReorder.playNextEntry}
             onReorder={queueReorder.reorderEntries}
@@ -1964,7 +1964,7 @@ export function Kiosk() {
               onClearFailed={clearFailed}
               batchRetryBusy={batchRetryBusy}
               batchClearBusy={batchClearBusy}
-              canReorder
+              canReorder={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
               reorderBusy={queueReorder.reorderBusy}
               onPlayNext={queueReorder.playNextEntry}
               onReorder={queueReorder.reorderEntries}

@@ -160,7 +160,7 @@ export function QueueList({
           const allowRetry = failed && Boolean(onRetry) && (canRetry?.(entry) ?? true);
           const etaLabel = etas ? formatEta(etas[index]) : null;
           const isDragging = activeDrag?.draggingId === entry.id;
-          const showBoostBadge = !entry.pinnedByHost && entry.boostChance > 0;
+          const showBoostBadge = !entry.pinnedByHost && entry.boostChance > 0 && index > 0;
           const retryControl = allowRetry ? (
             <button
               type="button"
