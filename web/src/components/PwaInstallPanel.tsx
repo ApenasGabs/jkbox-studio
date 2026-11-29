@@ -49,7 +49,7 @@ export function PwaInstallPanel({
       const outcome = await triggerInstall();
       if (outcome === 'accepted') {
         setShowGuide(false);
-        onToast('Instalando jkbox-studio! O ícone foi adicionado à sua tela inicial 📲');
+        onToast('Instalando jkbox-studio! O ícone foi adicionado à sua tela inicial.');
       } else if (outcome === 'already-installed') {
         setShowGuide(false);
         onToast('O aplicativo já está instalado neste dispositivo.');
@@ -150,10 +150,25 @@ export function PwaInstallPanel({
               <p className="font-semibold text-white">Como instalar no iPhone / iPad (Safari):</p>
               <ol className="list-decimal space-y-1 pl-4 text-zinc-300">
                 <li>
-                  Toque no botão <strong>Compartilhar</strong> (<span aria-hidden="true">⬆️</span>) na barra do Safari.
+                  Toque no botão <strong>Compartilhar</strong>{' '}
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="inline-block h-3.5 w-3.5 align-text-bottom text-accent-2"
+                  >
+                    <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                    <polyline points="16 6 12 2 8 6" />
+                    <line x1="12" y1="2" x2="12" y2="15" />
+                  </svg>{' '}
+                  na barra do Safari.
                 </li>
                 <li>
-                  Role as opções e toque em <strong>Adicionar à Tela de Início</strong> (<span aria-hidden="true">＋</span>).
+                  Role as opções e toque em <strong>Adicionar à Tela de Início</strong> (+).
                 </li>
                 <li>
                   Confirme tocando em <strong>Adicionar</strong> no canto superior direito.
