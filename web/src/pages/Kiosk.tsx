@@ -743,11 +743,17 @@ export function Kiosk() {
   );
   const applyStageSpotifyVolume = useSpotifyVolumeControl(setSpotifyVolume, handleStageVolumeError);
 
+  const persistKioskSettings = useCallback((patch: Parameters<typeof api.updateKioskSettings>[0]) => {
+    void api.updateKioskSettings(patch).catch((err) => {
+      console.warn('[kiosk] falha ao sincronizar configuracao do Kiosk:', err);
+    });
+  }, []);
+
   const handleDefaultViewChange = (next: DefaultStageView) => {
     setDefaultView(next);
     setStageMode(next === 'video-lyrics' ? 'video' : next);
     setVideoLyricsOverlay(next === 'video-lyrics');
-    void api.updateKioskSettings({ defaultStageView: next, videoLyricsOverlay: next === 'video-lyrics' }).catch(() => {});
+    persistKioskSettings({ defaultStageView: next, videoLyricsOverlay: next === 'video-lyrics' });
   };
 
   const run: RunFn = async (action, ok) => {
@@ -841,18 +847,21 @@ export function Kiosk() {
   );
   const url = accessTargets.qrUrl;
   const publicUrlWarning = network?.publicUrlWarning ?? config?.publicUrlWarning ?? null;
-  const handleSelectQrMode = useCallback((mode: QrAddressMode) => {
-    setQrModeOverride(mode);
-    void api.updateKioskSettings({ qrAddressMode: mode }).catch(() => {});
-  }, []);
+  const handleSelectQrMode = useCallback(
+    (mode: QrAddressMode) => {
+      setQrModeOverride(mode);
+      persistKioskSettings({ qrAddressMode: mode });
+    },
+    [persistKioskSettings],
+  );
   const handleToggleQrMode = useCallback(() => {
     setQrModeOverride((prev) => {
       const currentMode = prev ?? (accessTargets.activeMode === 'mdns' ? 'mdns' : 'ip');
       const nextMode: QrAddressMode = currentMode === 'mdns' ? 'ip' : 'mdns';
-      void api.updateKioskSettings({ qrAddressMode: nextMode }).catch(() => {});
+      persistKioskSettings({ qrAddressMode: nextMode });
       return nextMode;
     });
-  }, [accessTargets.activeMode]);
+  }, [accessTargets.activeMode, persistKioskSettings]);
   const effectiveDuration = isSpotifyOutput ? current?.track.durationSec || 0 : time.duration || current?.track.durationSec || 0;
   const progressPct = effectiveDuration > 0 ? Math.min(100, (effectiveCurrentSec / effectiveDuration) * 100) : 0;
   const remainingSec = effectiveDuration > 0 ? Math.max(0, effectiveDuration - effectiveCurrentSec) : Number.POSITIVE_INFINITY;
@@ -1259,11 +1268,11 @@ export function Kiosk() {
 
   const [gestureSettings, setGestureSettings] = useState<GestureSettings>(loadGestureSettings);
 
-  const handleGestureSettingsChange = useCallback((next: GestureSettings) => {
-    const saved = saveGestureSettings(next);
-    setGestureSettings(saved);
-    void api
-      .updateKioskSettings({
+  const handleGestureSettingsChange = useCallback(
+    (next: GestureSettings) => {
+      const saved = saveGestureSettings(next);
+      setGestureSettings(saved);
+      persistKioskSettings({
         gesture: {
           enabled: saved.enabled,
           resolution: saved.resolution,
@@ -1271,9 +1280,10 @@ export function Kiosk() {
           dwellMs: saved.dwellMs,
           minHandScale: saved.minHandScale,
         },
-      })
-      .catch(() => {});
-  }, []);
+      });
+    },
+    [persistKioskSettings],
+  );
 
   const gestureContext: GestureContextMode =
     activeScope === 'main' || activeScope === 'unlock' ? 'stage' : 'modal';
@@ -2080,7 +2090,7 @@ export function Kiosk() {
           onToggleReactions={() =>
             setReactionsEnabled((prev) => {
               const next = !prev;
-              void api.updateKioskSettings({ reactionsEnabled: next }).catch(() => {});
+              persistKioskSettings({ reactionsEnabled: next });
               return next;
             })
           }
