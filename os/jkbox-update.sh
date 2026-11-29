@@ -284,9 +284,13 @@ sync_file_if_changed() {
   if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
     return 1
   fi
-  mkdir -p "$(dirname "$dst")"
-  cp "$src" "$dst"
-  chmod "$mode" "$dst"
+  local dst_dir tmp_dst
+  dst_dir="$(dirname "$dst")"
+  mkdir -p "$dst_dir"
+  tmp_dst="${dst}.tmp.$$"
+  cp "$src" "$tmp_dst"
+  chmod "$mode" "$tmp_dst"
+  mv -f "$tmp_dst" "$dst"
   return 0
 }
 

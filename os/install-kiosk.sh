@@ -608,7 +608,8 @@ configure_udev_and_systemd() {
   chmod 0644 /etc/udev/rules.d/99-jkbox-usb-music.rules
   udevadm control --reload-rules >/dev/null 2>&1 || true
 
-  write_file /etc/polkit-1/rules.d/50-jkbox-update.rules <<EOF
+  mkdir -p /etc/polkit-1/rules.d
+  write_file /etc/polkit-1/rules.d/.50-jkbox-update.rules.tmp <<EOF
 // Allow the ${JKBOX_USER} service user to trigger jkbox-update.service via systemd/D-Bus
 // (compatible with NoNewPrivileges=true in jkbox.service).
 polkit.addRule(function(action, subject) {
@@ -620,7 +621,8 @@ polkit.addRule(function(action, subject) {
     }
 });
 EOF
-  chmod 0644 /etc/polkit-1/rules.d/50-jkbox-update.rules
+  chmod 0644 /etc/polkit-1/rules.d/.50-jkbox-update.rules.tmp
+  mv -f /etc/polkit-1/rules.d/.50-jkbox-update.rules.tmp /etc/polkit-1/rules.d/50-jkbox-update.rules
 
   local unit
   for unit in jkbox.service jkbox-update.service jkbox-update.timer jkbox-buttons.service jkbox-usb-mount@.service jkbox-wifi-fallback.service; do
