@@ -53,7 +53,16 @@ import { interpolatePlaybackSec } from '../lib/lrc';
 import { usePwaAccessSync } from '../lib/pwa';
 import { activateFocusedElement, findNextSpatialCandidate, getFocusableElements } from '../lib/spatialNav';
 import { formatSpotifyOutputBadge, formatSpotifyVideoSyncBadge } from '../lib/spotifyConnect';
-import { clampVideoSeekSec, planSpotifyVideoSync } from '../lib/videoSync';
+import {
+  LOCAL_AUDIO_VIDEO_DRIFT_THRESHOLD_SEC,
+  LOCAL_AUDIO_VIDEO_SEEK_COOLDOWN_MS,
+  SPOTIFY_VIDEO_DRIFT_THRESHOLD_SEC,
+  SPOTIFY_VIDEO_SEEK_COOLDOWN_MS,
+  clampVideoSeekSec,
+  planMutedVideoSync,
+  planSpotifyVideoSync,
+  resolveKioskMediaTargets,
+} from '../lib/videoSync';
 import type {
   AppConfig,
   KioskCommand,
@@ -228,17 +237,21 @@ export function Kiosk() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const embedIframeRef = useRef<HTMLIFrameElement>(null);
   const lastSent = useRef(0);
-  const loadedTarget = useRef<{ queueId: number; kind: 'audio' | 'video' } | null>(null);
+  const loadedAudioIdRef = useRef<number | null>(null);
+  const loadedVideoIdRef = useRef<number | null>(null);
   const firstLoad = useRef(true);
-  /** Position to restore after a reload or video->audio fallback; applied on `loadedmetadata`. */
-  const pendingSeek = useRef<number | null>(null);
-  const resumePlayRef = useRef(false);
+  /** Position to restore on `<audio>` initial attach or Spotify->local handoff; applied on `loadedmetadata`. */
+  const pendingAudioSeek = useRef<number | null>(null);
+  /** Position to seek muted `<video>` when entering Clipe mode mid-track; applied on `loadedmetadata`. */
+  const pendingVideoSeek = useRef<number | null>(null);
   const pendingOffsetRef = useRef<number | null>(null);
   const latestEmbedStartSecRef = useRef(0);
   const latestEmbedPlayingRef = useRef(false);
   const latestSpotifyTimeSecRef = useRef(0);
   const latestSpotifyPausedRef = useRef(false);
-  const lastSpotifyVideoSeekMsRef = useRef(0);
+  const latestLocalTimeSecRef = useRef(0);
+  const latestLocalPlayingRef = useRef(false);
+  const lastVideoSeekMsRef = useRef(0);
   const lastSpotifyEmbedSeekMsRef = useRef(0);
   const embedSyncRef = useRef<{ queueId: number; lastTimeSec: number; updatedAtMs: number; paused: boolean } | null>(null);
   const wasSpotifyOutputRef = useRef(false);
@@ -261,6 +274,8 @@ export function Kiosk() {
   );
   latestSpotifyTimeSecRef.current = spotifyTimeSec;
   latestSpotifyPausedRef.current = position.paused;
+  latestLocalTimeSecRef.current = time.current;
+  latestLocalPlayingRef.current = playing;
   const effectivePlaying = isSpotifyOutput ? !position.paused : playing;
   const effectiveCurrentSec = isSpotifyOutput ? spotifyTimeSec : time.current;
   latestEmbedStartSecRef.current = isSpotifyOutput ? spotifyTimeSec : (audioRef.current?.currentTime ?? 0);
@@ -271,12 +286,17 @@ export function Kiosk() {
   const hasVideoAvailable = Boolean(current) && (videoAvailableInCache || videoAvailableInEmbed);
   const effectiveStageMode: StageMode =
     stageMode === 'video' && !hasVideoAvailable ? (videoLyricsOverlay ? 'lyrics' : 'cover') : stageMode;
-  const activeMediaKind: 'audio' | 'video' = videoAvailableInCache ? 'video' : 'audio';
+  const mediaTargets = resolveKioskMediaTargets({
+    isSpotifyOutput,
+    hasConfig: Boolean(config),
+    queueId: current?.id ?? null,
+    trackId: current?.trackId ?? null,
+    trackReady: current?.track.status === 'ready',
+    videoAvailableInCache,
+    effectiveStageMode,
+  });
 
-  const getActiveMedia = useCallback(
-    (): HTMLMediaElement | null => (activeMediaKind === 'video' ? videoRef.current : audioRef.current),
-    [activeMediaKind],
-  );
+  const getActiveMedia = useCallback((): HTMLAudioElement | null => audioRef.current, []);
 
   const { lyrics, setLyrics, loading: lyricsLoading, error: lyricsError, reload: reloadLyrics } = useTrackLyrics(
     current?.trackId,
@@ -338,168 +358,177 @@ export function Kiosk() {
     setVideoFailedQueueId(null);
   }, [current?.id]);
 
-  // Load the current queue item into <video> (when cached MP4 is available & VIDEO_MODE=cache)
-  // or <audio>. Switching between Capa / Letra / Clipe keeps the active element untouched in local
-  // mode so currentTime and play/pause state never reset. When Spotify Connect is active, keep local
-  // <audio> paused/muted and drive muted <video> only while Clipe mode is visible.
+  const clearMediaElement = useCallback((el: HTMLMediaElement | null) => {
+    if (!el || !el.getAttribute('src')) return;
+    el.pause();
+    el.removeAttribute('src');
+    el.load();
+  }, []);
+
+  // Authoritative local sound master: `<audio>` (`/api/tracks/:id/stream`) ALWAYS drives audio,
+  // timeline, and `ended` events in local output mode, completely unaffected by `videoPath`
+  // background downloads or stage switches (`Capa` / `Letra` / `Clipe`).
   useEffect(() => {
     const audio = audioRef.current;
-    const video = videoRef.current;
     if (!audio) return;
-    const prevWasSpotify = wasSpotifyOutputRef.current;
-    wasSpotifyOutputRef.current = isSpotifyOutput;
-
-    const clearEl = (el: HTMLMediaElement | null) => {
-      if (!el || !el.getAttribute('src')) return;
-      el.pause();
-      el.removeAttribute('src');
-      el.load();
-    };
 
     if (isSpotifyOutput) {
+      wasSpotifyOutputRef.current = true;
       audio.muted = true;
-      clearEl(audio);
-      if (video) {
-        video.muted = true;
-        video.defaultMuted = true;
-      }
-
-      if (!current || !config || !videoAvailableInCache || effectiveStageMode !== 'video' || !video) {
-        clearEl(video);
-        loadedTarget.current = null;
-        setPlaying(false);
-        return;
-      }
-
-      const prev = loadedTarget.current;
-      if (prev && prev.queueId === current.id && prev.kind === 'video') return;
-
-      firstLoad.current = false;
-      loadedTarget.current = { queueId: current.id, kind: 'video' };
-      pendingSeek.current = latestSpotifyTimeSecRef.current > 0 ? latestSpotifyTimeSecRef.current : null;
-      lastSpotifyVideoSeekMsRef.current = 0;
-      video.muted = true;
-      video.defaultMuted = true;
-      video.src = api.videoUrl(current.trackId);
-      if (!latestSpotifyPausedRef.current) {
-        video.play().catch(() => {});
-      }
-      return;
-    }
-
-    audio.muted = false;
-    if (video) {
-      video.muted = false;
-      video.defaultMuted = false;
-    }
-
-    if (!current) {
-      if (loadedTarget.current !== null) {
-        clearEl(audio);
-        clearEl(video);
-        setTime({ current: 0, duration: 0 });
-      }
-      loadedTarget.current = null;
-      return;
-    }
-
-    // Do not point <audio>/<video> to /stream before local download finishes (avoids 409 Conflict skip).
-    if (current.track.status !== 'ready') {
-      clearEl(audio);
-      clearEl(video);
-      loadedTarget.current = null;
+      clearMediaElement(audio);
+      loadedAudioIdRef.current = null;
+      pendingAudioSeek.current = null;
       setPlaying(false);
       return;
     }
 
-    if (!config) return;
-    if (activeMediaKind === 'video' && !video) return;
+    audio.muted = false;
 
-    const prev = loadedTarget.current;
-    if (prev && prev.queueId === current.id && prev.kind === activeMediaKind) {
+    if (mediaTargets.audioQueueId === null || !mediaTargets.audioTrackId) {
+      if (loadedAudioIdRef.current !== null || audio.getAttribute('src')) {
+        clearMediaElement(audio);
+        loadedAudioIdRef.current = null;
+        pendingAudioSeek.current = null;
+        setPlaying(false);
+        if (!current) setTime({ current: 0, duration: 0 });
+      }
+      return;
+    }
+
+    const prevWasSpotify = wasSpotifyOutputRef.current;
+    wasSpotifyOutputRef.current = false;
+
+    if (loadedAudioIdRef.current === mediaTargets.audioQueueId) {
       if (prevWasSpotify) {
-        const activeEl = activeMediaKind === 'video' ? video! : audio;
-        activeEl.volume = volume;
-        if (unlocked && activeEl.paused) {
-          activeEl.play().catch(() => setPlaying(false));
+        audio.volume = volume;
+        if (unlocked && audio.paused) {
+          audio.play().catch(() => setPlaying(false));
         }
       }
       return;
     }
 
-    // Seamless handoff if switching media element on the same queue item (e.g. video error fallback).
-    if (prev && prev.queueId === current.id && prev.kind !== activeMediaKind) {
-      const prevEl = prev.kind === 'video' ? video : audio;
-      if (prevEl) {
-        if (prevEl.currentTime > 0) pendingSeek.current = prevEl.currentTime;
-        resumePlayRef.current = !prevEl.paused || unlocked;
-      }
-    } else {
-      pendingSeek.current =
-        (firstLoad.current || prev === null) && nowPlaying && nowPlaying.positionSec > 0 ? nowPlaying.positionSec : null;
-      resumePlayRef.current = unlocked;
-    }
-
+    pendingAudioSeek.current =
+      (firstLoad.current || prevWasSpotify || loadedAudioIdRef.current === null) &&
+      nowPlaying &&
+      nowPlaying.positionSec > 0
+        ? nowPlaying.positionSec
+        : null;
     firstLoad.current = false;
-    loadedTarget.current = { queueId: current.id, kind: activeMediaKind };
-
-    const targetEl = activeMediaKind === 'video' ? video! : audio;
-    const inactiveEl = activeMediaKind === 'video' ? audio : video;
-    clearEl(inactiveEl);
-
-    targetEl.volume = volume;
-    targetEl.src = activeMediaKind === 'video' ? api.videoUrl(current.trackId) : api.streamUrl(current.trackId);
-    if (unlocked || resumePlayRef.current) {
-      resumePlayRef.current = false;
-      targetEl.play().catch(() => setPlaying(false));
+    loadedAudioIdRef.current = mediaTargets.audioQueueId;
+    audio.volume = volume;
+    audio.src = api.streamUrl(mediaTargets.audioTrackId);
+    if (unlocked) {
+      audio.play().catch(() => setPlaying(false));
     }
-  }, [current, nowPlaying, config, activeMediaKind, unlocked, isSpotifyOutput, videoAvailableInCache, effectiveStageMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mediaTargets.audioQueueId, mediaTargets.audioTrackId, isSpotifyOutput, unlocked, !current, clearMediaElement]);
 
-  // Sync muted <video> play/pause & position (only seeking when drift > ~2.75s) during Spotify Connect.
+  // Muted `<video>` visual layer: cached `.video.mp4` is video-only DASH (`bestvideo`), so `<video>`
+  // always stays muted and attaches only while `Clipe` stage is active (both local and Spotify Connect).
   useEffect(() => {
     const video = videoRef.current;
-    if (!isSpotifyOutput || effectiveStageMode !== 'video' || !videoAvailableInCache || !current || !video) {
+    if (!video) return;
+    video.muted = true;
+    video.defaultMuted = true;
+
+    if (mediaTargets.videoQueueId === null || !mediaTargets.videoTrackId) {
+      clearMediaElement(video);
+      loadedVideoIdRef.current = null;
+      pendingVideoSeek.current = null;
+      return;
+    }
+
+    if (loadedVideoIdRef.current === mediaTargets.videoQueueId) {
+      return;
+    }
+
+    const audio = audioRef.current;
+    const initialTargetSec = isSpotifyOutput
+      ? latestSpotifyTimeSecRef.current
+      : audio && audio.readyState >= 1
+        ? audio.currentTime
+        : latestLocalTimeSecRef.current;
+    const initialPaused = isSpotifyOutput
+      ? latestSpotifyPausedRef.current
+      : audio
+        ? audio.paused
+        : !latestLocalPlayingRef.current;
+
+    loadedVideoIdRef.current = mediaTargets.videoQueueId;
+    pendingVideoSeek.current = initialTargetSec > 0 ? initialTargetSec : null;
+    lastVideoSeekMsRef.current = 0;
+    video.muted = true;
+    video.defaultMuted = true;
+    video.src = api.videoUrl(mediaTargets.videoTrackId);
+    if (!initialPaused) {
+      video.play().catch((err) => {
+        // Muted autoplay or rapid stage-switch abort is retried on the next sync tick.
+        void err;
+      });
+    }
+  }, [mediaTargets.videoQueueId, mediaTargets.videoTrackId, isSpotifyOutput, clearMediaElement]);
+
+  // Continuously sync muted `<video>` play/pause & drift against `<audio>` (local) or Spotify Connect.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (mediaTargets.videoQueueId === null || !current || !video) {
       return;
     }
     video.muted = true;
     video.defaultMuted = true;
+
+    const audio = audioRef.current;
+    const targetTimeSec = isSpotifyOutput
+      ? spotifyTimeSec
+      : audio && audio.readyState >= 1
+        ? audio.currentTime
+        : time.current;
+    const targetPaused = isSpotifyOutput ? position.paused : audio ? audio.paused : !playing;
     const nowMs = performance.now();
-    const plan = planSpotifyVideoSync({
+
+    const plan = planMutedVideoSync({
       readyState: video.readyState,
       seeking: video.seeking,
+      ended: video.ended,
       currentTime: video.currentTime,
       duration: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : current.track.durationSec,
       mediaPaused: video.paused,
-      targetTimeSec: spotifyTimeSec,
-      targetPaused: position.paused,
+      targetTimeSec,
+      targetPaused,
+      driftThresholdSec: isSpotifyOutput ? SPOTIFY_VIDEO_DRIFT_THRESHOLD_SEC : LOCAL_AUDIO_VIDEO_DRIFT_THRESHOLD_SEC,
+      seekCooldownMs: isSpotifyOutput ? SPOTIFY_VIDEO_SEEK_COOLDOWN_MS : LOCAL_AUDIO_VIDEO_SEEK_COOLDOWN_MS,
       nowMs,
-      lastSeekAtMs: lastSpotifyVideoSeekMsRef.current,
+      lastSeekAtMs: lastVideoSeekMsRef.current,
     });
     if (plan.deferSeekSec !== null) {
-      pendingSeek.current = plan.deferSeekSec;
+      pendingVideoSeek.current = plan.deferSeekSec;
     }
     if (plan.seekSec !== null) {
       video.currentTime = plan.seekSec;
-      lastSpotifyVideoSeekMsRef.current = nowMs;
+      lastVideoSeekMsRef.current = nowMs;
     }
     if (plan.pause) {
       video.pause();
     } else if (plan.play) {
-      video.play().catch(() => {});
+      video.play().catch((err) => {
+        // Muted video playback rejection/abort is non-fatal while <audio> drives sound.
+        void err;
+      });
     }
   }, [
+    mediaTargets.videoQueueId,
     isSpotifyOutput,
-    effectiveStageMode,
-    videoAvailableInCache,
     current?.id,
     current?.track.durationSec,
     spotifyTimeSec,
     position.paused,
+    time.current,
+    playing,
   ]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume;
-    if (videoRef.current) videoRef.current.volume = volume;
     localStorage.setItem('jkbox.volume', String(volume));
   }, [volume]);
 
@@ -1383,50 +1412,64 @@ export function Kiosk() {
     }
   }, [toast.show]);
 
-  const handleMediaPlay = (kind: 'audio' | 'video', el: HTMLMediaElement) => {
-    if (isSpotifyOutput || activeMediaKind !== kind) return;
+  const handleAudioPlay = (el: HTMLAudioElement) => {
+    if (isSpotifyOutput) return;
     setPlaying(true);
     reportProgress(true, el);
   };
 
-  const handleMediaPause = (kind: 'audio' | 'video', el: HTMLMediaElement) => {
-    if (isSpotifyOutput || activeMediaKind !== kind) return;
+  const handleAudioPause = (el: HTMLAudioElement) => {
+    if (isSpotifyOutput) return;
     setPlaying(false);
     reportProgress(true, el);
   };
 
-  const handleLoadedMetadata = (kind: 'audio' | 'video', el: HTMLMediaElement) => {
-    if (isSpotifyOutput) {
-      if (kind !== 'video') return;
-      const target = pendingSeek.current ?? latestSpotifyTimeSecRef.current;
-      pendingSeek.current = null;
-      const seek = clampVideoSeekSec(target, el.duration);
-      if (seek > 0 && Number.isFinite(el.duration) && el.duration > 0) {
-        el.currentTime = seek;
-        lastSpotifyVideoSeekMsRef.current = performance.now();
-      }
-      if (!latestSpotifyPausedRef.current && el.paused) {
-        el.play().catch(() => {});
-      }
-      return;
-    }
-    if (activeMediaKind !== kind) return;
-    const seek = pendingSeek.current;
-    pendingSeek.current = null;
+  const handleAudioLoadedMetadata = (el: HTMLAudioElement) => {
+    if (isSpotifyOutput) return;
+    const seek = pendingAudioSeek.current;
+    pendingAudioSeek.current = null;
     if (seek !== null && Number.isFinite(el.duration) && seek < el.duration) {
       el.currentTime = seek;
     }
   };
 
-  const handleTimeUpdate = (kind: 'audio' | 'video', el: HTMLMediaElement) => {
-    if (isSpotifyOutput || activeMediaKind !== kind) return;
+  const handleVideoLoadedMetadata = (el: HTMLVideoElement) => {
+    el.muted = true;
+    el.defaultMuted = true;
+    const audio = audioRef.current;
+    const fallbackTarget = isSpotifyOutput
+      ? latestSpotifyTimeSecRef.current
+      : audio && audio.readyState >= 1
+        ? audio.currentTime
+        : latestLocalTimeSecRef.current;
+    const target = pendingVideoSeek.current ?? fallbackTarget;
+    pendingVideoSeek.current = null;
+    const seek = clampVideoSeekSec(target, el.duration);
+    if (seek > 0 && Number.isFinite(el.duration) && el.duration > 0) {
+      el.currentTime = seek;
+      lastVideoSeekMsRef.current = performance.now();
+    }
+    const wantPlay = isSpotifyOutput ? !latestSpotifyPausedRef.current : Boolean(audio && !audio.paused);
+    if (wantPlay && el.paused) {
+      el.play().catch((err) => {
+        // Muted metadata-ready play rejection/abort is retried by the sync effect.
+        void err;
+      });
+    }
+  };
+
+  const handleAudioTimeUpdate = (el: HTMLAudioElement) => {
+    if (isSpotifyOutput) return;
     setTime({ current: el.currentTime, duration: el.duration || current?.track.durationSec || 0 });
     reportProgress(false, el);
   };
 
-  const handleMediaEnded = (kind: 'audio' | 'video') => {
-    if (isSpotifyOutput || activeMediaKind !== kind || !current) return;
-    api.ended(current.id).catch(() => {});
+  const handleAudioEnded = () => {
+    if (isSpotifyOutput || !current) return;
+    api.ended(current.id).catch((err) => {
+      // Transient network error on ended notification; WS state sync reconciles.
+      void err;
+    });
   };
 
   return (
@@ -1448,13 +1491,13 @@ export function Kiosk() {
       <audio
         ref={audioRef}
         preload="auto"
-        onPlay={(e) => handleMediaPlay('audio', e.currentTarget)}
-        onPause={(e) => handleMediaPause('audio', e.currentTarget)}
-        onLoadedMetadata={(e) => handleLoadedMetadata('audio', e.currentTarget)}
-        onTimeUpdate={(e) => handleTimeUpdate('audio', e.currentTarget)}
-        onEnded={() => handleMediaEnded('audio')}
+        onPlay={(e) => handleAudioPlay(e.currentTarget)}
+        onPause={(e) => handleAudioPause(e.currentTarget)}
+        onLoadedMetadata={(e) => handleAudioLoadedMetadata(e.currentTarget)}
+        onTimeUpdate={(e) => handleAudioTimeUpdate(e.currentTarget)}
+        onEnded={handleAudioEnded}
         onError={() => {
-          if (isSpotifyOutput || activeMediaKind !== 'audio' || !current || current.track.status !== 'ready' || !audioRef.current?.src) {
+          if (isSpotifyOutput || !current || current.track.status !== 'ready' || !audioRef.current?.getAttribute('src')) {
             return;
           }
           toast.show(`Não foi possível tocar "${current.track.title}". Pulando…`, true);
@@ -1716,21 +1759,17 @@ export function Kiosk() {
             >
               <video
                 ref={videoRef}
-                muted={isSpotifyOutput}
+                muted
                 playsInline
                 preload="auto"
                 className={videoAvailableInCache ? 'h-full w-full object-contain' : 'hidden'}
-                onPlay={(e) => handleMediaPlay('video', e.currentTarget)}
-                onPause={(e) => handleMediaPause('video', e.currentTarget)}
-                onLoadedMetadata={(e) => handleLoadedMetadata('video', e.currentTarget)}
-                onTimeUpdate={(e) => handleTimeUpdate('video', e.currentTarget)}
-                onEnded={() => handleMediaEnded('video')}
+                onLoadedMetadata={(e) => handleVideoLoadedMetadata(e.currentTarget)}
                 onError={() => {
                   if (
                     !current ||
-                    !videoRef.current?.src ||
-                    !videoAvailableInCache ||
-                    (!isSpotifyOutput && (activeMediaKind !== 'video' || current.track.status !== 'ready'))
+                    mediaTargets.videoQueueId !== current.id ||
+                    !videoRef.current?.getAttribute('src') ||
+                    !videoAvailableInCache
                   ) {
                     return;
                   }
