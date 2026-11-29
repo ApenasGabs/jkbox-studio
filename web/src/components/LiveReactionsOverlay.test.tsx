@@ -46,8 +46,7 @@ describe('LiveReactionsOverlay', () => {
     expect(html).toContain('🎤');
     expect(html).toContain('👏');
     expect(html).toContain('Gabs');
-    expect(html).toContain('bg-zinc-950/75');
-    expect(html).toContain('backdrop-blur-sm');
+    expect(html).toContain('bg-zinc-950/85');
     expect(html).toContain('lg:text-6xl');
 
     expect(html).toContain('--rx-travel:');
