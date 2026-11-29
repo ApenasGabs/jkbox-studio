@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LOCAL_AUDIO_VIDEO_DRIFT_THRESHOLD_SEC,
+  LOCAL_AUDIO_VIDEO_SEEK_COOLDOWN_MS,
   SPOTIFY_VIDEO_DRIFT_THRESHOLD_SEC,
   clampVideoSeekSec,
+  planMutedVideoSync,
   planSpotifyVideoSync,
+  resolveKioskMediaTargets,
   shouldSeekForDrift,
 } from './videoSync';
 
@@ -16,14 +20,19 @@ describe('videoSync helpers', () => {
     expect(clampVideoSeekSec(5, 0.05)).toBe(0);
   });
 
-  it('seeks only when drift exceeds the 2.75s tolerance threshold', () => {
+  it('seeks only when drift exceeds the configured tolerance threshold', () => {
     expect(SPOTIFY_VIDEO_DRIFT_THRESHOLD_SEC).toBe(2.75);
+    expect(LOCAL_AUDIO_VIDEO_DRIFT_THRESHOLD_SEC).toBe(0.6);
     expect(shouldSeekForDrift(10, 10)).toBe(false);
     expect(shouldSeekForDrift(10, 12.5)).toBe(false);
     expect(shouldSeekForDrift(10, 12.75)).toBe(false);
     expect(shouldSeekForDrift(10, 12.8)).toBe(true);
     expect(shouldSeekForDrift(15, 12.1)).toBe(true);
     expect(shouldSeekForDrift(Number.NaN, 12)).toBe(false);
+
+    // Local <audio> -> muted <video> uses tighter 0.6s drift threshold
+    expect(shouldSeekForDrift(45.0, 45.4, LOCAL_AUDIO_VIDEO_DRIFT_THRESHOLD_SEC)).toBe(false);
+    expect(shouldSeekForDrift(45.0, 45.75, LOCAL_AUDIO_VIDEO_DRIFT_THRESHOLD_SEC)).toBe(true);
   });
 
   it('plans play/pause and defers seeks until loadedmetadata (readyState >= 1)', () => {
@@ -109,5 +118,150 @@ describe('videoSync helpers', () => {
         seekCooldownMs: 1500,
       }).seekSec,
     ).toBeNull();
+  });
+
+  it('synchronizes muted <video> smoothly against local <audio> without restarting when a shorter clip ends (#89)', () => {
+    // Entering Clipe mid-song at 92.4s while <video> was at 0s -> seeks immediately and plays
+    expect(
+      planMutedVideoSync({
+        readyState: 2,
+        currentTime: 0,
+        duration: 210,
+        mediaPaused: true,
+        targetTimeSec: 92.4,
+        targetPaused: false,
+        driftThresholdSec: LOCAL_AUDIO_VIDEO_DRIFT_THRESHOLD_SEC,
+        seekCooldownMs: LOCAL_AUDIO_VIDEO_SEEK_COOLDOWN_MS,
+        nowMs: 4000,
+        lastSeekAtMs: 0,
+      }),
+    ).toEqual({
+      play: true,
+      pause: false,
+      seekSec: 92.4,
+      deferSeekSec: null,
+    });
+
+    // Shorter .video.mp4 (200s) reached natural `ended` while <audio> is at 203s -> stays parked on final frame
+    expect(
+      planMutedVideoSync({
+        readyState: 4,
+        ended: true,
+        currentTime: 200,
+        duration: 200,
+        mediaPaused: true,
+        targetTimeSec: 203,
+        targetPaused: false,
+        driftThresholdSec: LOCAL_AUDIO_VIDEO_DRIFT_THRESHOLD_SEC,
+      }),
+    ).toEqual({
+      play: false,
+      pause: false,
+      seekSec: null,
+      deferSeekSec: null,
+    });
+  });
+
+  it('keeps <audio> as uninterrupted sound master across cached video downloads, stage switches, and errors (#89)', () => {
+    // 1. Track starts playing before .video.mp4 finishes downloading in background
+    const whileDownloadingVideo = resolveKioskMediaTargets({
+      isSpotifyOutput: false,
+      hasConfig: true,
+      queueId: 42,
+      trackId: 'tr-42',
+      trackReady: true,
+      videoAvailableInCache: false,
+      effectiveStageMode: 'cover',
+    });
+    expect(whileDownloadingVideo).toEqual({
+      audioQueueId: 42,
+      audioTrackId: 'tr-42',
+      videoQueueId: null,
+      videoTrackId: null,
+      videoMuted: true,
+    });
+
+    // 2. .video.mp4 finishes downloading mid-song while on Capa -> <audio> target never changes!
+    const afterVideoDownloadedOnCover = resolveKioskMediaTargets({
+      isSpotifyOutput: false,
+      hasConfig: true,
+      queueId: 42,
+      trackId: 'tr-42',
+      trackReady: true,
+      videoAvailableInCache: true,
+      effectiveStageMode: 'cover',
+    });
+    expect(afterVideoDownloadedOnCover.audioQueueId).toBe(whileDownloadingVideo.audioQueueId);
+    expect(afterVideoDownloadedOnCover.audioTrackId).toBe(whileDownloadingVideo.audioTrackId);
+    expect(afterVideoDownloadedOnCover.videoQueueId).toBeNull();
+    expect(afterVideoDownloadedOnCover.videoMuted).toBe(true);
+
+    // 3. Switching Capa -> Letra -> Clipe keeps <audio> identical and attaches muted <video> only on Clipe
+    const onLyrics = resolveKioskMediaTargets({
+      isSpotifyOutput: false,
+      hasConfig: true,
+      queueId: 42,
+      trackId: 'tr-42',
+      trackReady: true,
+      videoAvailableInCache: true,
+      effectiveStageMode: 'lyrics',
+    });
+    expect(onLyrics.audioQueueId).toBe(42);
+    expect(onLyrics.videoQueueId).toBeNull();
+
+    const onVideoStage = resolveKioskMediaTargets({
+      isSpotifyOutput: false,
+      hasConfig: true,
+      queueId: 42,
+      trackId: 'tr-42',
+      trackReady: true,
+      videoAvailableInCache: true,
+      effectiveStageMode: 'video',
+    });
+    expect(onVideoStage).toEqual({
+      audioQueueId: 42,
+      audioTrackId: 'tr-42',
+      videoQueueId: 42,
+      videoTrackId: 'tr-42',
+      videoMuted: true,
+    });
+
+    // 4. Pending track download (trackReady = false) clears both elements safely (avoids 409 stream skip)
+    expect(
+      resolveKioskMediaTargets({
+        isSpotifyOutput: false,
+        hasConfig: true,
+        queueId: 43,
+        trackId: 'tr-43',
+        trackReady: false,
+        videoAvailableInCache: true,
+        effectiveStageMode: 'video',
+      }),
+    ).toEqual({
+      audioQueueId: null,
+      audioTrackId: null,
+      videoQueueId: null,
+      videoTrackId: null,
+      videoMuted: true,
+    });
+
+    // 5. Spotify Connect keeps <audio> cleared and drives muted <video> only on Clipe stage
+    expect(
+      resolveKioskMediaTargets({
+        isSpotifyOutput: true,
+        hasConfig: true,
+        queueId: 42,
+        trackId: 'tr-42',
+        trackReady: false,
+        videoAvailableInCache: true,
+        effectiveStageMode: 'video',
+      }),
+    ).toEqual({
+      audioQueueId: null,
+      audioTrackId: null,
+      videoQueueId: 42,
+      videoTrackId: 'tr-42',
+      videoMuted: true,
+    });
   });
 });
