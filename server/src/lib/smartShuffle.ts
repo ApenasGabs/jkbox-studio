@@ -16,7 +16,7 @@ export interface SmartShuffleQueueCandidate {
 
 export interface SmartShuffleQueueSnapshot {
   enabled: boolean;
-  nowPlaying: { requesterId: string } | null;
+  nowPlaying: { requesterId: string; votes?: number } | null;
   queue: readonly SmartShuffleQueueCandidate[];
 }
 
@@ -52,7 +52,10 @@ export function computeSmartShuffleNeeded(snapshot: SmartShuffleQueueSnapshot): 
     }
   }
 
-  const hasActiveSession = snapshot.nowPlaying !== null || organicOrAdoptedCount > 0;
+  const nowPlayingIsHumanOrAdopted =
+    snapshot.nowPlaying !== null &&
+    (!isSmartShuffleItem(snapshot.nowPlaying) || (snapshot.nowPlaying.votes ?? 0) > 0);
+  const hasActiveSession = nowPlayingIsHumanOrAdopted || organicOrAdoptedCount > 0;
   if (!hasActiveSession) return 0;
 
   const proportionalTarget = Math.floor(organicOrAdoptedCount / SMART_SHUFFLE_INTERLEAVE_EVERY);

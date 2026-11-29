@@ -86,6 +86,24 @@ describe('smartShuffle pure helpers & fairQueue interleaving', () => {
       }),
     ).toBe(0);
 
+    // Trailing unvoted smart-shuffle item in nowPlaying with empty human queue must NOT self-feed infinitely
+    expect(
+      computeSmartShuffleNeeded({
+        enabled: true,
+        nowPlaying: { requesterId: SMART_SHUFFLE_REQUESTER_ID, votes: 0 },
+        queue: [],
+      }),
+    ).toBe(0);
+
+    // Adopted (voted) smart-shuffle item in nowPlaying still counts as an active party anchor
+    expect(
+      computeSmartShuffleNeeded({
+        enabled: true,
+        nowPlaying: { requesterId: SMART_SHUFFLE_REQUESTER_ID, votes: 2 },
+        queue: [],
+      }),
+    ).toBe(1);
+
     // Active playback with empty queue keeps 1 suggestion ready in the needle
     expect(
       computeSmartShuffleNeeded({
