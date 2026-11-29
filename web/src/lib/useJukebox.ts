@@ -8,6 +8,7 @@ import {
   type KioskInputEvent,
   type KioskControl,
   type KioskInputPhase,
+  type KioskSettings,
   type MdnsStatus,
   type NetworkInfo,
   type PlaybackOutput,
@@ -102,6 +103,7 @@ export function useJukebox() {
   const [playbackOutput, setPlaybackOutput] = useState<PlaybackOutput>({ type: 'local' });
   const [autoDj, setAutoDj] = useState<AutoDjConfig | null>(null);
   const [smartShuffle, setSmartShuffle] = useState<SmartShuffleState | null>(null);
+  const [kioskSettings, setKioskSettings] = useState<KioskSettings | null>(null);
   const [position, setPosition] = useState({ positionSec: 0, paused: false });
   const [downloads, setDownloads] = useState<Record<string, DownloadInfo>>({});
   const [lyricsOffset, setLyricsOffset] = useState<LyricsOffsetEvent | null>(null);
@@ -156,10 +158,15 @@ export function useJukebox() {
           if (msg.playbackOutput) setPlaybackOutput(msg.playbackOutput);
           if (msg.autoDj) setAutoDj(msg.autoDj);
           if (msg.smartShuffle) setSmartShuffle(msg.smartShuffle);
+          if (msg.kioskSettings) setKioskSettings(msg.kioskSettings);
           setPosition({ positionSec: msg.state.nowPlaying?.positionSec ?? 0, paused: msg.state.nowPlaying?.paused ?? false });
         } else if (msg.type === 'smart_shuffle') {
           if (msg.smartShuffle && typeof msg.smartShuffle.enabled === 'boolean') {
             setSmartShuffle({ enabled: msg.smartShuffle.enabled });
+          }
+        } else if (msg.type === 'kiosk_settings') {
+          if (msg.kioskSettings && typeof msg.kioskSettings === 'object') {
+            setKioskSettings(msg.kioskSettings);
           }
         } else if (msg.type === 'progress') {
           setPosition({ positionSec: msg.positionSec, paused: msg.paused });
@@ -234,6 +241,8 @@ export function useJukebox() {
     autoDj,
     smartShuffle,
     setSmartShuffle,
+    kioskSettings,
+    setKioskSettings,
     position,
     downloads,
     lyricsOffset,

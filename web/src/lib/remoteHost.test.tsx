@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { RemoteHostPanel, type RemoteHostPanelProps } from '../components/RemoteHostPanel';
+import { Remote } from '../pages/Remote';
 import { activateHostPin, buildHostControllerUrl, takePinFromUrl } from './hostPin';
 import { REMOTE_HOST_TABS, resolveRemoteRole } from './remoteRole';
-import type { AppConfig } from './types';
+import type { AppConfig, JukeboxState } from './types';
 
 function fakeEnv(href: string) {
   const replaceState = vi.fn();
@@ -129,5 +130,96 @@ describe('Host vs Convidado no /remote', () => {
     expect(library).toContain('Popular semelhantes');
     expect(library).toContain('Atualização do Sistema');
     expect(library).toContain('Procurar atualizações');
+    expect(library).toContain('QR Code do Controle Remoto (TV)');
+    expect(library).toContain('Servidor Host');
+    expect(library).toContain('Formato de áudio');
+    expect(library).toContain('Modo de clipe');
+  });
+
+  it('expõe visualização padrão do palco, legenda no clipe, gestos da TV e edição da faixa atual na aba Player & TV', () => {
+    const html = renderToStaticMarkup(
+      <RemoteHostPanel
+        {...baseProps}
+        onEditCurrentTrack={() => {}}
+        kioskSettings={{
+          defaultStageView: 'video-lyrics',
+          videoLyricsOverlay: true,
+          reactionsEnabled: true,
+          qrAddressMode: 'mdns',
+          gesture: {
+            enabled: true,
+            resolution: '480p',
+            hudMode: 'skeleton',
+            dwellMs: 360,
+            minHandScale: 0.18,
+          },
+        }}
+      />,
+    );
+    expect(html).toContain('Visualização padrão do palco');
+    expect(html).toContain('Clipe + Letra');
+    expect(html).toContain('Legenda sobre o clipe');
+    expect(html).toContain('Editar metadados da faixa atual (Evidências)');
+    expect(html).toContain('Controle por Gestos (Webcam)');
+  });
+
+  it('exibe controles de sincronia e rebusca de letra na aba Letra apenas para o Host autenticado', () => {
+    const nowPlayingState: JukeboxState = {
+      nowPlaying: {
+        item: {
+          id: 1,
+          trackId: 't-1',
+          requesterId: 'c-1',
+          requesterName: 'Host',
+          addedAt: 1,
+          votes: 0,
+          voters: [],
+          pinnedByHost: false,
+          boostChance: 0,
+          track: {
+            id: 't-1',
+            source: 'youtube',
+            sourceId: 'abc12345678',
+            title: 'Evidências',
+            artist: 'Chitãozinho & Xororó',
+            album: null,
+            durationSec: 260,
+            thumbnail: null,
+            status: 'ready',
+            progress: 1,
+            error: null,
+          },
+        },
+        startedAt: 1,
+        positionSec: 12,
+        paused: false,
+      },
+      queue: [],
+    };
+
+    const hostLyrics = renderToStaticMarkup(
+      <Remote
+        locationHref="https://jkbox.example.com/remote"
+        initialView="lyrics"
+        initialState={nowPlayingState}
+        initialConfig={config}
+        initialHostVerified={true}
+      />,
+    );
+    expect(hostLyrics).toContain('Sincronia da letra:');
+    expect(hostLyrics).toContain('-0.5s');
+    expect(hostLyrics).toContain('+0.5s');
+    expect(hostLyrics).toContain('Rebuscar');
+
+    const guestLyrics = renderToStaticMarkup(
+      <Remote
+        locationHref="https://jkbox.example.com/remote"
+        initialView="lyrics"
+        initialState={nowPlayingState}
+        initialConfig={config}
+        initialHostVerified={false}
+      />,
+    );
+    expect(guestLyrics).not.toContain('Sincronia da letra:');
   });
 });

@@ -1,6 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
-import type { KioskControl, KioskStageView } from '../lib/types';
+import type {
+  DefaultStageView,
+  KioskControl,
+  KioskSettings,
+  KioskSettingsPatch,
+  KioskStageView,
+  VideoMode,
+} from '../lib/types';
 
 const STAGE_VIEWS: { id: KioskStageView; label: string }[] = [
   { id: 'cover', label: 'Capa' },
@@ -9,23 +16,64 @@ const STAGE_VIEWS: { id: KioskStageView; label: string }[] = [
   { id: 'cinema', label: 'Cinema' },
 ];
 
+const DEFAULT_VIEW_OPTIONS: { id: DefaultStageView; label: string }[] = [
+  { id: 'cover', label: 'Capa' },
+  { id: 'video', label: 'Clipe' },
+  { id: 'video-lyrics', label: 'Clipe + Letra' },
+  { id: 'lyrics', label: 'Letra' },
+];
+
 interface KioskRemoteControlsProps {
   onToast: (message: string, error?: boolean) => void;
+  kioskSettings?: KioskSettings | null;
+  videoMode?: VideoMode;
+  onUpdateKioskSettings?: (patch: KioskSettingsPatch) => Promise<unknown>;
   /** Overrides the transport (tests). */
   send?: (control: KioskControl) => Promise<unknown>;
 }
 
-/** "Player & TV" (Host on /remote): drives the local player and stage of the Kiosk TV over WebSocket. */
-export function KioskRemoteControls({ onToast, send = api.kioskControl }: KioskRemoteControlsProps) {
+/** "Player & TV" (Host on /remote): drives the local player, stage and persistent TV display preferences. */
+export function KioskRemoteControls({
+  onToast,
+  kioskSettings,
+  videoMode,
+  onUpdateKioskSettings,
+  send = api.kioskControl,
+}: KioskRemoteControlsProps) {
   const [volume, setVolume] = useState(80);
-  const [reactions, setReactions] = useState(true);
+  const [reactions, setReactions] = useState(kioskSettings?.reactionsEnabled ?? true);
+  const [videoLyricsOverlay, setVideoLyricsOverlay] = useState(kioskSettings?.videoLyricsOverlay ?? false);
+  const [defaultView, setDefaultView] = useState<DefaultStageView>(kioskSettings?.defaultStageView ?? 'cover');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!kioskSettings) return;
+    setReactions(kioskSettings.reactionsEnabled);
+    setVideoLyricsOverlay(kioskSettings.videoLyricsOverlay);
+    setDefaultView(kioskSettings.defaultStageView);
+  }, [kioskSettings]);
 
   const dispatch = async (control: KioskControl, ok?: string) => {
     setBusy(true);
     try {
       await send(control);
       if (ok) onToast(ok);
+    } catch (err) {
+      onToast((err as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const persistSettings = async (patch: KioskSettingsPatch, ok: string) => {
+    setBusy(true);
+    try {
+      if (onUpdateKioskSettings) {
+        await onUpdateKioskSettings(patch);
+      } else {
+        await api.updateKioskSettings(patch);
+      }
+      onToast(ok);
     } catch (err) {
       onToast((err as Error).message, true);
     } finally {
@@ -76,6 +124,64 @@ export function KioskRemoteControls({ onToast, send = api.kioskControl }: KioskR
           </button>
         ))}
       </div>
+
+      <div className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+          Visualização padrão do palco
+        </span>
+        <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Visualização padrão do palco da TV">
+          {DEFAULT_VIEW_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              disabled={busy}
+              aria-pressed={defaultView === option.id}
+              onClick={() => {
+                setDefaultView(option.id);
+                setVideoLyricsOverlay(option.id === 'video-lyrics');
+                void persistSettings(
+                  { defaultStageView: option.id, videoLyricsOverlay: option.id === 'video-lyrics' },
+                  `Padrão do palco: ${option.label}`,
+                );
+              }}
+              className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                defaultView === option.id
+                  ? 'bg-accent text-white'
+                  : 'bg-white/10 text-zinc-200 hover:bg-white/20'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        {videoMode === 'off' && (
+          <p className="text-[11px] text-zinc-400">
+            <code>VIDEO_MODE=off</code> no servidor — opções de Clipe usam fallback automático para Capa/Letra.
+          </p>
+        )}
+      </div>
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={videoLyricsOverlay}
+        disabled={busy}
+        onClick={() => {
+          const next = !videoLyricsOverlay;
+          setVideoLyricsOverlay(next);
+          void dispatch(
+            { action: 'videoLyricsOverlay', value: next },
+            next ? 'Legenda sobre o clipe ativada na TV' : 'Legenda sobre o clipe desativada na TV',
+          );
+        }}
+        className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/15"
+      >
+        <span>Legenda sobre o clipe</span>
+        <span className={videoLyricsOverlay ? 'text-emerald-300' : 'text-zinc-500'}>
+          {videoLyricsOverlay ? 'Ligada' : 'Desligada'}
+        </span>
+      </button>
+
       <button
         type="button"
         role="switch"
@@ -84,7 +190,10 @@ export function KioskRemoteControls({ onToast, send = api.kioskControl }: KioskR
         onClick={() => {
           const next = !reactions;
           setReactions(next);
-          void dispatch({ action: 'reactions', value: next }, next ? 'Reações ao vivo ligadas na TV' : 'Reações ao vivo desligadas na TV');
+          void dispatch(
+            { action: 'reactions', value: next },
+            next ? 'Reações ao vivo ligadas na TV' : 'Reações ao vivo desligadas na TV',
+          );
         }}
         className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/15"
       >

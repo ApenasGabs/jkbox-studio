@@ -1,13 +1,33 @@
 import { useMemo, useState } from 'react';
 import { api } from '../lib/api';
+import { resolveRemoteAccessUrls } from '../lib/format';
+import { DEFAULT_GESTURE_SETTINGS, type GestureSettings } from '../lib/gestureEngine';
 import { REMOTE_HOST_TABS, type RemoteHostTab } from '../lib/remoteRole';
 import { describeSpotifyConnectError } from '../lib/spotifyConnect';
-import type { AppConfig, KioskControl, MdnsStatus, PlaybackOutput, PlaylistSummary } from '../lib/types';
-import { AutoDjPanel, LibraryMaintenancePanel, makeRun, SpotifyAccountPanel } from './HostControls';
+import type {
+  AppConfig,
+  KioskControl,
+  KioskSettings,
+  KioskSettingsPatch,
+  MdnsStatus,
+  NetworkInfo,
+  PlaybackOutput,
+  PlaylistSummary,
+  QrAddressMode,
+} from '../lib/types';
+import {
+  AutoDjPanel,
+  GestureControlPanel,
+  LibraryMaintenancePanel,
+  makeRun,
+  SpotifyAccountPanel,
+} from './HostControls';
+import { HostPinPanel } from './HostPinPanel';
 import { KioskRemoteControls } from './KioskRemoteControls';
 import { MdnsHostnamePanel } from './MdnsHostnamePanel';
 import { PlaylistManagerPanel } from './PlaylistManagerPanel';
 import { PwaInstallPanel } from './PwaInstallPanel';
+import { QrAccessCard } from './QrAccessCard';
 import { SmartShuffleToggle } from './SmartShuffleToggle';
 import { SpotifyConnectSelector } from './SpotifyConnectSelector';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
@@ -22,6 +42,10 @@ export interface RemoteHostPanelProps {
   smartShuffleEnabled?: boolean;
   smartShuffleBusy?: boolean;
   onToggleSmartShuffle?: (enabled: boolean) => void | Promise<unknown>;
+  kioskSettings?: KioskSettings | null;
+  onUpdateKioskSettings?: (patch: KioskSettingsPatch) => Promise<unknown>;
+  network?: NetworkInfo | null;
+  downloadsActive?: number;
   playlists: PlaylistSummary[];
   reloadKey: number;
   mdns: MdnsStatus | null | undefined;
@@ -33,6 +57,7 @@ export interface RemoteHostPanelProps {
   onOpenCatalog: () => void;
   onOpenPlaylistsTab: () => void;
   onDiscoverVibe: () => void;
+  onEditCurrentTrack?: () => void;
   onAddCurrentToPlaylist: () => void;
   onClose: () => void;
   initialTab?: RemoteHostTab;
@@ -51,6 +76,10 @@ export function RemoteHostPanel({
   smartShuffleEnabled,
   smartShuffleBusy = false,
   onToggleSmartShuffle,
+  kioskSettings,
+  onUpdateKioskSettings,
+  network,
+  downloadsActive = 0,
   playlists,
   reloadKey,
   mdns,
@@ -62,6 +91,7 @@ export function RemoteHostPanel({
   onOpenCatalog,
   onOpenPlaylistsTab,
   onDiscoverVibe,
+  onEditCurrentTrack,
   onAddCurrentToPlaylist,
   onClose,
   initialTab = 'player',
@@ -70,6 +100,76 @@ export function RemoteHostPanel({
   const [tab, setTab] = useState<RemoteHostTab>(initialTab);
   const [playbackBusy, setPlaybackBusy] = useState(false);
   const run = useMemo(() => makeRun(onToast), [onToast]);
+
+  const effectiveKioskSettings = kioskSettings ?? config?.kioskSettings ?? null;
+  const effectiveGesture: GestureSettings = {
+    ...DEFAULT_GESTURE_SETTINGS,
+    ...(effectiveKioskSettings?.gesture ?? {}),
+  };
+  const liveMdns = mdns ?? config?.mdns ?? null;
+  const fallbackOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+  const effectiveConfig = config
+    ? {
+        ...config,
+        ...(network
+          ? {
+              publicUrl: network.publicUrl,
+              lanIps: network.lanIps,
+              lanUrl: network.lanUrl,
+              publicUrlWarning: network.publicUrlWarning,
+            }
+          : {}),
+      }
+    : null;
+  const accessTargets = resolveRemoteAccessUrls(
+    effectiveConfig ?? network ?? null,
+    liveMdns,
+    fallbackOrigin,
+    effectiveKioskSettings?.qrAddressMode ?? null,
+  );
+  const publicUrlWarning = network?.publicUrlWarning ?? config?.publicUrlWarning ?? null;
+
+  const persistKioskPatch = async (patch: KioskSettingsPatch, okMessage?: string) => {
+    try {
+      if (onUpdateKioskSettings) {
+        await onUpdateKioskSettings(patch);
+      } else {
+        await api.updateKioskSettings(patch);
+      }
+      if (okMessage) onToast(okMessage);
+    } catch (err) {
+      onToast((err as Error).message, true);
+    }
+  };
+
+  const handleSelectQrMode = (mode: QrAddressMode) => {
+    void persistKioskPatch({ qrAddressMode: mode }, mode === 'mdns' ? 'QR da TV ajustado para .local' : 'QR da TV ajustado para IP direto');
+  };
+
+  const handleToggleQrMode = () => {
+    const currentMode = effectiveKioskSettings?.qrAddressMode ?? (accessTargets.activeMode === 'mdns' ? 'mdns' : 'ip');
+    const nextMode: QrAddressMode = currentMode === 'mdns' ? 'ip' : 'mdns';
+    handleSelectQrMode(nextMode);
+  };
+
+  const handleGestureChange = (next: GestureSettings) => {
+    void persistKioskPatch(
+      {
+        gesture: {
+          enabled: next.enabled,
+          resolution: next.resolution,
+          hudMode: next.hudMode,
+          dwellMs: next.dwellMs,
+          minHandScale: next.minHandScale,
+        },
+      },
+      next.enabled !== effectiveGesture.enabled
+        ? next.enabled
+          ? 'Gestos pela webcam da TV ativados'
+          : 'Gestos pela webcam da TV desativados'
+        : undefined,
+    );
+  };
 
   const playback = (action: () => Promise<unknown>) => {
     setPlaybackBusy(true);
@@ -147,16 +247,34 @@ export function RemoteHostPanel({
                       ⏭ Pular faixa
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onAddCurrentToPlaylist}
-                    className="truncate rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-medium text-zinc-200 hover:bg-white/15"
-                  >
-                    + Playlist na faixa atual ({currentTitle})
-                  </button>
+                  <div className="flex flex-col gap-1.5">
+                    {onEditCurrentTrack && (
+                      <button
+                        type="button"
+                        onClick={onEditCurrentTrack}
+                        className="truncate rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-medium text-zinc-200 hover:bg-white/15"
+                      >
+                        ✎ Editar metadados da faixa atual ({currentTitle})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onAddCurrentToPlaylist}
+                      className="truncate rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-medium text-zinc-200 hover:bg-white/15"
+                    >
+                      + Playlist na faixa atual ({currentTitle})
+                    </button>
+                  </div>
                 </section>
               )}
-              <KioskRemoteControls onToast={onToast} send={kioskSend} />
+              <KioskRemoteControls
+                onToast={onToast}
+                kioskSettings={effectiveKioskSettings}
+                videoMode={config?.videoMode}
+                onUpdateKioskSettings={onUpdateKioskSettings}
+                send={kioskSend}
+              />
+              <GestureControlPanel settings={effectiveGesture} onChange={handleGestureChange} />
               <SpotifyConnectSelector
                 config={config}
                 playbackOutput={playbackOutput}
@@ -218,7 +336,50 @@ export function RemoteHostPanel({
                 onToast={onToast}
                 onOpenPlaylistsTab={onOpenPlaylistsTab}
               />
-              <MdnsHostnamePanel mdns={mdns ?? config?.mdns} onUpdated={onMdnsUpdated} onToast={onToast} />
+              <QrAccessCard
+                heading="QR Code do Controle Remoto (TV)"
+                targets={accessTargets}
+                qrSize={68}
+                variant="host"
+                publicUrlWarning={publicUrlWarning}
+                onSelectMode={handleSelectQrMode}
+                onToggleMode={handleToggleQrMode}
+              />
+              <HostPinPanel remoteUrl={accessTargets.qrUrl} onToast={onToast} onChanged={onConfigChanged} />
+              <MdnsHostnamePanel mdns={liveMdns} onUpdated={onMdnsUpdated} onToast={onToast} />
+              <section className="glass flex flex-col gap-2 p-4" aria-label="Status do servidor Host">
+                <h3 className="font-semibold">Servidor Host</h3>
+                <dl className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-lg bg-black/25 px-3 py-2">
+                    <dt className="text-[11px] text-zinc-400">Formato de áudio</dt>
+                    <dd className="mt-0.5 font-mono font-semibold uppercase text-zinc-100">
+                      {config?.audioFormat ?? '—'}
+                    </dd>
+                  </div>
+                  <div className="rounded-lg bg-black/25 px-3 py-2">
+                    <dt className="text-[11px] text-zinc-400">Modo de clipe</dt>
+                    <dd className="mt-0.5 font-mono font-semibold uppercase text-zinc-100">
+                      {config?.videoMode ?? '—'}
+                    </dd>
+                  </div>
+                  <div className="rounded-lg bg-black/25 px-3 py-2">
+                    <dt className="text-[11px] text-zinc-400">Downloads ativos</dt>
+                    <dd className="mt-0.5 font-mono font-semibold text-zinc-100">{downloadsActive}</dd>
+                  </div>
+                  <div className="rounded-lg bg-black/25 px-3 py-2">
+                    <dt className="text-[11px] text-zinc-400">Proteção PIN</dt>
+                    <dd className="mt-0.5 font-semibold text-zinc-100">
+                      {config?.hostPinRequired ? 'Ativa' : 'Desativada'}
+                    </dd>
+                  </div>
+                </dl>
+                {(effectiveConfig?.lanUrl ?? accessTargets.qrUrl) && (
+                  <p className="truncate text-[11px] text-zinc-400">
+                    Rede local:{' '}
+                    <code className="font-mono text-zinc-200">{effectiveConfig?.lanUrl ?? accessTargets.qrUrl}</code>
+                  </p>
+                )}
+              </section>
               <PwaInstallPanel onToast={onToast} />
               <SystemUpdatePanel onToast={onToast} reloadKey={reloadKey} />
             </>
