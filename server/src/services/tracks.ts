@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type { Db } from '../db.js';
 import { CANONICAL_CATEGORIES } from './classifier.js';
 import type {
+  DownloadPriority,
   CatalogAlbum,
   CatalogArtist,
   CatalogArtistDetail,
@@ -238,6 +239,27 @@ export class TrackRepository {
          ORDER BY title COLLATE NOCASE LIMIT ?`,
       )
       .all(q, q, q, limit) as unknown as TrackRow[];
+    return rows.map(toTrack);
+  }
+
+  /** Persists the scheduler level of a track's download so it survives restarts (#101). */
+  setDownloadPriority(id: string, priority: DownloadPriority): void {
+    this.db.prepare('UPDATE tracks SET download_priority = ? WHERE id = ?').run(priority, id);
+  }
+
+  getDownloadPriority(id: string): DownloadPriority | null {
+    const row = this.db.prepare('SELECT download_priority FROM tracks WHERE id = ?').get(id) as
+      | { download_priority: string | null }
+      | undefined;
+    const value = row?.download_priority;
+    return value === 'urgent' || value === 'high' || value === 'normal' || value === 'low' ? value : null;
+  }
+
+  /** Tracks whose last download attempt failed (most recent first). */
+  listFailedDownloads(limit = 100): Track[] {
+    const rows = this.db
+      .prepare("SELECT * FROM tracks WHERE status = 'error' ORDER BY created_at DESC LIMIT ?")
+      .all(limit) as unknown as TrackRow[];
     return rows.map(toTrack);
   }
 

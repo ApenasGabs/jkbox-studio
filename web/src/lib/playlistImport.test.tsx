@@ -4,10 +4,14 @@ import { PlaylistImportDetectedCard, PlaylistImportFeedback } from '../component
 import { PlaylistManagerPanel } from '../components/PlaylistManagerPanel';
 import { ToastBanner } from '../components/Toast';
 import { ApiError, api } from './api';
+import { PlaylistDownloadControls } from '../components/PlaylistDownloadControls';
+import { PlaylistImportForm } from '../components/PlaylistImportForm';
 import {
   describePlaylistImportError,
   detectPlaylistLink,
   formatPlaylistImportSummary,
+  formatPlaylistOfflineProgress,
+  parsePlaylistLinks,
 } from './playlistImport';
 import type { PlaylistImportResult, PlaylistSummary } from './types';
 
@@ -173,7 +177,13 @@ describe('formatPlaylistImportSummary and describePlaylistImportError', () => {
       makeImportResult({ created: false, imported: 1, alreadyCached: 1, downloading: 0, queued: 0, skipped: 0 }),
     );
     expect(updated.headline).toBe('Playlist "Churrasco Hits" atualizada');
-    expect(updated.counts).toBe('1 importada, 1 já em cache, 0 baixando');
+    expect(updated.counts).toBe('1 importada, 1 já em cache, 0 baixando · só no acervo');
+
+    const libraryOnly = formatPlaylistImportSummary(
+      makeImportResult({ queued: 0, downloading: 8, downloadPriority: 'low' }),
+    );
+    expect(libraryOnly.counts).toContain('só no acervo');
+    expect(libraryOnly.counts).toContain('prioridade baixa');
 
     const truncated = formatPlaylistImportSummary(
       makeImportResult({ created: true, imported: 500, alreadyCached: 10, downloading: 490, queued: 50, skipped: 0, truncated: true, totalRemote: 820 }),
@@ -211,7 +221,10 @@ describe('Playlist import UI rendering', () => {
     );
     expect(idleHtml).toContain('Spotify');
     expect(idleHtml).toContain('Playlist do Spotify detectada');
-    expect(idleHtml).toContain('Importar Playlist');
+    // Both destinations are offered explicitly, with library-only as the primary action (#101).
+    expect(idleHtml).toContain('Salvar só no acervo');
+    expect(idleHtml).toContain('Importar e adicionar à fila');
+    expect(idleHtml).toContain('Prioridade de download da playlist detectada');
     expect(idleHtml).not.toContain('disabled=""');
 
     const loadingHtml = renderToStaticMarkup(
@@ -286,5 +299,64 @@ describe('Playlist import UI rendering', () => {
     expect(html).toContain('rounded-2xl');
     expect(html).toContain('text-center');
     expect(html).toContain('role="status"');
+  });
+});
+
+describe('Library-only multi-playlist import & download priority UI (#101)', () => {
+  it('parses several pasted links, dropping duplicates and reporting invalid ones', () => {
+    const { links, invalid } = parsePlaylistLinks(
+      [
+        'https://www.youtube.com/playlist?list=PLaaa',
+        'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M',
+        'https://www.youtube.com/playlist?list=PLaaa',
+        'https://example.com/nope',
+        'spotify:album:4aawyAB9vmqN3uQ7FjRGTy',
+      ].join('\n'),
+    );
+    expect(links.map((l) => `${l.source}:${l.kind ?? 'playlist'}:${l.id}`)).toEqual([
+      'youtube:playlist:PLaaa',
+      'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M',
+      'spotify:album:4aawyAB9vmqN3uQ7FjRGTy',
+    ]);
+    expect(invalid).toEqual(['https://example.com/nope']);
+  });
+
+  it('formats offline progress per playlist', () => {
+    expect(formatPlaylistOfflineProgress(makePlaylistSummary({ trackCount: 45, readyCount: 18, pendingCount: 27, errorCount: 0 }))).toBe(
+      '18/45 baixadas · 27 na fila',
+    );
+    expect(formatPlaylistOfflineProgress(makePlaylistSummary({ trackCount: 3, readyCount: 1, pendingCount: 0, errorCount: 2 }))).toBe(
+      '1/3 baixadas · 2 com erro',
+    );
+    expect(formatPlaylistOfflineProgress(makePlaylistSummary({ readyCount: undefined }))).toBeNull();
+  });
+
+  it('defaults the import form to "Só no acervo" with Normal priority', () => {
+    const html = renderToStaticMarkup(<PlaylistImportForm onImport={async () => true} />);
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Só no acervo/);
+    expect(html).toMatch(/aria-pressed="false"[^>]*>Acervo \+ fila/);
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Normal/);
+    expect(html).toContain('Um link por linha');
+  });
+
+  it('shows priority controls and retry only when a playlist still has pending or failed downloads', () => {
+    const pending = renderToStaticMarkup(
+      <PlaylistDownloadControls
+        playlist={makePlaylistSummary({ trackCount: 45, readyCount: 18, pendingCount: 27, errorCount: 2, downloadPriority: 'high' })}
+        onChanged={() => {}}
+      />,
+    );
+    expect(pending).toContain('18/45 baixadas · 27 na fila · 2 com erro');
+    expect(pending).toMatch(/aria-pressed="true"[^>]*>Alta/);
+    expect(pending).toContain('Tentar 2 falhas de novo');
+
+    const done = renderToStaticMarkup(
+      <PlaylistDownloadControls
+        playlist={makePlaylistSummary({ trackCount: 5, readyCount: 5, pendingCount: 0, errorCount: 0 })}
+        onChanged={() => {}}
+      />,
+    );
+    expect(done).toContain('5/5 baixadas');
+    expect(done).not.toContain('Baixar com prioridade');
   });
 });

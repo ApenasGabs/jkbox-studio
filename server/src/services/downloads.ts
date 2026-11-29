@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { VideoMode } from '../config.js';
 import { YtdlpError } from '../lib/ytdlpErrors.js';
-import type { Track } from '../types.js';
+import { DOWNLOAD_PRIORITIES, type DownloadPriority, type Track } from '../types.js';
 import type { TrackRepository } from './tracks.js';
 import type { MediaProvider } from './ytdlp.js';
 
@@ -12,9 +12,27 @@ export interface DownloadEvents {
   ready: [track: Track];
   video: [track: Track];
   failed: [track: Track];
+  /** Download queue order or priorities changed. */
+  queue: [];
 }
 
-export type DownloadPriority = 'high' | 'low';
+export type { DownloadPriority } from '../types.js';
+
+/** Rank of each level: lower runs first. */
+const PRIORITY_RANK: Record<DownloadPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
+
+export function isDownloadPriority(value: unknown): value is DownloadPriority {
+  return typeof value === 'string' && (DOWNLOAD_PRIORITIES as readonly string[]).includes(value);
+}
+
+/** Snapshot of one audio download in execution order. */
+export interface DownloadQueueSlot {
+  trackId: string;
+  priority: DownloadPriority;
+  /** 0 = running now; 1..n = position among pending downloads. */
+  queuePosition: number;
+  active: boolean;
+}
 
 export interface DownloadManagerOptions {
   videoMode?: VideoMode;
@@ -25,11 +43,15 @@ export interface DownloadManagerOptions {
 /**
  * Background download queue with smart caching: tracks whose audio is already on disk
  * are marked ready immediately; everything else is fetched by yt-dlp into the music dir.
- * High-priority requests (e.g. guest queue orders) always preempt low-priority discovery batches.
+ * Pending audio is drained by a strict 4-level scheduler: `urgent` (now playing / active queue)
+ * always runs before `high`, then `normal` (library-only playlist imports), then `low`
+ * (Smart Shuffle / Discovery prefetches). The chosen level is persisted on the track so the
+ * order survives a server restart.
  */
 export class DownloadManager extends EventEmitter<DownloadEvents> {
-  private readonly pendingHigh: string[] = [];
-  private readonly pendingLow: string[] = [];
+  private readonly pending: Record<DownloadPriority, string[]> = { urgent: [], high: [], normal: [], low: [] };
+  /** Priority of every pending or running audio download. */
+  private readonly priorities = new Map<string, DownloadPriority>();
   private readonly pendingVideos = new Map<string, string>();
   private readonly active = new Set<string>();
   private readonly activeVideos = new Set<string>();
@@ -56,8 +78,12 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     fs.mkdirSync(musicDir, { recursive: true });
   }
 
-  /** Ensures the track's audio (and cached video when enabled) is available. Returns true when audio was served from cache. */
-  ensure(trackId: string, priority: DownloadPriority = 'high'): boolean {
+  /**
+   * Ensures the track's audio (and cached video when enabled) is available. Returns true when audio
+   * was served from cache. A track already waiting at a lower level is promoted, never demoted:
+   * use `setPriority` to lower it explicitly.
+   */
+  ensure(trackId: string, priority: DownloadPriority = 'urgent'): boolean {
     const track = this.tracks.get(trackId);
     if (!track) throw new Error(`Faixa ${trackId} não encontrada`);
     if (this.tracks.isCached(track)) {
@@ -78,33 +104,140 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
       }
     }
 
-    if (this.active.has(trackId)) return false;
-    if (this.pendingHigh.includes(trackId)) return false;
-    const lowIdx = this.pendingLow.indexOf(trackId);
-    if (lowIdx !== -1) {
-      if (priority === 'high') {
-        this.pendingLow.splice(lowIdx, 1);
-        this.pendingHigh.push(trackId);
-        this.pump();
-      }
+    if (this.active.has(trackId)) {
+      this.raiseActivePriority(trackId, priority);
+      return false;
+    }
+    if (this.pendingLevel(trackId)) {
+      this.promote(trackId, priority);
       return false;
     }
 
     this.tracks.update(trackId, { status: 'pending', progress: 0, error: null });
+    this.tracks.setDownloadPriority(trackId, priority);
+    this.priorities.set(trackId, priority);
+    this.pending[priority].push(trackId);
     this.emit('progress', this.tracks.get(trackId)!);
-    if (priority === 'low') this.pendingLow.push(trackId);
-    else this.pendingHigh.push(trackId);
+    this.emit('queue');
     this.pump();
     return false;
   }
 
-  /** Re-queues downloads interrupted by a restart. */
+  /** Raises a pending download to `priority` when it is currently waiting at a lower level. No-op otherwise. */
+  promote(trackId: string, priority: DownloadPriority): boolean {
+    const level = this.pendingLevel(trackId);
+    if (!level) {
+      if (this.active.has(trackId)) this.raiseActivePriority(trackId, priority);
+      return false;
+    }
+    if (PRIORITY_RANK[priority] >= PRIORITY_RANK[level]) return false;
+    this.moveTo(trackId, level, priority);
+    return true;
+  }
+
+  /**
+   * Sets the download priority of a track in any direction. Pending downloads move to the new level
+   * (end of that level); running ones keep running. With `retryFailed`, tracks in `error` are re-queued.
+   * Returns the resulting state for the track.
+   */
+  setPriority(
+    trackId: string,
+    priority: DownloadPriority,
+    options: { retryFailed?: boolean } = {},
+  ): 'moved' | 'unchanged' | 'retried' | 'active' | 'ready' | 'skipped' {
+    const track = this.tracks.get(trackId);
+    if (!track) throw new Error(`Faixa ${trackId} não encontrada`);
+    if (this.active.has(trackId)) {
+      this.priorities.set(trackId, priority);
+      this.tracks.setDownloadPriority(trackId, priority);
+      return 'active';
+    }
+    const level = this.pendingLevel(trackId);
+    if (level) {
+      if (level === priority) return 'unchanged';
+      this.moveTo(trackId, level, priority);
+      return 'moved';
+    }
+    if (this.tracks.isCached(track)) return 'ready';
+    if (track.status === 'error') {
+      if (!options.retryFailed) {
+        this.tracks.setDownloadPriority(trackId, priority);
+        return 'skipped';
+      }
+      return this.ensure(trackId, priority) ? 'ready' : 'retried';
+    }
+    // Pending in the DB but unknown to this manager (should not happen after resume): queue it.
+    return this.ensure(trackId, priority) ? 'ready' : 'retried';
+  }
+
+  /** Current priority of a pending/running download, or null when it is not in the download queue. */
+  priorityOf(trackId: string): DownloadPriority | null {
+    return this.priorities.get(trackId) ?? null;
+  }
+
+  /** Running downloads followed by pending ones, in the exact order the scheduler will start them. */
+  snapshot(): DownloadQueueSlot[] {
+    const slots: DownloadQueueSlot[] = [];
+    for (const trackId of this.active) {
+      slots.push({ trackId, priority: this.priorities.get(trackId) ?? 'urgent', queuePosition: 0, active: true });
+    }
+    let position = 1;
+    for (const level of DOWNLOAD_PRIORITIES) {
+      for (const trackId of this.pending[level]) {
+        slots.push({ trackId, priority: level, queuePosition: position++, active: false });
+      }
+    }
+    return slots;
+  }
+
+  /** Re-queues downloads interrupted by a restart, restoring each track's persisted priority. */
   resumeInterrupted(): void {
-    for (const track of this.tracks.listActiveDownloads()) this.ensure(track.id);
+    const interrupted = this.tracks.listActiveDownloads().map((track) => {
+      const stored = this.tracks.getDownloadPriority(track.id);
+      return { track, priority: stored ?? 'normal' };
+    });
+    interrupted.sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
+    for (const { track, priority } of interrupted) this.ensure(track.id, priority);
+  }
+
+  private pendingLevel(trackId: string): DownloadPriority | null {
+    const level = this.priorities.get(trackId);
+    if (level && this.pending[level].includes(trackId)) return level;
+    return null;
+  }
+
+  private moveTo(trackId: string, from: DownloadPriority, to: DownloadPriority): void {
+    const idx = this.pending[from].indexOf(trackId);
+    if (idx !== -1) this.pending[from].splice(idx, 1);
+    this.pending[to].push(trackId);
+    this.priorities.set(trackId, to);
+    this.tracks.setDownloadPriority(trackId, to);
+    this.emit('queue');
+    this.pump();
+  }
+
+  private raiseActivePriority(trackId: string, priority: DownloadPriority): void {
+    const current = this.priorities.get(trackId);
+    if (current && PRIORITY_RANK[priority] >= PRIORITY_RANK[current]) return;
+    this.priorities.set(trackId, priority);
+    this.tracks.setDownloadPriority(trackId, priority);
+    this.emit('queue');
+  }
+
+  private get pendingCount(): number {
+    return DOWNLOAD_PRIORITIES.reduce((sum, level) => sum + this.pending[level].length, 0);
+  }
+
+  private nextPending(): string | null {
+    for (const level of DOWNLOAD_PRIORITIES) {
+      const id = this.pending[level].shift();
+      if (id !== undefined) return id;
+    }
+    return null;
   }
 
   get activeCount(): number {
-    return this.active.size + this.pendingHigh.length + this.pendingLow.length;
+    return this.active.size + this.pendingCount;
   }
 
   /** Resolves once all queued downloads (including background video backfills) have settled. */
@@ -164,12 +297,15 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
   private pump(): void {
     while (
       this.active.size + this.activeVideos.size < this.concurrency &&
-      (this.pendingHigh.length > 0 || this.pendingLow.length > 0)
+      this.pendingCount > 0
     ) {
-      const id = this.pendingHigh.length > 0 ? this.pendingHigh.shift()! : this.pendingLow.shift()!;
+      const id = this.nextPending()!;
       this.active.add(id);
+      this.emit('queue');
       this.run(id).finally(() => {
         this.active.delete(id);
+        this.priorities.delete(id);
+        this.emit('queue');
         this.lastEmit.delete(id);
         this.pump();
       });
@@ -178,8 +314,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     // Background video backfills yield to pending audio and leave at least 1 audio slot free when concurrency > 1.
     const maxVideoSlots = this.concurrency > 1 ? this.concurrency - 1 : 1;
     while (
-      this.pendingHigh.length === 0 &&
-      this.pendingLow.length === 0 &&
+      this.pendingCount === 0 &&
       this.active.size + this.activeVideos.size < this.concurrency &&
       this.activeVideos.size < maxVideoSlots &&
       this.pendingVideos.size > 0

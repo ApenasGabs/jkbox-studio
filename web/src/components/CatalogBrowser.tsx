@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import {
   type CatalogRoute,
@@ -26,7 +26,10 @@ import type {
   PlaylistSummary,
   SearchResult,
 } from '../lib/types';
+import { formatPlaylistOfflineProgress } from '../lib/playlistImport';
 import { Cover } from './Cover';
+import { PlaylistDownloadControls, PlaylistOfflineProgress } from './PlaylistDownloadControls';
+import { type ImportPlaylistHandler, PlaylistImportForm } from './PlaylistImportForm';
 import { SourceBadge } from './SourceBadge';
 
 const SUB_TABS: { id: CatalogTab; label: string }[] = [
@@ -56,8 +59,10 @@ interface Props {
   onAddPlaylist?: (playlist: PlaylistSummary, shuffle: boolean) => Promise<void>;
   onAddToPlaylist?: (track: PlaylistPickerTrack) => void;
   onDiscoverSimilar?: (req: DiscoverSimilarRequest) => void;
-  onImportPlaylist?: (url: string) => Promise<boolean>;
+  onImportPlaylist?: ImportPlaylistHandler;
   importingPlaylist?: boolean;
+  /** Download queue signal (#101): refreshes offline progress of the open playlist. */
+  downloadQueueVersion?: number;
   canEditMetadata: boolean;
   canEnqueueAlbum?: boolean;
   onEditTrack: (track: EditableTrack) => void;
@@ -85,7 +90,7 @@ export function CatalogBrowser({
   onAddToPlaylist,
   onDiscoverSimilar,
   onImportPlaylist,
-  importingPlaylist = false,
+  downloadQueueVersion = 0,
   canEditMetadata,
   canEnqueueAlbum = false,
   onEditTrack,
@@ -105,7 +110,6 @@ export function CatalogBrowser({
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [newPlaylistDesc, setNewPlaylistDesc] = useState('');
   const [importingPlaylistOpen, setImportingPlaylistOpen] = useState(false);
-  const [importPlaylistUrl, setImportPlaylistUrl] = useState('');
   const [playlistBusy, setPlaylistBusy] = useState(false);
   const [editingPlaylistOpen, setEditingPlaylistOpen] = useState(false);
   const [editPlaylistName, setEditPlaylistName] = useState('');
@@ -280,20 +284,23 @@ export function CatalogBrowser({
     }
   };
 
-  const handleImportPlaylistForm = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!onImportPlaylist || importingPlaylist) return;
-    const url = importPlaylistUrl.trim();
-    if (!url) {
-      onToast?.('Cole o link da playlist do YouTube ou Spotify', true);
-      return;
+  // Silent refresh of the open playlist (offline progress / download priority, #101).
+  const openPlaylistId = route.kind === 'playlist' ? route.id : null;
+  const refreshPlaylistDetail = useCallback(async () => {
+    if (!openPlaylistId) return;
+    try {
+      const res = await api.playlist(openPlaylistId);
+      setPlaylistDetail((prev) => (prev && prev.id === res.id ? res : prev));
+    } catch {
+      // Keep the current view; the next signal retries.
     }
-    const ok = await onImportPlaylist(url);
-    if (ok) {
-      setImportPlaylistUrl('');
-      setImportingPlaylistOpen(false);
-    }
-  };
+  }, [openPlaylistId]);
+  const hasPendingInDetail = (playlistDetail?.pendingCount ?? 0) > 0;
+  useEffect(() => {
+    if (downloadQueueVersion === 0 || !hasPendingInDetail) return;
+    const timer = setTimeout(() => void refreshPlaylistDetail(), 1500);
+    return () => clearTimeout(timer);
+  }, [downloadQueueVersion, hasPendingInDetail, refreshPlaylistDetail]);
 
   const handleSavePlaylistEdit = async (e: FormEvent) => {
     e.preventDefault();
@@ -871,6 +878,7 @@ export function CatalogBrowser({
                             {formatTrackCount(playlistDetail.tracks.length)}
                             {totalSec > 0 ? ` · ${formatTime(totalSec)}` : ''}
                           </p>
+                          {!canEditMetadata && <PlaylistOfflineProgress playlist={playlistDetail} className="mt-1.5" />}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -979,6 +987,16 @@ export function CatalogBrowser({
                       </form>
                     )}
 
+                    {canEditMetadata && playlistDetail.tracks.length > 0 && (
+                      <div className="border-t border-white/10 pt-3">
+                        <PlaylistDownloadControls
+                          playlist={playlistDetail}
+                          onToast={onToast}
+                          onChanged={() => void refreshPlaylistDetail()}
+                        />
+                      </div>
+                    )}
+
                     {canEditMetadata && confirmDeletePlaylist && (
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-red-400/20 pt-3">
                         <span className="text-xs text-red-200">
@@ -1067,27 +1085,7 @@ export function CatalogBrowser({
                 </div>
               </div>
               {onImportPlaylist && importingPlaylistOpen && (
-                <form
-                  onSubmit={(e) => void handleImportPlaylistForm(e)}
-                  className="glass flex flex-col gap-2 p-3 sm:flex-row sm:items-center"
-                >
-                  <input
-                    value={importPlaylistUrl}
-                    onChange={(e) => setImportPlaylistUrl(e.target.value)}
-                    placeholder="Cole o link de playlist (YouTube/Spotify) ou álbum do Spotify…"
-                    aria-label="URL da playlist para importar"
-                    className="min-w-0 flex-1 rounded-xl bg-white/10 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-accent"
-                  />
-                  <button
-                    type="submit"
-                    disabled={importingPlaylist || !importPlaylistUrl.trim()}
-                    className={`shrink-0 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-60 ${
-                      importingPlaylist ? 'disabled:cursor-wait' : 'disabled:cursor-not-allowed'
-                    }`}
-                  >
-                    {importingPlaylist ? 'Importando…' : 'Importar Playlist'}
-                  </button>
-                </form>
+                <PlaylistImportForm onImport={onImportPlaylist} onToast={onToast} />
               )}
               {canEditMetadata && creatingPlaylistOpen && (
                 <form
@@ -1155,6 +1153,11 @@ export function CatalogBrowser({
                     <div className="relative z-10 flex flex-col gap-1 pr-6">
                       <span className="line-clamp-2 text-base font-bold leading-snug text-white">{pl.name}</span>
                       <span className="text-xs text-white/80">{formatTrackCount(pl.trackCount)}</span>
+                      {pl.readyCount !== undefined && pl.readyCount < pl.trackCount && (
+                        <span className="text-[11px] font-medium text-white/85">
+                          {formatPlaylistOfflineProgress(pl)}
+                        </span>
+                      )}
                     </div>
                     <div className="relative z-10 mt-2 flex flex-col gap-1.5 pr-12">
                       {pl.source && (

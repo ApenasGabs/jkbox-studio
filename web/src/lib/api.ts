@@ -10,11 +10,14 @@ import type {
   DiscoveryPopulateResponse,
   DiscoverySuggestResponse,
   DiscoveryTarget,
+  DownloadPriority,
+  DownloadQueueEntry,
   JukeboxState,
   MdnsStatus,
   PlaybackOutput,
   PlaylistDetail,
   PlaylistEnqueueResponse,
+  PlaylistDownloadPriority,
   PlaylistImportResult,
   PlaylistSummary,
   QueueEntry,
@@ -160,16 +163,31 @@ export const api = {
     }),
   importPlaylist: (
     url: string,
-    requester?: { clientId?: string; name?: string; enqueue?: boolean } | string,
+    requester?:
+      | { clientId?: string; name?: string; enqueue?: boolean; priority?: PlaylistDownloadPriority }
+      | string,
   ) => {
-    const opts = typeof requester === 'string' ? { name: requester } : (requester ?? {});
+    const opts: { clientId?: string; name?: string; enqueue?: boolean; priority?: PlaylistDownloadPriority } =
+      typeof requester === 'string' ? { name: requester } : (requester ?? {});
     return post<PlaylistImportResult>('/api/playlists/import', {
       url,
       clientId: opts.clientId !== undefined ? opts.clientId : getClientId(),
       name: opts.name !== undefined ? opts.name : getName(),
       ...(opts.enqueue !== undefined ? { enqueue: opts.enqueue } : {}),
+      ...(opts.priority !== undefined ? { priority: opts.priority } : {}),
     });
   },
+  downloads: () => request<{ downloads: DownloadQueueEntry[]; activeCount: number }>('/api/downloads'),
+  setDownloadPriority: (trackId: string, priority: DownloadPriority) =>
+    request<{ trackId: string; priority: DownloadPriority; result: string }>(
+      `/api/downloads/${encodeURIComponent(trackId)}/priority`,
+      { method: 'PATCH', body: JSON.stringify({ priority }) },
+    ),
+  prioritizePlaylistDownloads: (playlistId: string, priority: PlaylistDownloadPriority, retryFailed = false) =>
+    post<{ playlist: PlaylistSummary; priority: PlaylistDownloadPriority; updated: number; retried: number; keptUrgent: number }>(
+      `/api/playlists/${encodeURIComponent(playlistId)}/prioritize-downloads`,
+      { priority, retryFailed },
+    ),
   updateTrackMetadata: (trackId: string, patch: TrackMetadataPatch) =>
     request<Track>(`/api/tracks/${encodeURIComponent(trackId)}/metadata`, {
       method: 'PATCH',

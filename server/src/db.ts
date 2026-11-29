@@ -123,6 +123,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE queue ADD COLUMN host_order INTEGER;
   CREATE INDEX IF NOT EXISTS idx_queue_host_order ON queue (pinned_by_host DESC, host_order ASC);
   `,
+  // v9 — persisted download priority for the multi-level download scheduler (#101).
+  `
+  ALTER TABLE tracks ADD COLUMN download_priority TEXT;
+  `,
 ];
 
 export function openDb(file: string): Db {

@@ -52,6 +52,7 @@ export type ServerMessage =
   | { type: 'kiosk_settings'; kioskSettings: KioskSettings }
   | { type: 'progress'; positionSec: number; paused: boolean }
   | { type: 'download'; trackId: string; status: string; progress: number; error: string | null }
+  | { type: 'download_queue'; activeCount: number }
   | { type: 'lyrics_offset'; trackId: string; offsetMs: number }
   | { type: 'reaction'; emoji: ReactionEmoji; senderName?: string }
   | { type: 'notice'; message: string; error?: boolean }
@@ -185,6 +186,16 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
   downloads.on('ready', onTrackUpdated);
   downloads.on('video', onTrackUpdated);
   downloads.on('failed', onTrackUpdated);
+  // Download queue order/priority changed: clients refetch GET /api/downloads (bursty on big imports).
+  let downloadQueueTimer: ReturnType<typeof setTimeout> | null = null;
+  downloads.on('queue', () => {
+    if (downloadQueueTimer) return;
+    downloadQueueTimer = setTimeout(() => {
+      downloadQueueTimer = null;
+      broadcast({ type: 'download_queue', activeCount: downloads.activeCount });
+    }, 250);
+    downloadQueueTimer.unref?.();
+  });
   lyrics.on('offset', (trackId, offsetMs) => broadcast({ type: 'lyrics_offset', trackId, offsetMs }));
   const onMdnsChange = (mdns: MdnsStatus) => broadcast({ type: 'mdns', mdns });
   const onNetworkChange = (network: EffectivePublicUrlResult) => broadcast({ type: 'network', network });

@@ -25,6 +25,10 @@ interface PlaylistRow {
   created_at: number;
   updated_at: number;
   track_count: number;
+  ready_count: number | null;
+  pending_count: number | null;
+  error_count: number | null;
+  download_priority: string | null;
   cover: string | null;
 }
 
@@ -43,6 +47,13 @@ function toSummary(row: PlaylistRow): PlaylistSummary {
     sourceId: row.source_id ?? null,
     thumbnail: row.thumbnail ?? null,
     trackCount: row.track_count,
+    readyCount: row.ready_count ?? 0,
+    pendingCount: row.pending_count ?? 0,
+    errorCount: row.error_count ?? 0,
+    downloadPriority:
+      row.download_priority === 'high' || row.download_priority === 'normal' || row.download_priority === 'low'
+        ? row.download_priority
+        : null,
     cover: row.cover ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -79,6 +90,20 @@ function normalizeDescription(raw: unknown): string | null {
 const SUMMARY_SELECT = `
   SELECT p.id, p.name, p.description, p.source, p.source_id, p.thumbnail, p.created_at, p.updated_at,
          COUNT(pt.track_id) AS track_count,
+         SUM(CASE WHEN t.status = 'ready' THEN 1 ELSE 0 END) AS ready_count,
+         SUM(CASE WHEN t.status IN ('pending', 'downloading') THEN 1 ELSE 0 END) AS pending_count,
+         SUM(CASE WHEN t.status = 'error' THEN 1 ELSE 0 END) AS error_count,
+         (
+           SELECT t3.download_priority
+           FROM playlist_tracks pt3
+           JOIN tracks t3 ON t3.id = pt3.track_id
+           WHERE pt3.playlist_id = p.id
+             AND t3.status IN ('pending', 'downloading', 'error')
+             AND t3.download_priority IN ('high', 'normal', 'low')
+           GROUP BY t3.download_priority
+           ORDER BY COUNT(*) DESC
+           LIMIT 1
+         ) AS download_priority,
          COALESCE(
            NULLIF(TRIM(p.thumbnail), ''),
            (
@@ -94,6 +119,7 @@ const SUMMARY_SELECT = `
          ) AS cover
   FROM playlists p
   LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+  LEFT JOIN tracks t ON t.id = pt.track_id
 `;
 
 function isSqliteConstraintError(err: unknown): boolean {
@@ -400,6 +426,29 @@ export class PlaylistRepository {
       if (!this.findByName(candidate, excludeId)) return candidate;
     }
     return `${cleanBase.slice(0, MAX_PLAYLIST_NAME - 9)}-${randomUUID().slice(0, 8)}`;
+  }
+
+  /** Playlists each track belongs to, for labeling the download queue (#101). */
+  membership(trackIds: string[]): Map<string, { id: string; name: string }[]> {
+    const result = new Map<string, { id: string; name: string }[]>();
+    if (trackIds.length === 0) return result;
+    const wanted = new Set(trackIds);
+    const rows = this.db
+      .prepare(
+        `SELECT pt.track_id, p.id, p.name FROM playlist_tracks pt
+           JOIN playlists p ON p.id = pt.playlist_id
+           JOIN tracks t ON t.id = pt.track_id
+          WHERE t.status <> 'ready'
+          ORDER BY p.name COLLATE NOCASE`,
+      )
+      .all() as unknown as { track_id: string; id: string; name: string }[];
+    for (const row of rows) {
+      if (!wanted.has(row.track_id)) continue;
+      const list = result.get(row.track_id) ?? [];
+      list.push({ id: row.id, name: row.name });
+      result.set(row.track_id, list);
+    }
+    return result;
   }
 
   private findByName(name: string, excludeId?: string): { id: string } | undefined {

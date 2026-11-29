@@ -6,6 +6,7 @@ import { DiscoveryModal, type DiscoveryRequestContext } from '../components/Disc
 import { GenreBadges } from '../components/GenreBadges';
 import { LyricsView } from '../components/LyricsView';
 import { PlaylistImportDetectedCard, PlaylistImportFeedback } from '../components/PlaylistImportBanner';
+import type { PlaylistImportOptions } from '../components/PlaylistImportForm';
 import { RemoteHostPanel } from '../components/RemoteHostPanel';
 import { QueueList } from '../components/QueueList';
 import { SmartShuffleToggle } from '../components/SmartShuffleToggle';
@@ -43,6 +44,7 @@ import {
   STANDALONE_KIOSK_RETURN_LABEL,
 } from '../lib/kioskGuestMode';
 import { usePwaAccessSync } from '../lib/pwa';
+import type { RemoteHostTab } from '../lib/remoteRole';
 import { formatSpotifyOutputBadge } from '../lib/spotifyConnect';
 import { useQueueReorder } from '../lib/queueReorder';
 import { useQueueRetryActions } from '../lib/queueRetry';
@@ -147,6 +149,7 @@ export const Remote = ({
     setKioskSettings,
     position,
     downloads: liveDownloads,
+    downloadQueue,
     lyricsOffset,
     mdns,
     setMdns,
@@ -189,6 +192,7 @@ export const Remote = ({
   const [hostVerified, setHostVerified] = useState(initialHostVerified);
   const [hostPinOpen, setHostPinOpen] = useState(false);
   const [hostPanelOpen, setHostPanelOpen] = useState(initialHostPanelOpen);
+  const [hostPanelTab, setHostPanelTab] = useState<RemoteHostTab>('player');
   const [smartShuffleBusy, setSmartShuffleBusy] = useState(false);
   const [spotifyVolume, setSpotifyVolume] = useState(80);
   const [pinInput, setPinInput] = useState('');
@@ -197,7 +201,7 @@ export const Remote = ({
   const [lyricsSyncBusy, setLyricsSyncBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const importingPlaylistRef = useRef(false);
+  const importsInFlightRef = useRef(new Set<string>());
   const toast = useToast();
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
@@ -219,6 +223,9 @@ export const Remote = ({
   const activeDownloadsCount = Object.values(downloads).filter(
     (d) => d.status === 'downloading' || d.status === 'pending',
   ).length;
+  // Seeded from /api/health so the badge is right before the first `download_queue` signal arrives.
+  const [initialDownloadsActive, setInitialDownloadsActive] = useState<number | null>(null);
+  const hostDownloadsActive = downloadQueue.activeCount ?? initialDownloadsActive ?? activeDownloadsCount;
   const updateKioskSettings = useCallback(
     async (patch: KioskSettingsPatch) => {
       const res = await api.updateKioskSettings(patch);
@@ -258,6 +265,19 @@ export const Remote = ({
     }
   }, [current, lyricsSyncBusy, reloadLyrics, toast.show]);
   const canEditMetadata = resolveEffectiveRemoteRole(config, hostVerified, embedded) === 'host';
+  useEffect(() => {
+    if (!canEditMetadata) return;
+    let cancelled = false;
+    api
+      .health()
+      .then((res) => {
+        if (!cancelled) setInitialDownloadsActive(res.downloadsActive);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [canEditMetadata]);
   usePwaAccessSync({ hasHostAccess: canEditMetadata, embedded });
   const spotifyBadge = formatSpotifyOutputBadge(playbackOutput);
   const detectedPlaylist = detectPlaylistLink(query);
@@ -395,7 +415,7 @@ export const Remote = ({
     const detected = detectPlaylistLink(query);
     if (detected) {
       if (source === 'local') setCatalogFilter('');
-      void importPlaylistByUrl(detected.url);
+      void importPlaylistByUrl(detected.url, { enqueue: false, priority: 'normal' });
       return;
     }
     if (source === 'local') {
@@ -493,20 +513,23 @@ export const Remote = ({
     }
   };
 
-  const importPlaylistByUrl = async (rawUrl: string): Promise<boolean> => {
-    if (importingPlaylistRef.current) return false;
+  // Several imports may run at once (#101): only the same URL is blocked while it is in flight.
+  const importPlaylistByUrl = async (rawUrl: string, options?: PlaylistImportOptions): Promise<boolean> => {
     const trimmedUrl = rawUrl.trim();
-    if (!trimmedUrl) return false;
-    importingPlaylistRef.current = true;
+    if (!trimmedUrl || importsInFlightRef.current.has(trimmedUrl)) return false;
+    importsInFlightRef.current.add(trimmedUrl);
     setImportingPlaylist(true);
     setImportError(null);
-    setImportResult(null);
     try {
-      const outcome = await api.importPlaylist(trimmedUrl);
+      const outcome = await api.importPlaylist(trimmedUrl, {
+        enqueue: options?.enqueue ?? false,
+        priority: options?.priority ?? 'normal',
+      });
       setImportResult(outcome);
       setQuery((prev) => (prev.trim() === trimmedUrl ? '' : prev));
       setCatalogFilter((prev) => (prev.trim() === trimmedUrl ? '' : prev));
       setCatalogReloadKey((k) => k + 1);
+      if (canEditMetadata) loadHostPlaylists();
       toast.show(formatPlaylistImportSummary(outcome).toast);
       return true;
     } catch (err) {
@@ -515,8 +538,8 @@ export const Remote = ({
       toast.show(info.message, true);
       return false;
     } finally {
-      importingPlaylistRef.current = false;
-      setImportingPlaylist(false);
+      importsInFlightRef.current.delete(trimmedUrl);
+      setImportingPlaylist(importsInFlightRef.current.size > 0);
     }
   };
 
@@ -638,12 +661,30 @@ export const Remote = ({
             jkbox<span className="text-accent">studio</span>
           </span>
           <div className="flex items-center gap-2">
+            {canEditMetadata && hostDownloadsActive > 0 && (
+              <button
+                type="button"
+                data-testid="remote-downloads-badge"
+                onClick={() => {
+                  setHostPanelTab('library');
+                  setHostPanelOpen(true);
+                }}
+                aria-label={`${hostDownloadsActive} ${hostDownloadsActive === 1 ? 'download' : 'downloads'} na fila — abrir fila de downloads`}
+                title="Abrir a fila de downloads"
+                className="rounded-full border border-accent-2/40 bg-accent-2/15 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-accent-2/25"
+              >
+                ↓ {hostDownloadsActive}
+              </button>
+            )}
             {canEditMetadata && (
               <button
                 type="button"
                 data-remote-settings-btn="true"
                 aria-label="Abrir configurações do Controlador Principal"
-                onClick={() => setHostPanelOpen(true)}
+                onClick={() => {
+                  setHostPanelTab('player');
+                  setHostPanelOpen(true);
+                }}
                 title="Configurações do Controlador Principal: Instalar app, Player & TV, Auto-DJ, Spotify, Acervo & Rede"
                 className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
                   spotifyBadge
@@ -804,7 +845,7 @@ export const Remote = ({
             <PlaylistImportDetectedCard
               detected={detectedPlaylist}
               importing={importingPlaylist}
-              onImport={() => void importPlaylistByUrl(detectedPlaylist.url)}
+              onImport={(options) => void importPlaylistByUrl(detectedPlaylist.url, options)}
             />
           )}
 
@@ -864,7 +905,7 @@ export const Remote = ({
               onAddToPlaylist={setPlaylistPickerTrack}
               onDiscoverSimilar={canEditMetadata ? openDiscoverFromCatalog : undefined}
               onImportPlaylist={importPlaylistByUrl}
-              importingPlaylist={importingPlaylist}
+              downloadQueueVersion={downloadQueue.version}
               canEditMetadata={canEditMetadata}
               canEnqueueAlbum={canEditMetadata}
               onEditTrack={setEditingTrack}
@@ -1282,7 +1323,12 @@ export const Remote = ({
           kioskSettings={effectiveKioskSettings}
           onUpdateKioskSettings={updateKioskSettings}
           network={network}
-          downloadsActive={activeDownloadsCount}
+          downloadsActive={hostDownloadsActive}
+          initialTab={hostPanelTab}
+          downloadQueueVersion={downloadQueue.version}
+          liveDownloads={liveDownloads}
+          onImportPlaylist={importPlaylistByUrl}
+          onRefreshPlaylists={() => loadHostPlaylists()}
           playlists={hostPlaylists}
           reloadKey={catalogReloadKey}
           mdns={mdns}

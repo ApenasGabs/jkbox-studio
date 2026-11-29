@@ -25,7 +25,10 @@ import {
 import { HostPinPanel } from './HostPinPanel';
 import { KioskRemoteControls } from './KioskRemoteControls';
 import { MdnsHostnamePanel } from './MdnsHostnamePanel';
+import { DownloadQueuePanel } from './DownloadQueuePanel';
 import { PlaylistManagerPanel } from './PlaylistManagerPanel';
+import type { ImportPlaylistHandler } from './PlaylistImportForm';
+import type { DownloadInfo } from '../lib/useJukebox';
 import { PwaInstallPanel } from './PwaInstallPanel';
 import { QrAccessCard } from './QrAccessCard';
 import { SmartShuffleToggle } from './SmartShuffleToggle';
@@ -47,6 +50,12 @@ export interface RemoteHostPanelProps {
   onUpdateKioskSettings?: (patch: KioskSettingsPatch) => Promise<unknown>;
   network?: NetworkInfo | null;
   downloadsActive?: number;
+  /** Bumped by the `download_queue` WebSocket signal (#101). */
+  downloadQueueVersion?: number;
+  liveDownloads?: Record<string, DownloadInfo>;
+  onImportPlaylist?: ImportPlaylistHandler;
+  /** Reloads only the playlist summaries (offline progress), without reloading the catalog. */
+  onRefreshPlaylists?: () => void;
   playlists: PlaylistSummary[];
   reloadKey: number;
   mdns: MdnsStatus | null | undefined;
@@ -81,6 +90,10 @@ export function RemoteHostPanel({
   onUpdateKioskSettings,
   network,
   downloadsActive = 0,
+  downloadQueueVersion = 0,
+  liveDownloads,
+  onImportPlaylist,
+  onRefreshPlaylists,
   playlists,
   reloadKey,
   mdns,
@@ -336,11 +349,21 @@ export function RemoteHostPanel({
                 onDiscoverQueueVibe={onDiscoverVibe}
                 run={run}
               />
+              <DownloadQueuePanel
+                autoFocus={initialTab === 'library'}
+                version={downloadQueueVersion}
+                liveDownloads={liveDownloads}
+                onToast={onToast}
+                onChanged={onRefreshPlaylists ?? onPlaylistsChanged}
+              />
               <PlaylistManagerPanel
                 playlists={playlists}
                 onChanged={onPlaylistsChanged}
                 onToast={onToast}
                 onOpenPlaylistsTab={onOpenPlaylistsTab}
+                onImportPlaylist={onImportPlaylist}
+                downloadQueueVersion={downloadQueueVersion}
+                onRefresh={onRefreshPlaylists}
               />
               <QrAccessCard
                 heading="QR Code do Controle Remoto (TV)"
@@ -371,7 +394,15 @@ export function RemoteHostPanel({
                   </div>
                   <div className="rounded-lg bg-black/25 px-3 py-2">
                     <dt className="text-[11px] text-zinc-400">Downloads ativos</dt>
-                    <dd className="mt-0.5 font-mono font-semibold text-zinc-100">{downloadsActive}</dd>
+                    <dd className="mt-0.5 flex items-center justify-between gap-2 font-mono font-semibold text-zinc-100">
+                      {downloadsActive}
+                      <a
+                        href="#download-queue"
+                        className="font-sans text-[11px] font-semibold text-accent-2 underline-offset-2 hover:underline"
+                      >
+                        Ver fila
+                      </a>
+                    </dd>
                   </div>
                   <div className="rounded-lg bg-black/25 px-3 py-2">
                     <dt className="text-[11px] text-zinc-400">Proteção PIN</dt>
