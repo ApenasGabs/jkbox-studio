@@ -9,6 +9,7 @@ import { LyricsView } from '../components/LyricsView';
 import { MdnsHostnamePanel } from '../components/MdnsHostnamePanel';
 import { PwaInstallPanel } from '../components/PwaInstallPanel';
 import { SystemUpdatePanel } from '../components/SystemUpdatePanel';
+import { YoutubeMediaPanel } from '../components/YoutubeMediaPanel';
 import { PlaylistManagerPanel } from '../components/PlaylistManagerPanel';
 import { QrAccessCard } from '../components/QrAccessCard';
 import { QueueList } from '../components/QueueList';
@@ -2722,6 +2723,8 @@ function HostPanel({
         <PwaInstallPanel allowed={hostUnlocked} onToast={onToast} />
 
         <MdnsHostnamePanel mdns={config?.mdns} onUpdated={onMdnsUpdated} onToast={onToast} />
+
+        <YoutubeMediaPanel onToast={onToast} reloadKey={reloadKey + pinUnlockTick} />
 
         <SystemUpdatePanel onToast={onToast} reloadKey={reloadKey + pinUnlockTick} />
 

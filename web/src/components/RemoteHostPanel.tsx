@@ -31,6 +31,7 @@ import { QrAccessCard } from './QrAccessCard';
 import { SmartShuffleToggle } from './SmartShuffleToggle';
 import { SpotifyConnectSelector } from './SpotifyConnectSelector';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
+import { YoutubeMediaPanel } from './YoutubeMediaPanel';
 
 export interface RemoteHostPanelProps {
   config: AppConfig | null;
@@ -351,6 +352,7 @@ export function RemoteHostPanel({
                 onToggleMode={handleToggleQrMode}
               />
               <HostPinPanel remoteUrl={accessTargets.qrUrl} onToast={onToast} onChanged={onConfigChanged} />
+              <YoutubeMediaPanel onToast={onToast} reloadKey={reloadKey} />
               <MdnsHostnamePanel mdns={liveMdns} onUpdated={onMdnsUpdated} onToast={onToast} />
               <section className="glass flex flex-col gap-2 p-4" aria-label="Status do servidor Host">
                 <h3 className="font-semibold">Servidor Host</h3>

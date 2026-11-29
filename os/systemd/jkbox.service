@@ -17,6 +17,9 @@ Environment=KIOSK_PREFER_PORT_80=true
 Environment=DATA_DIR=/var/lib/jkbox
 Environment=WEB_DIR=/opt/jkbox/current/web/dist
 EnvironmentFile=-/etc/jkbox/jkbox.env
+# Keep yt-dlp fresh before starting (root via '+', non-fatal via '-'; the script always exits 0).
+ExecStartPre=+-/opt/jkbox/current/os/jkbox-ytdlp-update.sh
+TimeoutStartSec=120
 ExecStart=/usr/bin/env node /opt/jkbox/current/server/dist/index.js
 Restart=on-failure
 RestartSec=3

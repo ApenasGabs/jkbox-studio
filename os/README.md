@@ -117,6 +117,21 @@ Units `systemd` incluídos em `os/systemd/`:
 - `jkbox-usb-mount@.service` — automount de pendrives USB + rescan via API local.
 - `jkbox-wifi-fallback.service` — ativa hotspot `jkbox-setup` quando sem rede após boot.
 
+### yt-dlp sempre atualizado + cookies do YouTube
+
+O YouTube muda com frequência e passa a bloquear versões antigas do `yt-dlp` ("Sign in to confirm you're not a bot"). Na instalação nativa:
+
+- `os/jkbox-ytdlp-update.sh` atualiza `/usr/local/bin/yt-dlp` (ou instala, se faltar) **antes de cada start** do `jkbox.service` (`ExecStartPre`) e **a cada execução do `jkbox-update`** (timer de 6h). Sem internet ele só registra um aviso; nunca impede o serviço de subir.
+- Desative com `JKBOX_YTDLP_AUTO_UPDATE=false` em `/etc/jkbox/jkbox.env`. A antiga `YTDLP_AUTO_UPDATE` vale apenas para o container Docker.
+- Se mesmo atualizado o YouTube bloquear a rede, envie um `cookies.txt` (formato Netscape, exportado com a extensão "Get cookies.txt LOCALLY" logado no YouTube, de preferência com uma conta secundária) em **Config → Acervo & Rede → YouTube (downloads)**. O arquivo fica em `/var/lib/jkbox/youtube-cookies.txt` com permissão `0600` e passa a ser usado imediatamente, sem reiniciar o serviço. O caminho pode ser trocado com `YTDLP_COOKIES_FILE`.
+- O mesmo card mostra a versão do `yt-dlp`, se há cookies e o resultado do botão **Testar YouTube agora**.
+
+```bash
+# Atualizar o yt-dlp manualmente / simular
+sudo /opt/jkbox/current/os/jkbox-ytdlp-update.sh
+/opt/jkbox/current/os/jkbox-ytdlp-update.sh --dry-run
+```
+
 ---
 
 ## 5. Controle Touchless por Gestos via Webcam (`MediaPipe` Offline)

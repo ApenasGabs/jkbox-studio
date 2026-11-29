@@ -13,6 +13,7 @@ import { HostAuth, HostAuthError, memorySettings } from './services/hostAuth.js'
 import type { Jukebox, SearchSource } from './services/jukebox.js';
 import { scanLibrary } from './services/library.js';
 import { LyricsError } from './services/lyrics.js';
+import { CookiesValidationError, MAX_COOKIES_BYTES } from './services/mediaHealth.js';
 import { MdnsError, type MdnsService } from './services/mdns.js';
 import { PlaylistError } from './services/playlists.js';
 import { QueueError } from './services/queue.js';
@@ -163,6 +164,50 @@ export const createApp = ({
     try {
       const result = await systemUpdate.apply();
       res.status(result.supported && (result.started || result.alreadyRunning) ? 202 : 200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  const requireMediaHealth = (_req: Request, res: Response, next: NextFunction) => {
+    if (jukebox.mediaHealth) return next();
+    res.status(503).json({ error: 'Diagnóstico do yt-dlp indisponível' });
+  };
+
+  api.get('/system/media', requireHost, requireMediaHealth, async (_req, res, next) => {
+    try {
+      res.json(await jukebox.mediaHealth!.status());
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.post('/system/media/check', requireHost, requireMediaHealth, async (_req, res, next) => {
+    try {
+      res.json(await jukebox.mediaHealth!.check());
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.put(
+    '/system/youtube-cookies',
+    requireHost,
+    requireMediaHealth,
+    express.text({ type: () => true, limit: MAX_COOKIES_BYTES + 1024 }),
+    async (req, res, next) => {
+      try {
+        res.json(await jukebox.mediaHealth!.saveCookies(typeof req.body === 'string' ? req.body : ''));
+      } catch (err) {
+        if (err instanceof CookiesValidationError) return void res.status(400).json({ error: err.message });
+        next(err);
+      }
+    },
+  );
+
+  api.delete('/system/youtube-cookies', requireHost, requireMediaHealth, async (_req, res, next) => {
+    try {
+      res.json(await jukebox.mediaHealth!.removeCookies());
     } catch (err) {
       next(err);
     }
@@ -924,6 +969,9 @@ export const createApp = ({
       err instanceof SystemUpdateError
     ) {
       return void res.status(err.status).json({ error: err.message });
+    }
+    if ((err as { type?: string } | null)?.type === 'entity.too.large') {
+      return void res.status(413).json({ error: 'Arquivo grande demais' });
     }
     console.error(err);
     res.status(500).json({ error: err instanceof Error ? err.message : 'Erro interno' });

@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { VideoMode } from '../config.js';
+import { YtdlpError } from '../lib/ytdlpErrors.js';
 import type { Track } from '../types.js';
 import type { TrackRepository } from './tracks.js';
 import type { MediaProvider } from './ytdlp.js';
@@ -344,6 +345,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
       if (!videoPath) this.ensureVideoBackfill(ready, false);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof YtdlpError) this.log(`[download] falha (${err.kind}) em ${trackId}: ${err.detail}`);
       this.tracks.update(trackId, { status: 'error', error: message });
       this.emit('failed', this.tracks.get(trackId)!);
     }

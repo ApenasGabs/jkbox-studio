@@ -264,7 +264,12 @@ ensure_nodejs() {
 
 ensure_ytdlp() {
   if [ -x /usr/local/bin/yt-dlp ]; then
-    log "yt-dlp já presente em /usr/local/bin/yt-dlp"
+    log "yt-dlp já presente em /usr/local/bin/yt-dlp; atualizando..."
+    if [ "$DRY_RUN" -eq 1 ]; then
+      log "[dry-run] Executaria /usr/local/bin/yt-dlp -U"
+      return 0
+    fi
+    timeout 60 /usr/local/bin/yt-dlp -U || log "AVISO: falha ao atualizar o yt-dlp; mantendo a versão atual."
     return 0
   fi
   log "Instalando binário oficial yt-dlp em /usr/local/bin/yt-dlp..."
@@ -367,7 +372,7 @@ WEB_DIR=${JKBOX_BASE_DIR}/current/web/dist
 AUDIO_FORMAT=m4a
 VIDEO_MODE=cache
 VIDEO_MAX_HEIGHT=720
-YTDLP_AUTO_UPDATE=false
+JKBOX_YTDLP_AUTO_UPDATE=true
 MDNS_HOSTNAME=${JKBOX_HOSTNAME}
 JKBOX_HOSTNAME_HELPER=/usr/local/bin/jkbox-hostname
 JKBOX_HOTSPOT_SSID=${JKBOX_HOTSPOT_SSID}

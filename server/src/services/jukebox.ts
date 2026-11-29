@@ -34,6 +34,8 @@ import type {
 } from '../types.js';
 import { isCanonicalCategory, type AutocategorizeSummary, type ClassifierService } from './classifier.js';
 import { normalizeTrackDedupeKey, type DiscoveryService } from './discovery.js';
+import type { MediaHealthService } from './mediaHealth.js';
+import { YtdlpError } from '../lib/ytdlpErrors.js';
 import type { DownloadManager } from './downloads.js';
 import type { LyricsPrefetchSummary, LyricsService } from './lyrics.js';
 import { PlaylistError, type PlaylistRepository } from './playlists.js';
@@ -83,6 +85,11 @@ const PLAYLIST_NOT_FOUND_RE = /private|privad|does not exist|not exist|not found
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** Raw diagnostic text for logs (yt-dlp stderr when available, otherwise the message). */
+function errorDetail(err: unknown): string {
+  return err instanceof YtdlpError ? `${err.kind}: ${err.detail}` : errorMessage(err);
 }
 
 function normalizePlaybackOutput(raw: unknown, spotifyConnected: boolean): PlaybackOutput {
@@ -139,6 +146,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   public playlistImportMaxTracks = DEFAULT_PLAYLIST_IMPORT_MAX_TRACKS;
   /** Auto-prefetch lyrics after downloads/imports so tracks keep lyrics offline (#64). */
   public lyricsPrefetchEnabled = true;
+  /** yt-dlp/YouTube diagnostics and cookies management for the Host panel (#92). */
+  public mediaHealth?: MediaHealthService;
   private lyricsBackfill: Promise<LyricsPrefetchSummary> | null = null;
 
   constructor(
@@ -1304,6 +1313,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         return { results: this.annotate(await this.resolveLink(parsed)), errors };
       } catch (err) {
         const key: TrackSource = parsed.kind.startsWith('spotify') ? 'spotify' : 'youtube';
+        this.log(`[search] falha ao resolver link (${key}): ${errorDetail(err)}`);
         return { results: [], errors: { [key]: errorMessage(err) } };
       }
     }
@@ -1329,6 +1339,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     settled.forEach((outcome, i) => {
       if (outcome.status === 'rejected') {
         errors[sources[i]] = errorMessage(outcome.reason);
+        this.log(`[search] falha na fonte ${sources[i]}: ${errorDetail(outcome.reason)}`);
         return;
       }
       for (const r of outcome.value) {

@@ -31,6 +31,7 @@ import type {
   KioskControl,
   KioskSettings,
   KioskSettingsPatch,
+  MediaStatus,
   SystemUpdateApplyResult,
   SystemUpdateStatus,
 } from './types';
@@ -229,6 +230,15 @@ export const api = {
   systemUpdate: (refresh = false) =>
     request<SystemUpdateStatus>(`/api/system/update${refresh ? '?refresh=1' : ''}`),
   applySystemUpdate: () => post<SystemUpdateApplyResult>('/api/system/update/apply'),
+  mediaStatus: () => request<MediaStatus>('/api/system/media'),
+  checkMedia: () => post<MediaStatus>('/api/system/media/check'),
+  uploadYoutubeCookies: (content: string) =>
+    request<MediaStatus>('/api/system/youtube-cookies', {
+      method: 'PUT',
+      body: content,
+      headers: { 'Content-Type': 'text/plain' },
+    }),
+  removeYoutubeCookies: () => request<MediaStatus>('/api/system/youtube-cookies', { method: 'DELETE' }),
   updateAutoDjConfig: (settings: {
     enabled?: boolean;
     mode?: AutoDjMode;

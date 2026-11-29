@@ -363,4 +363,60 @@ exit 0
     expect(polkitRule).toContain('jkbox-update.service');
     expect(polkitRule).toContain('polkit.Result.YES');
   });
+
+  it('keeps native yt-dlp fresh via os/jkbox-ytdlp-update.sh without ever failing the caller (#92)', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jkbox-ytdlp-'));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const callsLog = path.join(tmp, 'calls.log');
+    const versionFile = path.join(tmp, 'version');
+    fs.writeFileSync(versionFile, '2026.01.01\n');
+    const fakeBin = path.join(tmp, 'yt-dlp');
+    fs.writeFileSync(
+      fakeBin,
+      `#!/usr/bin/env bash
+echo "$*" >> "${callsLog}"
+if [ "$1" = "--version" ]; then cat "${versionFile}"; exit 0; fi
+if [ "$1" = "-U" ]; then
+  [ -n "\${FAKE_FAIL:-}" ] && exit 1
+  echo 2026.11.29 > "${versionFile}"; exit 0
+fi
+`,
+      { mode: 0o755 },
+    );
+    const script = path.join(REPO_ROOT, 'os', 'jkbox-ytdlp-update.sh');
+    const run = (env: Record<string, string>) =>
+      execFileAsync('bash', [script], {
+        env: { PATH: process.env.PATH ?? '', JKBOX_YTDLP_BIN: fakeBin, JKBOX_ENV_FILE: path.join(tmp, 'missing.env'), ...env },
+      });
+
+    const updated = await run({});
+    expect(updated.stdout).toContain('yt-dlp atualizado: 2026.01.01 -> 2026.11.29');
+    expect(fs.readFileSync(callsLog, 'utf8')).toContain('-U');
+
+    fs.writeFileSync(callsLog, '');
+    const disabled = await run({ JKBOX_YTDLP_AUTO_UPDATE: 'false' });
+    expect(disabled.stdout).toContain('desativada');
+    expect(fs.readFileSync(callsLog, 'utf8')).toBe('');
+
+    const envFile = path.join(tmp, 'jkbox.env');
+    fs.writeFileSync(envFile, 'PORT=80\nJKBOX_YTDLP_AUTO_UPDATE="false"\n');
+    const disabledByEnvFile = await run({ JKBOX_ENV_FILE: envFile });
+    expect(disabledByEnvFile.stdout).toContain('desativada');
+
+    const failed = await run({ FAKE_FAIL: '1' });
+    expect(failed.stdout).toContain('AVISO: falha ao atualizar o yt-dlp');
+
+    const dryRun = await execFileAsync('bash', [script, '--dry-run'], {
+      env: { PATH: process.env.PATH ?? '', JKBOX_YTDLP_BIN: fakeBin, JKBOX_ENV_FILE: path.join(tmp, 'missing.env') },
+    });
+    expect(dryRun.stdout).toContain('[dry-run] Executaria');
+
+    const mainUnit = fs.readFileSync(path.join(REPO_ROOT, 'os', 'systemd', 'jkbox.service'), 'utf8');
+    expect(mainUnit).toContain('ExecStartPre=+-/opt/jkbox/current/os/jkbox-ytdlp-update.sh');
+    const installer = fs.readFileSync(path.join(REPO_ROOT, 'os', 'install-kiosk.sh'), 'utf8');
+    expect(installer).toContain('JKBOX_YTDLP_AUTO_UPDATE=true');
+    expect(installer).not.toContain('YTDLP_AUTO_UPDATE=false');
+    const updater = fs.readFileSync(path.join(REPO_ROOT, 'os', 'jkbox-update.sh'), 'utf8');
+    expect(updater.match(/^\s*update_ytdlp$/gm)).toHaveLength(2);
+  });
 });
