@@ -718,6 +718,7 @@ export function Kiosk() {
   useEffect(() => subscribeKioskControl((control) => kioskControlRef.current(control)), [subscribeKioskControl]);
 
   const syncedKioskSettings = liveKioskSettings ?? config?.kioskSettings ?? null;
+  const initialLocalDefaultViewRef = useRef(defaultView);
   const lastSyncedDefaultViewRef = useRef<DefaultStageView | null>(null);
   useEffect(() => {
     if (!syncedKioskSettings) return;
@@ -725,7 +726,7 @@ export function Kiosk() {
       const prevSynced = lastSyncedDefaultViewRef.current;
       lastSyncedDefaultViewRef.current = syncedKioskSettings.defaultStageView;
       setDefaultView(syncedKioskSettings.defaultStageView);
-      if (prevSynced !== null) {
+      if (prevSynced !== null || syncedKioskSettings.defaultStageView !== initialLocalDefaultViewRef.current) {
         setStageMode(
           syncedKioskSettings.defaultStageView === 'video-lyrics' ? 'video' : syncedKioskSettings.defaultStageView,
         );

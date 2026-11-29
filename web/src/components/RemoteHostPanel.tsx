@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { resolveRemoteAccessUrls } from '../lib/format';
 import { DEFAULT_GESTURE_SETTINGS, type GestureSettings } from '../lib/gestureEngine';
@@ -99,7 +99,12 @@ export function RemoteHostPanel({
 }: RemoteHostPanelProps) {
   const [tab, setTab] = useState<RemoteHostTab>(initialTab);
   const [playbackBusy, setPlaybackBusy] = useState(false);
+  const tabPanelRef = useRef<HTMLDivElement>(null);
   const run = useMemo(() => makeRun(onToast), [onToast]);
+
+  useEffect(() => {
+    if (tabPanelRef.current) tabPanelRef.current.scrollTop = 0;
+  }, [tab]);
 
   const effectiveKioskSettings = kioskSettings ?? config?.kioskSettings ?? null;
   const effectiveGesture: GestureSettings = {
@@ -218,7 +223,7 @@ export function RemoteHostPanel({
           ))}
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" role="tabpanel">
+        <div ref={tabPanelRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" role="tabpanel">
           {tab === 'player' && (
             <>
               <PwaInstallPanel compact onToast={onToast} />
