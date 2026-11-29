@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -105,17 +106,26 @@ jobs:
           cp .env.example "$STAGE_DIR/.env.example"
           printf '%s\n' "$RELEASE_TAG" > "$STAGE_DIR/VERSION"
 
+          COMMIT_SUBJECT="$(git log -1 --pretty=%s)" \
+          REPO_SLUG="${{ github.repository }}" \
           node -e '
             const fs = require("node:fs");
             const stage = process.argv[1];
             const rawTag = process.env.RELEASE_TAG || "";
+            const repoSlug = process.env.REPO_SLUG || "ApenasGabs/jkbox-studio";
+            const shortSha = process.env.SHORT_SHA || "";
+            const subject = (process.env.COMMIT_SUBJECT || "").trim();
             const meta = {
               tag: rawTag,
-              commit: process.env.SHORT_SHA || "",
+              commit: shortSha,
               sha: process.env.FULL_SHA || "",
               builtAt: new Date().toISOString(),
+              notes: subject ? `${subject} (${shortSha})` : (shortSha ? `Commit: ${shortSha}` : ""),
+              releaseUrl: `https://github.com/${repoSlug}/releases/tag/${rawTag}`,
             };
-            fs.writeFileSync(stage + "/RELEASE_META.json", JSON.stringify(meta, null, 2) + "\n");
+            const metaJson = JSON.stringify(meta, null, 2) + "\n";
+            fs.writeFileSync(stage + "/RELEASE_META.json", metaJson);
+            fs.writeFileSync("dist-release/RELEASE_META.json", metaJson);
             const semver = rawTag.replace(/^v/, "");
             if (/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.test(semver)) {
               for (const p of ["package.json", "server/package.json"]) {
@@ -164,6 +174,7 @@ jobs:
           path: |
             dist-release/${{ steps.meta.outputs.tarball }}
             dist-release/SHA256SUMS
+            dist-release/RELEASE_META.json
 
       - name: Publish GitHub Release
         if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) || inputs.publish == true
@@ -178,6 +189,7 @@ jobs:
             gh release upload "$RELEASE_TAG" \
               "dist-release/${TARBALL_NAME}" \
               dist-release/SHA256SUMS \
+              dist-release/RELEASE_META.json \
               --clobber
           else
             EXTRA_ARGS=()
@@ -192,8 +204,36 @@ jobs:
             gh release create "$RELEASE_TAG" \
               "dist-release/${TARBALL_NAME}" \
               dist-release/SHA256SUMS \
+              dist-release/RELEASE_META.json \
               --title "$RELEASE_TAG" \
               --notes "Commit: \`${SHORT_SHA}\`" \
               --generate-notes \
               "${EXTRA_ARGS[@]}"
+          fi
+
+      - name: Build and push Docker image to GHCR
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) || inputs.publish == true
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          REPO_SLUG: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          IMAGE_NAME="ghcr.io/$(printf '%s' "$REPO_SLUG" | tr '[:upper:]' '[:lower:]')"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+          TAGS=(-t "${IMAGE_NAME}:${RELEASE_TAG}")
+          if [ "$REF_TYPE" != "tag" ] || ! printf '%s' "$RELEASE_TAG" | grep -q '-'; then
+            TAGS+=(-t "${IMAGE_NAME}:latest")
+          fi
+
+          DOCKER_BUILDKIT=1 docker build \
+            --build-arg "JKBOX_VERSION=${RELEASE_TAG}" \
+            "${TAGS[@]}" \
+            .
+
+          docker push "${IMAGE_NAME}:${RELEASE_TAG}"
+          if [ "$REF_TYPE" != "tag" ] || ! printf '%s' "$RELEASE_TAG" | grep -q '-'; then
+            docker push "${IMAGE_NAME}:latest"
           fi

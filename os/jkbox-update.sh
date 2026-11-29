@@ -159,7 +159,7 @@ load_env_file() {
     fi
 
     case "$key" in
-      PORT|JKBOX_TARGET_TAG|JKBOX_REPO|JKBOX_BASE_DIR|JKBOX_RELEASES_DIR|JKBOX_CURRENT_LINK|JKBOX_API_URL|JKBOX_HEALTH_URL|JKBOX_HEALTH_TIMEOUT|JKBOX_HEALTH_INTERVAL|JKBOX_SERVICE_NAME|JKBOX_SYSTEMCTL|JKBOX_NODE|JKBOX_KEEP_RELEASES|JKBOX_LOCK_FILE|JKBOX_GITHUB_TOKEN|JKBOX_USER|JKBOX_SYSTEMD_DIR|JKBOX_UDEV_DIR|JKBOX_POLKIT_DIR|JKBOX_HOSTNAME_BIN|JKBOX_SUDOERS_DIR|JKBOX_SYNC_OS)
+      PORT|JKBOX_TARGET_TAG|JKBOX_REPO|JKBOX_BASE_DIR|JKBOX_RELEASES_DIR|JKBOX_CURRENT_LINK|JKBOX_API_URL|JKBOX_RELEASE_BASE_URL|JKBOX_HEALTH_URL|JKBOX_HEALTH_TIMEOUT|JKBOX_HEALTH_INTERVAL|JKBOX_SERVICE_NAME|JKBOX_SYSTEMCTL|JKBOX_NODE|JKBOX_KEEP_RELEASES|JKBOX_LOCK_FILE|JKBOX_GITHUB_TOKEN|JKBOX_USER|JKBOX_SYSTEMD_DIR|JKBOX_UDEV_DIR|JKBOX_POLKIT_DIR|JKBOX_HOSTNAME_BIN|JKBOX_SUDOERS_DIR|JKBOX_SYNC_OS)
         if [ -z "${!key:-}" ]; then
           printf -v "$key" '%s' "$val"
         fi
@@ -184,13 +184,9 @@ JKBOX_REPO="${JKBOX_REPO:-ApenasGabs/jkbox-studio}"
 JKBOX_BASE_DIR="${JKBOX_BASE_DIR:-/opt/jkbox}"
 JKBOX_RELEASES_DIR="${JKBOX_RELEASES_DIR:-${JKBOX_BASE_DIR}/releases}"
 JKBOX_CURRENT_LINK="${JKBOX_CURRENT_LINK:-${JKBOX_BASE_DIR}/current}"
-if [ -z "${JKBOX_API_URL:-}" ]; then
-  if [ -n "$TARGET_TAG" ]; then
-    JKBOX_API_URL="https://api.github.com/repos/${JKBOX_REPO}/releases/tags/${TARGET_TAG}"
-  else
-    JKBOX_API_URL="https://api.github.com/repos/${JKBOX_REPO}/releases/latest"
-  fi
-fi
+JKBOX_RELEASE_BASE_URL="${JKBOX_RELEASE_BASE_URL:-https://github.com/${JKBOX_REPO}/releases}"
+JKBOX_RELEASE_BASE_URL="${JKBOX_RELEASE_BASE_URL%/}"
+JKBOX_API_URL="${JKBOX_API_URL:-}"
 JKBOX_HEALTH_PORT="${PORT:-80}"
 if [ "$JKBOX_HEALTH_PORT" = "80" ]; then
   DEFAULT_HEALTH_URL="http://127.0.0.1/api/health"
@@ -257,6 +253,96 @@ swap_symlink() {
 TMP_DIR=""
 STAGING_DIR=""
 BACKUP_DIR=""
+TARGET_DIR=""
+
+should_sync_os() {
+  case "${JKBOX_SYNC_OS}" in
+    0|false|no|off) return 1 ;;
+    1|true|yes|on) return 0 ;;
+    *)
+      if [ "$NO_RESTART" -eq 1 ]; then
+        return 1
+      fi
+      if [ "$(id -u)" -eq 0 ]; then
+        return 0
+      fi
+      if [ "$JKBOX_SYSTEMD_DIR" != "/etc/systemd/system" ] || [ "$JKBOX_POLKIT_DIR" != "/etc/polkit-1/rules.d" ] || [ "$JKBOX_UDEV_DIR" != "/etc/udev/rules.d" ]; then
+        return 0
+      fi
+      return 1
+      ;;
+  esac
+}
+
+sync_file_if_changed() {
+  local src="$1"
+  local dst="$2"
+  local mode="$3"
+  if [ ! -f "$src" ]; then
+    return 1
+  fi
+  if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
+    return 1
+  fi
+  mkdir -p "$(dirname "$dst")"
+  cp "$src" "$dst"
+  chmod "$mode" "$dst"
+  return 0
+}
+
+sync_os_artifacts() {
+  local os_src="$1"
+  if [ ! -d "$os_src" ] || ! should_sync_os; then
+    return 0
+  fi
+
+  if ! printf '%s' "$JKBOX_USER" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$'; then
+    err "JKBOX_USER inválido para sincronização OS: ${JKBOX_USER}"
+    return 1
+  fi
+
+  local systemd_changed=0
+  local unit
+  for unit in jkbox.service jkbox-update.service jkbox-update.timer jkbox-buttons.service jkbox-usb-mount@.service jkbox-wifi-fallback.service; do
+    if sync_file_if_changed "${os_src}/systemd/${unit}" "${JKBOX_SYSTEMD_DIR}/${unit}" 0644; then
+      log "Unit systemd sincronizada: ${unit}"
+      systemd_changed=1
+    fi
+  done
+
+  if sync_file_if_changed "${os_src}/udev/99-jkbox-usb-music.rules" "${JKBOX_UDEV_DIR}/99-jkbox-usb-music.rules" 0644; then
+    log "Regra udev sincronizada: 99-jkbox-usb-music.rules"
+    if [ "$(id -u)" -eq 0 ] && command -v udevadm >/dev/null 2>&1; then
+      udevadm control --reload-rules >/dev/null 2>&1 || true
+    fi
+  fi
+
+  local polkit_src="${os_src}/polkit/50-jkbox-update.rules"
+  if [ -f "$polkit_src" ]; then
+    local polkit_tmp
+    polkit_tmp="$(mktemp)"
+    sed "s/subject\\.user === \"jkbox\"/subject.user === \"${JKBOX_USER}\"/" "$polkit_src" > "$polkit_tmp"
+    if sync_file_if_changed "$polkit_tmp" "${JKBOX_POLKIT_DIR}/50-jkbox-update.rules" 0644; then
+      log "Regra Polkit sincronizada: 50-jkbox-update.rules (usuário=${JKBOX_USER})"
+    fi
+    rm -f "$polkit_tmp"
+  fi
+
+  if sync_file_if_changed "${os_src}/jkbox-hostname.sh" "$JKBOX_HOSTNAME_BIN" 0755; then
+    log "Helper de hostname sincronizado: ${JKBOX_HOSTNAME_BIN}"
+  fi
+  if [ -d "$JKBOX_SUDOERS_DIR" ] && [ -w "$JKBOX_SUDOERS_DIR" ] && [ -f "$JKBOX_HOSTNAME_BIN" ]; then
+    local sudoers_tmp
+    sudoers_tmp="$(mktemp)"
+    printf '%s ALL=(root) NOPASSWD: %s *\n' "$JKBOX_USER" "$JKBOX_HOSTNAME_BIN" > "$sudoers_tmp"
+    sync_file_if_changed "$sudoers_tmp" "${JKBOX_SUDOERS_DIR}/jkbox-hostname" 0440 || true
+    rm -f "$sudoers_tmp"
+  fi
+
+  if [ "$systemd_changed" -eq 1 ]; then
+    "$JKBOX_SYSTEMCTL" daemon-reload || true
+  fi
+}
 
 cleanup() {
   if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
@@ -266,7 +352,7 @@ cleanup() {
     rm -rf "$STAGING_DIR"
   fi
   if [ -n "$BACKUP_DIR" ] && [ -d "$BACKUP_DIR" ]; then
-    if [ ! -e "$TARGET_DIR" ]; then
+    if [ -n "$TARGET_DIR" ] && [ ! -e "$TARGET_DIR" ]; then
       mv "$BACKUP_DIR" "$TARGET_DIR" 2>/dev/null || true
       if [ -d "$TARGET_DIR" ]; then
         swap_symlink "$TARGET_DIR" 2>/dev/null || true
@@ -283,8 +369,13 @@ if ! command -v "$JKBOX_NODE" >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! validate_url "$JKBOX_API_URL"; then
+if [ -n "$JKBOX_API_URL" ] && ! validate_url "$JKBOX_API_URL"; then
   err "URL da API inválida ou insegura: ${JKBOX_API_URL}"
+  exit 1
+fi
+
+if ! validate_url "$JKBOX_RELEASE_BASE_URL"; then
+  err "URL base de releases inválida ou insegura: ${JKBOX_RELEASE_BASE_URL}"
   exit 1
 fi
 
@@ -302,42 +393,93 @@ if [ "$DRY_RUN" -eq 0 ] && command -v flock >/dev/null 2>&1; then
   fi
 fi
 
-log "Consultando release em ${JKBOX_API_URL}..."
-CURL_API_ARGS=(-fsSL --connect-timeout 10 --max-time 30 -H "Accept: application/vnd.github+json" -H "User-Agent: jkbox-update")
-if [ -n "${JKBOX_GITHUB_TOKEN:-}" ] && printf '%s' "$JKBOX_API_URL" | grep -Eq '^https://api\.github\.com/'; then
-  CURL_API_ARGS+=(-H "Authorization: Bearer ${JKBOX_GITHUB_TOKEN}")
+TMP_DIR="$(mktemp -d)"
+PREFETCHED_SUMS=0
+
+resolve_via_cdn() {
+  if [ -n "$TARGET_TAG" ]; then
+    SUM_URL="${JKBOX_RELEASE_BASE_URL}/download/${TARGET_TAG}/SHA256SUMS"
+  else
+    SUM_URL="${JKBOX_RELEASE_BASE_URL}/latest/download/SHA256SUMS"
+  fi
+
+  if ! validate_url "$SUM_URL"; then
+    err "URL de SHA256SUMS inválida ou insegura: ${SUM_URL}"
+    exit 1
+  fi
+
+  log "Consultando última release via CDN (${SUM_URL})..."
+  curl -fsSL --retry 2 --connect-timeout 10 --max-time 30 -H "User-Agent: jkbox-update" -o "${TMP_DIR}/SHA256SUMS" "$SUM_URL" || {
+    err "Falha ao baixar manifesto de release em ${SUM_URL}"
+    exit 1
+  }
+  PREFETCHED_SUMS=1
+
+  TAR_NAME="$(awk '{
+    name = $2
+    sub(/^\*/, "", name)
+    if (name ~ /^jkbox-studio-[A-Za-z0-9._-]+\.tar\.gz$/) {
+      print name
+      exit
+    }
+  }' "${TMP_DIR}/SHA256SUMS")"
+
+  if [ -z "$TAR_NAME" ]; then
+    err "Arquivo SHA256SUMS não contém nenhum artefato jkbox-studio-*.tar.gz válido"
+    exit 1
+  fi
+
+  LATEST_TAG="${TAR_NAME#jkbox-studio-}"
+  LATEST_TAG="${LATEST_TAG%.tar.gz}"
+  if [ -n "$TARGET_TAG" ] && [ "$LATEST_TAG" != "$TARGET_TAG" ]; then
+    err "Tag no SHA256SUMS (${LATEST_TAG}) diverge da tag solicitada (${TARGET_TAG})"
+    exit 1
+  fi
+  TAR_URL="${JKBOX_RELEASE_BASE_URL}/download/${LATEST_TAG}/${TAR_NAME}"
+}
+
+if [ -n "$JKBOX_API_URL" ]; then
+  log "Consultando release em ${JKBOX_API_URL}..."
+  CURL_API_ARGS=(-fsSL --connect-timeout 10 --max-time 30 -H "Accept: application/vnd.github+json" -H "User-Agent: jkbox-update")
+  if [ -n "${JKBOX_GITHUB_TOKEN:-}" ] && printf '%s' "$JKBOX_API_URL" | grep -Eq '^https://api\.github\.com/'; then
+    CURL_API_ARGS+=(-H "Authorization: Bearer ${JKBOX_GITHUB_TOKEN}")
+  fi
+
+  if RELEASE_JSON="$(curl "${CURL_API_ARGS[@]}" "$JKBOX_API_URL")"; then
+    RELEASE_META="$(printf '%s' "$RELEASE_JSON" | "$JKBOX_NODE" -e '
+      const fs = require("node:fs");
+      let data;
+      try {
+        data = JSON.parse(fs.readFileSync(0, "utf8"));
+      } catch {
+        process.exit(1);
+      }
+      const tag = typeof data?.tag_name === "string" ? data.tag_name.trim() : "";
+      const assets = Array.isArray(data?.assets) ? data.assets : [];
+      const expectedTar = `jkbox-studio-${tag}.tar.gz`;
+      const tarAsset =
+        assets.find((a) => a && a.name === expectedTar) ||
+        assets.find((a) => a && typeof a.name === "string" && /^jkbox-studio-.*\.tar\.gz$/.test(a.name));
+      const sumAsset = assets.find((a) => a && a.name === "SHA256SUMS");
+      if (!tag || !tarAsset?.browser_download_url || !sumAsset?.browser_download_url) {
+        process.exit(1);
+      }
+      process.stdout.write([tag, tarAsset.name, tarAsset.browser_download_url, sumAsset.browser_download_url].join("\t"));
+    ')" || {
+      err "Resposta da API não contém tag_name, tarball jkbox-studio-*.tar.gz ou SHA256SUMS"
+      exit 1
+    }
+    IFS=$'\t' read -r LATEST_TAG TAR_NAME TAR_URL SUM_URL <<< "$RELEASE_META"
+  elif printf '%s' "$JKBOX_API_URL" | grep -Eq '^https://api\.github\.com/'; then
+    log "API do GitHub indisponível ou com limite atingido; recorrendo ao CDN direto..."
+    resolve_via_cdn
+  else
+    err "Falha ao consultar API de releases em ${JKBOX_API_URL}"
+    exit 1
+  fi
+else
+  resolve_via_cdn
 fi
-
-RELEASE_JSON="$(curl "${CURL_API_ARGS[@]}" "$JKBOX_API_URL")" || {
-  err "Falha ao consultar API de releases em ${JKBOX_API_URL}"
-  exit 1
-}
-
-RELEASE_META="$(printf '%s' "$RELEASE_JSON" | "$JKBOX_NODE" -e '
-  const fs = require("node:fs");
-  let data;
-  try {
-    data = JSON.parse(fs.readFileSync(0, "utf8"));
-  } catch {
-    process.exit(1);
-  }
-  const tag = typeof data?.tag_name === "string" ? data.tag_name.trim() : "";
-  const assets = Array.isArray(data?.assets) ? data.assets : [];
-  const expectedTar = `jkbox-studio-${tag}.tar.gz`;
-  const tarAsset =
-    assets.find((a) => a && a.name === expectedTar) ||
-    assets.find((a) => a && typeof a.name === "string" && /^jkbox-studio-.*\.tar\.gz$/.test(a.name));
-  const sumAsset = assets.find((a) => a && a.name === "SHA256SUMS");
-  if (!tag || !tarAsset?.browser_download_url || !sumAsset?.browser_download_url) {
-    process.exit(1);
-  }
-  process.stdout.write([tag, tarAsset.name, tarAsset.browser_download_url, sumAsset.browser_download_url].join("\t"));
-')" || {
-  err "Resposta da API não contém tag_name, tarball jkbox-studio-*.tar.gz ou SHA256SUMS"
-  exit 1
-}
-
-IFS=$'\t' read -r LATEST_TAG TAR_NAME TAR_URL SUM_URL <<< "$RELEASE_META"
 
 if ! validate_tag "$LATEST_TAG"; then
   err "Tag de release inválida: ${LATEST_TAG}"
@@ -358,6 +500,9 @@ INSTALLED_VER="$(get_installed_version || true)"
 log "Versão instalada: ${INSTALLED_VER:-nenhuma} | Última release: ${LATEST_TAG}"
 
 if [ "$FORCE" -eq 0 ] && [ -n "$INSTALLED_VER" ] && [ "$(normalize_ver "$INSTALLED_VER")" = "$(normalize_ver "$LATEST_TAG")" ]; then
+  if [ "$DRY_RUN" -eq 0 ] && [ -d "${JKBOX_CURRENT_LINK}/os" ]; then
+    sync_os_artifacts "${JKBOX_CURRENT_LINK}/os"
+  fi
   log "Já atualizado (${LATEST_TAG})."
   exit 0
 fi
@@ -374,13 +519,13 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-TMP_DIR="$(mktemp -d)"
-
-log "Baixando SHA256SUMS..."
-curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 -o "${TMP_DIR}/SHA256SUMS" "$SUM_URL" || {
-  err "Falha ao baixar SHA256SUMS"
-  exit 1
-}
+if [ "$PREFETCHED_SUMS" -eq 0 ]; then
+  log "Baixando SHA256SUMS..."
+  curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 -o "${TMP_DIR}/SHA256SUMS" "$SUM_URL" || {
+    err "Falha ao baixar SHA256SUMS"
+    exit 1
+  }
+fi
 
 log "Baixando ${TAR_NAME}..."
 curl -fsSL --retry 2 --connect-timeout 10 --max-time 300 -o "${TMP_DIR}/${TAR_NAME}" "$TAR_URL" || {
@@ -478,95 +623,6 @@ wait_for_health() {
     fi
     sleep "$JKBOX_HEALTH_INTERVAL"
   done
-}
-
-should_sync_os() {
-  case "${JKBOX_SYNC_OS}" in
-    0|false|no|off) return 1 ;;
-    1|true|yes|on) return 0 ;;
-    *)
-      if [ "$NO_RESTART" -eq 1 ]; then
-        return 1
-      fi
-      if [ "$(id -u)" -eq 0 ]; then
-        return 0
-      fi
-      if [ "$JKBOX_SYSTEMD_DIR" != "/etc/systemd/system" ] || [ "$JKBOX_POLKIT_DIR" != "/etc/polkit-1/rules.d" ] || [ "$JKBOX_UDEV_DIR" != "/etc/udev/rules.d" ]; then
-        return 0
-      fi
-      return 1
-      ;;
-  esac
-}
-
-sync_file_if_changed() {
-  local src="$1"
-  local dst="$2"
-  local mode="$3"
-  if [ ! -f "$src" ]; then
-    return 1
-  fi
-  if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
-    return 1
-  fi
-  mkdir -p "$(dirname "$dst")"
-  cp "$src" "$dst"
-  chmod "$mode" "$dst"
-  return 0
-}
-
-sync_os_artifacts() {
-  local os_src="$1"
-  if [ ! -d "$os_src" ] || ! should_sync_os; then
-    return 0
-  fi
-
-  if ! printf '%s' "$JKBOX_USER" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$'; then
-    err "JKBOX_USER inválido para sincronização OS: ${JKBOX_USER}"
-    return 1
-  fi
-
-  local systemd_changed=0
-  local unit
-  for unit in jkbox.service jkbox-update.service jkbox-update.timer jkbox-buttons.service jkbox-usb-mount@.service jkbox-wifi-fallback.service; do
-    if sync_file_if_changed "${os_src}/systemd/${unit}" "${JKBOX_SYSTEMD_DIR}/${unit}" 0644; then
-      log "Unit systemd sincronizada: ${unit}"
-      systemd_changed=1
-    fi
-  done
-
-  if sync_file_if_changed "${os_src}/udev/99-jkbox-usb-music.rules" "${JKBOX_UDEV_DIR}/99-jkbox-usb-music.rules" 0644; then
-    log "Regra udev sincronizada: 99-jkbox-usb-music.rules"
-    if [ "$(id -u)" -eq 0 ] && command -v udevadm >/dev/null 2>&1; then
-      udevadm control --reload-rules >/dev/null 2>&1 || true
-    fi
-  fi
-
-  local polkit_src="${os_src}/polkit/50-jkbox-update.rules"
-  if [ -f "$polkit_src" ]; then
-    local polkit_tmp
-    polkit_tmp="$(mktemp)"
-    sed "s/subject\\.user === \"jkbox\"/subject.user === \"${JKBOX_USER}\"/" "$polkit_src" > "$polkit_tmp"
-    if sync_file_if_changed "$polkit_tmp" "${JKBOX_POLKIT_DIR}/50-jkbox-update.rules" 0644; then
-      log "Regra Polkit sincronizada: 50-jkbox-update.rules (usuário=${JKBOX_USER})"
-    fi
-    rm -f "$polkit_tmp"
-  fi
-
-  if sync_file_if_changed "${os_src}/jkbox-hostname.sh" "$JKBOX_HOSTNAME_BIN" 0755; then
-    log "Helper de hostname sincronizado: ${JKBOX_HOSTNAME_BIN}"
-  fi
-  if [ -d "$JKBOX_SUDOERS_DIR" ] && [ -w "$JKBOX_SUDOERS_DIR" ] && [ -f "$JKBOX_HOSTNAME_BIN" ]; then
-    local sudoers_tmp
-    sudoers_tmp="$(mktemp)"
-    printf '%s ALL=(root) NOPASSWD: %s *\n' "$JKBOX_USER" "$JKBOX_HOSTNAME_BIN" > "$sudoers_tmp"
-    sync_file_if_changed "$sudoers_tmp" "${JKBOX_SUDOERS_DIR}/jkbox-hostname" 0440 || true
-    rm -f "$sudoers_tmp"
-  fi
-
-  if [ "$systemd_changed" -eq 1 ]; then
-    "$JKBOX_SYSTEMCTL" daemon-reload || true
-  fi
 }
 
 rollback() {
