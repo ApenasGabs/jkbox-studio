@@ -34,6 +34,7 @@ Variáveis de ambiente suportadas:
   JKBOX_NODE              Binário Node.js (padrão: node)
   JKBOX_KEEP_RELEASES     Quantidade de releases mantidas após sucesso (padrão: 3)
   JKBOX_LOCK_FILE         Arquivo de lock contra execuções simultâneas
+  JKBOX_YTDLP_UPDATE_SCRIPT Script de atualização do yt-dlp (padrão: $JKBOX_CURRENT_LINK/os/jkbox-ytdlp-update.sh)
 EOF
 }
 
@@ -208,6 +209,21 @@ JKBOX_POLKIT_DIR="${JKBOX_POLKIT_DIR:-/etc/polkit-1/rules.d}"
 JKBOX_HOSTNAME_BIN="${JKBOX_HOSTNAME_BIN:-/usr/local/bin/jkbox-hostname}"
 JKBOX_SUDOERS_DIR="${JKBOX_SUDOERS_DIR:-/etc/sudoers.d}"
 JKBOX_SYNC_OS="${JKBOX_SYNC_OS:-auto}"
+
+# Refreshes yt-dlp on every run (timer every 6h), even when the app itself is already current (#92).
+update_ytdlp() {
+  local script="${JKBOX_YTDLP_UPDATE_SCRIPT:-${JKBOX_CURRENT_LINK}/os/jkbox-ytdlp-update.sh}"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    return 0
+  fi
+  # Only root may replace /usr/local/bin/yt-dlp; tests opt in through JKBOX_YTDLP_UPDATE_SCRIPT.
+  if [ "$(id -u)" -ne 0 ] && [ -z "${JKBOX_YTDLP_UPDATE_SCRIPT:-}" ]; then
+    return 0
+  fi
+  if [ -f "$script" ]; then
+    bash "$script" || true
+  fi
+}
 
 normalize_ver() {
   printf '%s' "${1#v}"
@@ -507,6 +523,7 @@ if [ "$FORCE" -eq 0 ] && [ -n "$INSTALLED_VER" ] && [ "$(normalize_ver "$INSTALL
   if [ "$DRY_RUN" -eq 0 ] && [ -d "${JKBOX_CURRENT_LINK}/os" ]; then
     sync_os_artifacts "${JKBOX_CURRENT_LINK}/os"
   fi
+  update_ytdlp
   log "Já atualizado (${LATEST_TAG})."
   exit 0
 fi
@@ -705,4 +722,5 @@ if [ "$JKBOX_KEEP_RELEASES" -gt 0 ] 2>/dev/null; then
   fi
 fi
 
+update_ytdlp
 log "Atualização para ${LATEST_TAG} concluída com sucesso."

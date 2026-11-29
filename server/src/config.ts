@@ -28,6 +28,8 @@ export interface Config {
   hostPinAuto: boolean;
   ytdlpPath: string;
   ytdlpExtraArgs: string[];
+  /** Netscape cookies.txt used by yt-dlp when present (uploaded by the Host to pass YouTube bot checks). */
+  ytdlpCookiesFile: string;
   mdnsHostname: string;
   mdnsEnabled: boolean;
   hostnameHelper: string;
@@ -105,6 +107,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     hostPinAuto: (env.HOST_PIN_AUTO ?? 'true').toLowerCase() !== 'false',
     ytdlpPath: env.YTDLP_PATH || 'yt-dlp',
     ytdlpExtraArgs: splitArgs(env.YTDLP_EXTRA_ARGS),
+    ytdlpCookiesFile: path.resolve(env.YTDLP_COOKIES_FILE || path.join(dataDir, 'youtube-cookies.txt')),
     mdnsHostname: (env.MDNS_HOSTNAME || 'jkbox').trim(),
     mdnsEnabled: (env.MDNS_ENABLED ?? 'true').toLowerCase() !== 'false',
     hostnameHelper: (env.JKBOX_HOSTNAME_HELPER ?? '').trim(),

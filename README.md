@@ -53,7 +53,8 @@ docker compose up --build -d
 | `DOWNLOAD_CONCURRENCY` | `2` | Downloads simultâneos. |
 | `HOST_PIN` | _(vazio)_ | PIN do **Controlador Principal (Host)**. Se definido, nunca é sobrescrito. Se vazio, um PIN de 4 dígitos é gerado e salvo automaticamente (visível/editável/desativável em `⚙︎ Host` na TV), e convidados via QR padrão (`/remote`) entram sempre em Modo Convidado. O QR exclusivo `/remote?pin=<PIN>` ativa o Controlador Principal no celular. |
 | `HOST_PIN_AUTO` | `true` | `false` desativa a geração automática do PIN quando `HOST_PIN` está vazio (comportamento legado: todos são Host). |
-| `YTDLP_AUTO_UPDATE` | `true` | Atualiza o `yt-dlp` ao iniciar o container. |
+| `YTDLP_AUTO_UPDATE` | `true` | Atualiza o `yt-dlp` ao iniciar o container (Docker). Na instalação nativa use `JKBOX_YTDLP_AUTO_UPDATE` (ver `os/README.md`). |
+| `YTDLP_COOKIES_FILE` | `${DATA_DIR}/youtube-cookies.txt` | `cookies.txt` (Netscape) usado automaticamente pelo `yt-dlp` quando existe. Envie pelo painel do Host em **Config → Acervo & Rede → YouTube (downloads)**. |
 | `YTDLP_EXTRA_ARGS` | _(vazio)_ | Argumentos extras para o `yt-dlp` (ex.: `--cookies /data/cookies.txt`). |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | _(vazio)_ | Credenciais do app Spotify (opcional). |
 | `SPOTIFY_REDIRECT_URI` | `${PUBLIC_URL}/api/spotify/callback` | Redirect URI cadastrada no Spotify. |
@@ -134,7 +135,7 @@ os/       auto-updater nativo atômico (jkbox-update.sh) e units systemd
 
 - Pensado para rede local/festa: convidados não fazem login. O `clientId` de cada celular é um identificador aleatório salvo no navegador. Use `HOST_PIN` para proteger as ações do host.
 - Faça download apenas de conteúdo que você tem direito de reproduzir.
-- Se o YouTube bloquear downloads, mantenha `YTDLP_AUTO_UPDATE=true` ou forneça cookies via `YTDLP_EXTRA_ARGS`.
+- Se o YouTube bloquear downloads ("Sign in to confirm you're not a bot"), mantenha o `yt-dlp` atualizado e envie um `cookies.txt` em **Config → Acervo & Rede → YouTube (downloads)**. Use uma conta secundária: os cookies dão acesso à conta logada. O botão **Testar YouTube agora** confirma se o bloqueio foi resolvido.
 
 ## Roadmap
 

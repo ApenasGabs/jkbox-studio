@@ -5,6 +5,7 @@ import { DiscoveryService } from './services/discovery.js';
 import { DownloadManager } from './services/downloads.js';
 import { Jukebox } from './services/jukebox.js';
 import { LyricsService } from './services/lyrics.js';
+import { MediaHealthService } from './services/mediaHealth.js';
 import { PlaylistRepository } from './services/playlists.js';
 import { QueueService } from './services/queue.js';
 import { SpotifyService, type FetchFn } from './services/spotify.js';
@@ -24,7 +25,9 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
   const settings = new Settings(db);
   const tracks = new TrackRepository(db);
   const playlists = new PlaylistRepository(db, tracks);
-  const media = overrides.media ?? new YtDlp(config.ytdlpPath, config.audioFormat, config.ytdlpExtraArgs);
+  const media =
+    overrides.media ??
+    new YtDlp(config.ytdlpPath, config.audioFormat, config.ytdlpExtraArgs, { cookiesFile: config.ytdlpCookiesFile });
   const spotify = new SpotifyService(config.spotify, settings, overrides.fetchFn);
   const lyrics = new LyricsService(db, config.musicDir, overrides.fetchFn, overrides.log, undefined, {
     concurrency: config.lyricsPrefetchConcurrency,
@@ -65,6 +68,7 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
     playlists,
   );
   jukebox.playlistImportMaxTracks = config.playlistImportMaxTracks;
+  jukebox.mediaHealth = new MediaHealthService(media, config.ytdlpCookiesFile, overrides.log ?? console.log);
   jukebox.lyricsPrefetchEnabled = config.lyricsPrefetch;
   jukebox.discovery = new DiscoveryService(
     tracks,

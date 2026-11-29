@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { AudioFormat } from '../config.js';
 import type { SearchResult } from '../types.js';
 import { YOUTUBE_ID_RE } from '../lib/validate.js';
+import { YtdlpError } from '../lib/ytdlpErrors.js';
 
 export interface DownloadResult {
   filePath: string;
@@ -32,6 +33,8 @@ export interface MediaProvider {
     onProgress: (fraction: number) => void,
   ): Promise<DownloadResult>;
   version(): Promise<string>;
+  /** Metadata-only probe against YouTube; rejects with a classified error when blocked. */
+  selfTest?(): Promise<void>;
 }
 
 interface YtThumbnail {
@@ -131,21 +134,55 @@ export function resolveTempDir(): string {
   }
 }
 
+/** Picks the most informative stderr line (the last `ERROR:` line, else the last non-empty line). */
+export function lastErrorLine(stderr: string): string {
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return [...lines].reverse().find((line) => line.startsWith('ERROR:')) ?? lines.at(-1) ?? '';
+}
+
 /** Defense in depth: never interpolate anything but a canonical video id into a yt-dlp URL. */
 function assertVideoId(videoId: string): void {
   if (!YOUTUBE_ID_RE.test(videoId)) throw new Error(`ID de vídeo do YouTube inválido: ${videoId.slice(0, 32)}`);
 }
 
+export interface YtDlpOptions {
+  /** Netscape cookies file passed via `--cookies` whenever it exists (checked on every call). */
+  cookiesFile?: string | null;
+}
+
+/** Stable, public, short video used to probe whether YouTube accepts this machine. */
+export const SELF_TEST_VIDEO_ID = 'jNQXAC9IVRw';
+
 export class YtDlp implements MediaProvider {
+  private readonly cookiesFile: string | null;
+
   constructor(
     private readonly bin: string,
     private readonly audioFormat: AudioFormat,
     private readonly extraArgs: string[] = [],
-  ) {}
+    options: YtDlpOptions = {},
+  ) {
+    this.cookiesFile = options.cookiesFile ?? null;
+  }
+
+  private cookieArgs(): string[] {
+    if (!this.cookiesFile || this.extraArgs.some((arg) => arg === '--cookies' || arg.startsWith('--cookies='))) {
+      return [];
+    }
+    return fs.existsSync(this.cookiesFile) ? ['--cookies', this.cookiesFile] : [];
+  }
 
   private baseArgs(): string[] {
     // yt-dlp needs a JavaScript runtime for YouTube; Node is always available in our image.
-    return ['--no-warnings', '--js-runtimes', 'node', ...this.extraArgs];
+    return ['--no-warnings', '--js-runtimes', 'node', ...this.cookieArgs(), ...this.extraArgs];
+  }
+
+  /** Probes YouTube with a metadata-only request; resolves on success, rejects with a classified YtdlpError. */
+  async selfTest(): Promise<void> {
+    await this.run(['--simulate', '--skip-download', '--no-playlist', '-q', `https://www.youtube.com/watch?v=${SELF_TEST_VIDEO_ID}`]);
   }
 
   private run(args: string[], onLine?: (line: string) => void): Promise<string> {
@@ -167,11 +204,11 @@ export class YtDlp implements MediaProvider {
       child.stderr.on('data', (chunk: string) => {
         stderr += chunk;
       });
-      child.on('error', (err) => reject(new Error(`Falha ao executar yt-dlp (${this.bin}): ${err.message}`)));
+      child.on('error', (err) => reject(new YtdlpError(`Falha ao executar yt-dlp (${this.bin}): ${err.message}`)));
       child.on('close', (code) => {
         if (buffer && onLine) onLine(buffer);
         if (code === 0) resolve(stdout);
-        else reject(new Error(stderr.trim().split('\n').pop() || `yt-dlp saiu com código ${code}`));
+        else reject(new YtdlpError(lastErrorLine(stderr) || `yt-dlp saiu com código ${code}`));
       });
     });
   }

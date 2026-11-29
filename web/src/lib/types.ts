@@ -382,6 +382,15 @@ export type KioskControl =
 
 export type SystemUpdateMode = 'kiosk-os' | 'docker' | 'dev';
 
+export type YoutubeHealth = 'ok' | 'bot_check' | 'outdated' | 'missing' | 'unavailable' | 'network' | 'unknown';
+
+/** `GET /api/system/media` — yt-dlp/YouTube diagnostics for the Host (#92). */
+export interface MediaStatus {
+  ytdlpVersion: string | null;
+  cookies: { present: boolean; updatedAt: number | null; sizeBytes: number | null };
+  youtube: { status: YoutubeHealth; message: string | null; checkedAt: number } | null;
+}
+
 export interface SystemUpdateStatus {
   supported: boolean;
   mode: SystemUpdateMode;

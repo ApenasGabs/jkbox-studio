@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfig, type Config } from '../src/config.js';
+import { YtdlpError } from '../src/lib/ytdlpErrors.js';
 import { createJukebox } from '../src/container.js';
 import type { FetchFn } from '../src/services/spotify.js';
 import type { ExtractedPlaylist, MediaProvider } from '../src/services/ytdlp.js';
@@ -73,6 +74,15 @@ export class FakeMedia implements MediaProvider {
   }
   async version() {
     return 'fake';
+  }
+
+  /** Raw yt-dlp stderr to fail `selfTest()` with (null = YouTube reachable). */
+  selfTestFailure: string | null = null;
+  selfTests = 0;
+
+  async selfTest(): Promise<void> {
+    this.selfTests += 1;
+    if (this.selfTestFailure) throw new YtdlpError(this.selfTestFailure);
   }
 }
 
