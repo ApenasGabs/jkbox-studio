@@ -541,6 +541,7 @@ export const createApp = ({
         requesterId: str(body.clientId),
         requesterName: str(body.name),
         enqueue: body.enqueue,
+        priority: body.priority,
       });
       res.status(outcome.created ? 201 : 200).json(outcome);
     } catch (err) {
@@ -630,7 +631,28 @@ export const createApp = ({
   });
 
   api.get('/downloads', (_req, res) => {
-    res.json({ downloads: tracks.listActiveDownloads() });
+    res.json({ downloads: jukebox.downloadQueue(), activeCount: downloads.activeCount });
+  });
+
+  api.patch('/downloads/:trackId/priority', requireHost, (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      if (body.retryFailed !== undefined && typeof body.retryFailed !== 'boolean') {
+        return void res.status(400).json({ error: 'retryFailed deve ser booleano' });
+      }
+      res.json(jukebox.setTrackDownloadPriority(str(req.params.trackId), body.priority, body.retryFailed ?? true));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.post('/playlists/:id/prioritize-downloads', requireHost, (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      res.json(jukebox.prioritizePlaylistDownloads(str(req.params.id).trim(), body.priority, body.retryFailed));
+    } catch (err) {
+      next(err);
+    }
   });
 
   api.post('/queue', (req, res, next) => {

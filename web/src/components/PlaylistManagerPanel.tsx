@@ -1,7 +1,9 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { formatTrackCount } from '../lib/catalog';
 import type { PlaylistSummary } from '../lib/types';
+import { PlaylistDownloadControls } from './PlaylistDownloadControls';
+import { type ImportPlaylistHandler, PlaylistImportForm } from './PlaylistImportForm';
 import { SourceBadge } from './SourceBadge';
 
 interface Props {
@@ -9,9 +11,34 @@ interface Props {
   onChanged: () => void;
   onToast: (message: string, error?: boolean) => void;
   onOpenPlaylistsTab?: () => void;
+  /** Enables the "Importar do YouTube/Spotify" form (library-only by default, #101). */
+  onImportPlaylist?: ImportPlaylistHandler;
+  /** Download queue signal: refreshes offline progress while downloads run. */
+  downloadQueueVersion?: number;
+  /** Light refresh of the playlist list only (no catalog reload); defaults to `onChanged`. */
+  onRefresh?: () => void;
 }
 
-export function PlaylistManagerPanel({ playlists, onChanged, onToast, onOpenPlaylistsTab }: Props) {
+export function PlaylistManagerPanel({
+  playlists,
+  onChanged,
+  onToast,
+  onOpenPlaylistsTab,
+  onImportPlaylist,
+  downloadQueueVersion = 0,
+  onRefresh,
+}: Props) {
+  const [importOpen, setImportOpen] = useState(false);
+  // Refresh "X/Y baixadas" while downloads progress (signal is throttled server-side; debounce bursts here).
+  const refresh = onRefresh ?? onChanged;
+  const onChangedRef = useRef(refresh);
+  onChangedRef.current = refresh;
+  const hasPending = playlists.some((pl) => (pl.pendingCount ?? 0) > 0);
+  useEffect(() => {
+    if (downloadQueueVersion === 0 || !hasPending) return;
+    const timer = setTimeout(() => onChangedRef.current(), 1500);
+    return () => clearTimeout(timer);
+  }, [downloadQueueVersion, hasPending]);
   const [newName, setNewName] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [creating, setCreating] = useState(false);
@@ -93,23 +120,38 @@ export function PlaylistManagerPanel({ playlists, onChanged, onToast, onOpenPlay
 
   return (
     <section className="glass flex flex-col gap-3 p-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h3 className="font-semibold">Playlists internas</h3>
           <p className="text-xs text-zinc-400">
             Agrupe músicas temáticas (Churrasco, Festa, Esquenta) para tocar na fila ou travar no Auto-DJ.
           </p>
         </div>
-        {onOpenPlaylistsTab && (
-          <button
-            type="button"
-            onClick={onOpenPlaylistsTab}
-            className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/20"
-          >
-            Explorar
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onImportPlaylist && (
+            <button
+              type="button"
+              aria-expanded={importOpen}
+              onClick={() => setImportOpen((v) => !v)}
+              className="min-h-11 rounded-lg bg-white/10 px-2.5 text-xs font-semibold text-zinc-200 hover:bg-white/20 sm:min-h-8"
+            >
+              {importOpen ? 'Fechar importação' : 'Importar links'}
+            </button>
+          )}
+          {onOpenPlaylistsTab && (
+            <button
+              type="button"
+              onClick={onOpenPlaylistsTab}
+              className="min-h-11 rounded-lg bg-white/10 px-2.5 text-xs font-semibold text-zinc-200 hover:bg-white/20 sm:min-h-8"
+            >
+              Explorar
+            </button>
+          )}
+        </div>
       </div>
+      {onImportPlaylist && importOpen && (
+        <PlaylistImportForm onImport={onImportPlaylist} onToast={onToast} onImported={onChanged} />
+      )}
 
       <form onSubmit={handleCreate} className="flex flex-col gap-2">
         <div className="flex gap-2">
@@ -193,10 +235,8 @@ export function PlaylistManagerPanel({ playlists, onChanged, onToast, onOpenPlay
             }
 
             return (
-              <li
-                key={pl.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2"
-              >
+              <li key={pl.id} className="flex flex-col gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <p className="truncate text-sm font-semibold text-white">{pl.name}</p>
@@ -251,6 +291,8 @@ export function PlaylistManagerPanel({ playlists, onChanged, onToast, onOpenPlay
                     </button>
                   </div>
                 )}
+              </div>
+              {pl.trackCount > 0 && <PlaylistDownloadControls playlist={pl} onChanged={refresh} onToast={onToast} />}
               </li>
             );
           })}

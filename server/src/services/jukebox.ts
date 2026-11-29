@@ -31,12 +31,15 @@ import type {
   SpotifyPlaybackState,
   Track,
   TrackSource,
+  DownloadPriority,
+  DownloadQueueEntry,
+  PlaylistDownloadPriority,
 } from '../types.js';
 import { isCanonicalCategory, type AutocategorizeSummary, type ClassifierService } from './classifier.js';
 import { normalizeTrackDedupeKey, type DiscoveryService } from './discovery.js';
 import type { MediaHealthService } from './mediaHealth.js';
 import { YtdlpError } from '../lib/ytdlpErrors.js';
-import type { DownloadManager } from './downloads.js';
+import { isDownloadPriority, type DownloadManager } from './downloads.js';
 import type { LyricsPrefetchSummary, LyricsService } from './lyrics.js';
 import { PlaylistError, type PlaylistRepository } from './playlists.js';
 import { QueueError, type QueueService } from './queue.js';
@@ -78,6 +81,17 @@ export interface JukeboxEvents {
 
 const MAX_BATCH = 50;
 const MAX_ENQUEUE_ON_IMPORT = 50;
+/** Queue entries right after now-playing that always download at `urgent`, even Smart Shuffle picks. */
+const URGENT_LOOKAHEAD = 3;
+const PLAYLIST_PRIORITIES: readonly PlaylistDownloadPriority[] = ['high', 'normal', 'low'];
+
+function parsePlaylistPriority(raw: unknown, fallback: PlaylistDownloadPriority): PlaylistDownloadPriority {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw === 'string' && (PLAYLIST_PRIORITIES as readonly string[]).includes(raw)) {
+    return raw as PlaylistDownloadPriority;
+  }
+  throw new PlaylistError('priority deve ser "high", "normal" ou "low"', 400);
+}
 const DEFAULT_PLAYLIST_IMPORT_MAX_TRACKS = 500;
 const DEFAULT_SPOTIFY_POLL_MS = 2500;
 const SPOTIFY_START_GRACE_MS = 5000;
@@ -212,7 +226,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       const latest = this.tracks.get(entry.trackId);
       if (latest && !this.tracks.isCached(latest)) {
         try {
-          this.downloads.ensure(latest.id);
+          this.downloads.ensure(latest.id, 'normal');
         } catch (err) {
           this.log(`[downloads] falha ao baixar faixa finalizada (${latest.title}): ${errorMessage(err)}`);
         }
@@ -222,6 +236,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
     });
     queue.on('change', () => {
+      this.scheduleUrgentPromotion();
       if (this._smartShuffleEnabled) {
         void this.maybeReplenishSmartShuffle();
       }
@@ -1585,6 +1600,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     requesterId?: string;
     requesterName?: string;
     enqueue?: unknown;
+    priority?: unknown;
   }): Promise<PlaylistImportResult> {
     if (!this.playlists) throw new PlaylistError('Serviço de playlists indisponível', 500);
     if (typeof input.url !== 'string' || !input.url.trim()) {
@@ -1594,6 +1610,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       throw new PlaylistError('enqueue deve ser booleano', 400);
     }
     const shouldEnqueue = input.enqueue ?? true;
+    const downloadPriority = parsePlaylistPriority(input.priority, 'normal');
 
     const parsed = parseInput(input.url);
     if (
@@ -1685,13 +1702,15 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     let queued = 0;
 
     for (const track of persistedTracks) {
-      const cached = this.downloads.ensure(track.id);
+      // Tracks going into the active queue are `urgent`; the rest only fill the library.
+      const goesToQueue = shouldEnqueue && queued < MAX_ENQUEUE_ON_IMPORT;
+      const cached = this.downloads.ensure(track.id, goesToQueue ? 'urgent' : downloadPriority);
       if (cached) {
         alreadyCached += 1;
         this.prefetchLyricsInBackground(track);
       } else downloading += 1;
 
-      if (shouldEnqueue && queued < MAX_ENQUEUE_ON_IMPORT) {
+      if (goesToQueue) {
         const outcome = this.queue.enqueue(track.id, requesterId, requesterName);
         if (outcome.duplicate) skipped += 1;
         else queued += 1;
@@ -1709,6 +1728,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       queued,
       downloading,
       skipped,
+      downloadPriority,
       truncated,
       totalRemote,
       tracks: detail.items.map((item) => ({
@@ -1717,6 +1737,118 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         addedAt: item.addedAt,
       })),
     };
+  }
+
+  private urgentPromotionPending = false;
+
+  /** Coalesces queue changes, then promotes what is about to play to `urgent` downloads. */
+  private scheduleUrgentPromotion(): void {
+    if (this.urgentPromotionPending) return;
+    this.urgentPromotionPending = true;
+    setImmediate(() => {
+      this.urgentPromotionPending = false;
+      this.promoteActiveQueueDownloads();
+    });
+  }
+
+  /**
+   * Guarantees library/playlist downloads never delay the party: now-playing, the next few entries
+   * and every guest/host request in the active queue are lifted to `urgent` if still pending.
+   * Smart Shuffle picks further down the queue keep their `low` prefetch level.
+   */
+  promoteActiveQueueDownloads(): number {
+    const state = this.queue.state();
+    let promoted = 0;
+    const lift = (trackId: string) => {
+      if (this.downloads.promote(trackId, 'urgent')) promoted += 1;
+    };
+    if (state.nowPlaying) lift(state.nowPlaying.item.trackId);
+    state.queue.forEach((entry, index) => {
+      if (index < URGENT_LOOKAHEAD || entry.requesterId !== SMART_SHUFFLE_REQUESTER_ID) lift(entry.trackId);
+    });
+    return promoted;
+  }
+
+  /** Audio download queue in real execution order, plus recent failures, labeled by playlist. */
+  downloadQueue(): DownloadQueueEntry[] {
+    const slots = this.downloads.snapshot();
+    const failed = this.tracks.listFailedDownloads(50);
+    const trackIds = [...slots.map((s) => s.trackId), ...failed.map((t) => t.id)];
+    const membership = this.playlists?.membership(trackIds) ?? new Map<string, { id: string; name: string }[]>();
+    const toEntry = (track: Track, priority: DownloadPriority, queuePosition: number | null): DownloadQueueEntry => {
+      const lists = membership.get(track.id) ?? [];
+      return {
+        trackId: track.id,
+        title: track.title,
+        artist: track.artist,
+        thumbnail: track.thumbnail,
+        status: track.status,
+        progress: track.progress,
+        error: track.error,
+        priority,
+        queuePosition,
+        playlistIds: lists.map((p) => p.id),
+        playlistNames: lists.map((p) => p.name),
+      };
+    };
+    const entries: DownloadQueueEntry[] = [];
+    for (const slot of slots) {
+      const track = this.tracks.get(slot.trackId);
+      if (track) entries.push(toEntry(track, slot.priority, slot.queuePosition));
+    }
+    for (const track of failed) {
+      if (slots.some((s) => s.trackId === track.id)) continue;
+      entries.push(toEntry(track, this.tracks.getDownloadPriority(track.id) ?? 'normal', null));
+    }
+    return entries;
+  }
+
+  /** Changes the download level of one track (Host). `urgent` lets the Host jump the line. */
+  setTrackDownloadPriority(trackId: string, rawPriority: unknown, retryFailed = true) {
+    if (!isDownloadPriority(rawPriority)) {
+      throw new QueueError('priority deve ser "urgent", "high", "normal" ou "low"', 400);
+    }
+    const track = this.tracks.get(trackId);
+    if (!track) throw new QueueError('Faixa não encontrada', 404);
+    const result = this.downloads.setPriority(trackId, rawPriority, { retryFailed });
+    if (result === 'retried' || result === 'ready') this.queue.emit('change');
+    return { trackId, priority: rawPriority, result };
+  }
+
+  /** Changes the download level of every pending (and optionally failed) track of a playlist (Host). */
+  prioritizePlaylistDownloads(playlistId: string, rawPriority: unknown, retryFailed: unknown) {
+    if (!this.playlists) throw new PlaylistError('Serviço de playlists indisponível', 500);
+    if (rawPriority === undefined || rawPriority === null) {
+      throw new PlaylistError('Informe a prioridade: "high", "normal" ou "low"', 400);
+    }
+    const priority = parsePlaylistPriority(rawPriority, 'normal');
+    if (retryFailed !== undefined && typeof retryFailed !== 'boolean') {
+      throw new PlaylistError('retryFailed deve ser booleano', 400);
+    }
+    const summary = this.playlists.get(playlistId);
+    if (!summary) throw new PlaylistError('Playlist não encontrada', 404);
+
+    const activeQueueIds = new Set(this.queue.state().queue.map((entry) => entry.trackId));
+    const nowPlayingId = this.queue.state().nowPlaying?.item.trackId;
+    if (nowPlayingId) activeQueueIds.add(nowPlayingId);
+
+    let updated = 0;
+    let retried = 0;
+    let keptUrgent = 0;
+    for (const trackId of this.playlists.getTrackIds(summary.id)) {
+      const track = this.tracks.get(trackId);
+      if (!track || track.status === 'ready') continue;
+      // Never demote what the party is about to hear.
+      if (activeQueueIds.has(trackId) && this.downloads.priorityOf(trackId) === 'urgent') {
+        keptUrgent += 1;
+        continue;
+      }
+      const result = this.downloads.setPriority(trackId, priority, { retryFailed: retryFailed === true });
+      if (result === 'retried') retried += 1;
+      else if (result === 'moved' || result === 'unchanged' || result === 'active') updated += 1;
+    }
+    if (retried > 0) this.queue.emit('change');
+    return { playlist: this.playlists.get(summary.id)!, priority, updated, retried, keptUrgent };
   }
 
   /** Mirrors a batch of newly enqueued playlist tracks to Spotify without concurrent bursts. */

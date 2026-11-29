@@ -70,6 +70,26 @@ export type AutoDjMode = 'vibe' | 'category' | 'playlist' | 'random';
 
 export type PlaylistSource = 'youtube' | 'spotify';
 
+/** Download scheduler levels, most urgent first (#101). */
+export type DownloadPriority = 'urgent' | 'high' | 'normal' | 'low';
+/** Levels selectable for a whole playlist (`urgent` is reserved for the active queue). */
+export type PlaylistDownloadPriority = Exclude<DownloadPriority, 'urgent'>;
+
+export interface DownloadQueueEntry {
+  trackId: string;
+  title: string;
+  artist: string;
+  thumbnail: string | null;
+  status: TrackStatus;
+  progress: number;
+  error: string | null;
+  priority: DownloadPriority;
+  /** 0 = downloading now; 1..n = pending order; null = failed. */
+  queuePosition: number | null;
+  playlistIds: string[];
+  playlistNames: string[];
+}
+
 export interface PlaylistSummary {
   id: string;
   name: string;
@@ -78,6 +98,11 @@ export interface PlaylistSummary {
   sourceId?: string | null;
   thumbnail?: string | null;
   trackCount: number;
+  readyCount?: number;
+  pendingCount?: number;
+  errorCount?: number;
+  /** Most common level among the playlist's pending/failed downloads (`urgent` excluded). */
+  downloadPriority?: PlaylistDownloadPriority | null;
   cover: string | null;
   createdAt: number;
   updatedAt: number;
@@ -101,6 +126,7 @@ export interface PlaylistImportResult {
   queued: number;
   downloading: number;
   skipped: number;
+  downloadPriority?: PlaylistDownloadPriority;
   truncated?: boolean;
   totalRemote?: number;
   tracks: PlaylistTrackResult[];
@@ -352,6 +378,7 @@ export type ServerMessage =
   | { type: 'kiosk_settings'; kioskSettings: KioskSettings }
   | { type: 'progress'; positionSec: number; paused: boolean }
   | { type: 'download'; trackId: string; status: TrackStatus; progress: number; error: string | null }
+  | { type: 'download_queue'; activeCount: number }
   | { type: 'lyrics_offset'; trackId: string; offsetMs: number }
   | { type: 'reaction'; emoji: ReactionEmoji; senderName?: string }
   | { type: 'notice'; message: string; error?: boolean }

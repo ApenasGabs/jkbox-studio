@@ -1,27 +1,30 @@
+import { useState } from 'react';
 import {
   type DetectedPlaylistLink,
   formatPlaylistImportSummary,
   type PlaylistImportErrorInfo,
 } from '../lib/playlistImport';
-import type { PlaylistImportResult, PlaylistSummary } from '../lib/types';
+import type { PlaylistDownloadPriority, PlaylistImportResult, PlaylistSummary } from '../lib/types';
 import { Cover } from './Cover';
+import { DownloadPriorityPicker } from './DownloadPriorityPicker';
 import { SourceBadge } from './SourceBadge';
 
 interface DetectedCardProps {
   detected: DetectedPlaylistLink;
   importing: boolean;
-  onImport: () => void;
+  onImport: (options: { enqueue: boolean; priority: PlaylistDownloadPriority }) => void;
 }
 
 export function PlaylistImportDetectedCard({ detected, importing, onImport }: DetectedCardProps) {
+  const [priority, setPriority] = useState<PlaylistDownloadPriority>('normal');
   const platformName = detected.source === 'youtube' ? 'YouTube' : 'Spotify';
   const isAlbum = detected.kind === 'album';
   return (
     <div
       data-testid="playlist-import-detected"
-      className="glass flex flex-col gap-2.5 border border-accent/35 bg-accent/10 p-3 sm:flex-row sm:items-center sm:justify-between"
+      className="glass flex flex-col gap-3 border border-accent/35 bg-accent/10 p-3"
     >
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <SourceBadge source={detected.source} />
           <p className="text-sm font-semibold text-white">
@@ -29,17 +32,34 @@ export function PlaylistImportDetectedCard({ detected, importing, onImport }: De
           </p>
         </div>
         <p className="mt-0.5 text-xs text-zinc-300">
-          Salva no catálogo para tocar depois, baixa as faixas em segundo plano e adiciona à fila.
+          Salve no acervo para tocar depois (as faixas baixam em segundo plano) ou adicione direto à fila.
         </p>
       </div>
-      <button
-        type="button"
+      <DownloadPriorityPicker
+        value={priority}
+        onChange={setPriority}
         disabled={importing}
-        onClick={onImport}
-        className="shrink-0 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white shadow transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60 sm:text-sm"
-      >
-        {importing ? 'Importando…' : isAlbum ? 'Importar Álbum' : 'Importar Playlist'}
-      </button>
+        caption="Download:"
+        label="Prioridade de download da playlist detectada"
+      />
+      <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+        <button
+          type="button"
+          disabled={importing}
+          onClick={() => onImport({ enqueue: true, priority })}
+          className="min-h-11 rounded-xl border border-white/15 bg-white/10 px-4 text-xs font-semibold text-white transition hover:bg-white/20 disabled:cursor-wait disabled:opacity-60 sm:text-sm"
+        >
+          Importar e adicionar à fila
+        </button>
+        <button
+          type="button"
+          disabled={importing}
+          onClick={() => onImport({ enqueue: false, priority })}
+          className="min-h-11 rounded-xl bg-accent px-4 text-xs font-semibold text-white shadow transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60 sm:text-sm"
+        >
+          {importing ? 'Importando…' : 'Salvar só no acervo'}
+        </button>
+      </div>
     </div>
   );
 }

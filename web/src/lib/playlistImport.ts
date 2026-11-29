@@ -1,5 +1,42 @@
 import { ApiError } from './api';
-import type { PlaylistImportResult, PlaylistSource } from './types';
+import type { DownloadPriority, PlaylistImportResult, PlaylistSource, PlaylistSummary } from './types';
+
+export const DOWNLOAD_PRIORITY_LABEL: Record<DownloadPriority, string> = {
+  urgent: 'Urgente',
+  high: 'Alta',
+  normal: 'Normal',
+  low: 'Baixa',
+};
+
+/** Splits pasted text into unique, detected playlist/album links (one per line, or separated by spaces/commas). */
+export function parsePlaylistLinks(raw: string): { links: DetectedPlaylistLink[]; invalid: string[] } {
+  const links: DetectedPlaylistLink[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<string>();
+  for (const token of raw.split(/[\s,]+/)) {
+    const value = token.trim();
+    if (!value) continue;
+    const detected = detectPlaylistLink(value);
+    if (!detected) {
+      invalid.push(value);
+      continue;
+    }
+    const key = `${detected.source}:${detected.kind ?? 'playlist'}:${detected.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    links.push(detected);
+  }
+  return { links, invalid };
+}
+
+/** Offline progress of a playlist, e.g. "18/45 baixadas · 27 na fila", or null when unknown. */
+export function formatPlaylistOfflineProgress(playlist: PlaylistSummary): string | null {
+  if (playlist.readyCount === undefined) return null;
+  const parts = [`${playlist.readyCount}/${playlist.trackCount} baixadas`];
+  if (playlist.pendingCount) parts.push(`${playlist.pendingCount} na fila`);
+  if (playlist.errorCount) parts.push(`${playlist.errorCount} com erro`);
+  return parts.join(' · ');
+}
 
 export interface DetectedPlaylistLink {
   source: PlaylistSource;
@@ -83,6 +120,11 @@ export function formatPlaylistImportSummary(result: PlaylistImportResult): Playl
   }
   if (result.queued > 0) {
     parts.push(`${result.queued} na fila`);
+  } else {
+    parts.push('só no acervo');
+  }
+  if (result.downloadPriority && result.downloading > 0) {
+    parts.push(`prioridade ${DOWNLOAD_PRIORITY_LABEL[result.downloadPriority].toLowerCase()}`);
   }
   if (result.skipped > 0) {
     parts.push(`${result.skipped} ignorada${result.skipped === 1 ? '' : 's'}/duplicada${result.skipped === 1 ? '' : 's'}`);
