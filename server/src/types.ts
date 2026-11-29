@@ -159,6 +159,9 @@ export interface QueueItem {
   status: QueueStatus;
   votes: number;
   voters: string[];
+  pinnedByHost: boolean;
+  hostOrder?: number | null;
+  boostChance: number;
 }
 
 export interface QueueEntryView extends QueueItem {

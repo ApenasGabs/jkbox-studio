@@ -139,7 +139,7 @@ export interface CatalogArtistDetail extends CatalogArtist {
 export const REACTION_EMOJIS = ['🔥', '👏', '❤️', '🎤', '🎉'] as const;
 export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];
 
-export interface QueueEntry {
+export interface QueueItem {
   id: number;
   trackId: string;
   requesterId: string;
@@ -148,6 +148,12 @@ export interface QueueEntry {
   finishedAt?: number | null;
   votes: number;
   voters: string[];
+  pinnedByHost: boolean;
+  hostOrder?: number | null;
+  boostChance: number;
+}
+
+export interface QueueEntry extends QueueItem {
   track: Track;
 }
 

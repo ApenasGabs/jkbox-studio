@@ -47,6 +47,8 @@ export interface EnqueueRequest {
   requesterName: string;
   /** Mirror the song into the shared Spotify playlist (false when it was imported from there). */
   syncSpotify?: boolean;
+  /** Place the track at #1 of the Host sovereign block (requires Host authentication at the API boundary). */
+  playNext?: boolean;
 }
 
 export interface JukeboxEvents {
@@ -1039,7 +1041,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     return best?.sourceId ?? null;
   }
 
-  enqueue({ result: input, requesterId, requesterName, syncSpotify = true }: EnqueueRequest) {
+  enqueue({ result: input, requesterId, requesterName, syncSpotify = true, playNext = false }: EnqueueRequest) {
     const result = sanitizeResult(input);
     if (!result) throw new QueueError('Faixa inválida');
     if (!requesterId) throw new QueueError('clientId obrigatório');
@@ -1051,7 +1053,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     }
     const cached = this.downloads.ensure(track.id);
     void this.classifyTrackInBackground(track.id);
-    const outcome = this.queue.enqueue(track.id, requesterId, requesterName);
+    const outcome = this.queue.enqueue(track.id, requesterId, requesterName, { playNext });
     if (!outcome.duplicate && syncSpotify) void this.syncToSpotify(this.tracks.get(track.id)!);
     return { ...outcome, cached };
   }

@@ -1,6 +1,7 @@
 import { getClientId } from '../lib/api';
 import { computeQueueEtas, formatEta } from '../lib/eta';
 import { formatTime } from '../lib/format';
+import { moveQueueItem, type QueueListDragProps } from '../lib/queueReorder';
 import type { QueueEntry } from '../lib/types';
 import type { DownloadInfo } from '../lib/useJukebox';
 import { Cover } from './Cover';
@@ -21,6 +22,12 @@ interface Props {
   onClearFailed?: () => void | Promise<unknown>;
   batchRetryBusy?: boolean;
   batchClearBusy?: boolean;
+  canReorder?: boolean;
+  reorderBusy?: boolean;
+  onPlayNext?: (entry: QueueEntry) => void | Promise<unknown>;
+  onReorder?: (orderedIds: number[]) => void | Promise<unknown>;
+  onMoveItem?: (entry: QueueEntry, toIndex: number) => void | Promise<unknown>;
+  drag?: QueueListDragProps;
   compact?: boolean;
 }
 
@@ -80,18 +87,36 @@ export function QueueList({
   onClearFailed,
   batchRetryBusy = false,
   batchClearBusy = false,
+  canReorder = false,
+  reorderBusy = false,
+  onPlayNext,
+  onReorder,
+  onMoveItem,
+  drag,
   compact,
 }: Props) {
   const me = readSafeClientId(clientId);
   if (queue.length === 0) {
     return <p className="py-6 text-center text-sm text-zinc-500">A fila está vazia. Peça uma música! 🎤</p>;
   }
-  const etas = currentRemainingSec !== undefined ? computeQueueEtas(queue, currentRemainingSec) : null;
-  const failedCount = queue.reduce(
+
+  const activeDrag = drag?.dragState ?? null;
+  const displayQueue = activeDrag
+    ? (() => {
+        const currentIdx = queue.findIndex((item) => item.id === activeDrag.draggingId);
+        const fromIdx = currentIdx >= 0 ? currentIdx : activeDrag.fromIndex;
+        return moveQueueItem(queue, fromIdx, activeDrag.overIndex);
+      })()
+    : queue;
+
+  const etas = currentRemainingSec !== undefined ? computeQueueEtas(displayQueue, currentRemainingSec) : null;
+  const failedCount = displayQueue.reduce(
     (count, entry) => ((downloads[entry.trackId]?.status ?? entry.track.status) === 'error' ? count + 1 : count),
     0,
   );
   const showBatchActions = canManageFailed && failedCount > 0 && Boolean(onRetryAllFailed || onClearFailed);
+  const hasPositionHandlers = Boolean(onMoveItem || onReorder);
+  const hasPlayNextHandler = Boolean(onPlayNext || onMoveItem || onReorder);
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -128,12 +153,14 @@ export function QueueList({
         </div>
       )}
       <ol className="flex flex-col gap-2">
-        {queue.map((entry, index) => {
+        {displayQueue.map((entry, index) => {
           const voted = entry.voters.includes(me);
           const failed = (downloads[entry.trackId]?.status ?? entry.track.status) === 'error';
           const retrying = Boolean(retryingTrackIds?.[entry.trackId]);
           const allowRetry = failed && Boolean(onRetry) && (canRetry?.(entry) ?? true);
           const etaLabel = etas ? formatEta(etas[index]) : null;
+          const isDragging = activeDrag?.draggingId === entry.id;
+          const showBoostBadge = !entry.pinnedByHost && entry.boostChance > 0 && index > 0;
           const retryControl = allowRetry ? (
             <button
               type="button"
@@ -146,32 +173,163 @@ export function QueueList({
             </button>
           ) : null;
 
+          const itemCardClasses = canReorder
+            ? `flex flex-col gap-2 rounded-xl p-2.5 transition ${
+                compact ? '' : 'sm:flex-row sm:items-center sm:gap-3 sm:p-2'
+              } ${
+                isDragging
+                  ? 'z-10 bg-accent/20 ring-2 ring-accent shadow-lg shadow-black/40'
+                  : entry.pinnedByHost
+                    ? 'border border-amber-300/20 bg-white/[0.07]'
+                    : 'bg-white/5'
+              }`
+            : `flex items-center gap-2.5 rounded-xl p-2 sm:gap-3 ${
+                entry.pinnedByHost ? 'border border-amber-300/20 bg-white/[0.07]' : 'bg-white/5'
+              }`;
+
           return (
-            <li key={entry.id} className="flex items-center gap-2.5 rounded-xl bg-white/5 p-2 sm:gap-3">
-              <span className="w-5 shrink-0 text-center text-sm text-zinc-500">{index + 1}</span>
-              <Cover
-                src={entry.track.thumbnail}
-                alt={entry.track.title}
-                className={`${compact ? 'h-10 w-10' : 'h-11 w-11 sm:h-12 sm:w-12'} shrink-0 rounded-lg`}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <p className="min-w-0 flex-1 truncate font-medium">{entry.track.title}</p>
-                  {etaLabel && (
-                    <span
-                      className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-300"
-                      title="Tempo estimado de espera"
-                    >
-                      {etaLabel}
-                    </span>
+            <li
+              key={entry.id}
+              ref={drag?.onRegisterSlot ? (el) => drag.onRegisterSlot!(index, el) : undefined}
+              data-dragging={isDragging ? 'true' : undefined}
+              className={itemCardClasses}
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+                {canReorder && (
+                  <button
+                    type="button"
+                    data-testid={`queue-drag-handle-${entry.id}`}
+                    disabled={displayQueue.length <= 1 || reorderBusy}
+                    aria-label={`Arrastar ${entry.track.title} para reordenar`}
+                    title="Segure e arraste para reordenar"
+                    style={{ touchAction: 'none' }}
+                    onPointerDown={(e) => drag?.onDragHandlePointerDown?.(entry, index, e)}
+                    onPointerMove={(e) => drag?.onDragHandlePointerMove?.(e)}
+                    onPointerUp={(e) => drag?.onDragHandlePointerUp?.(e)}
+                    onPointerCancel={(e) => drag?.onDragHandlePointerCancel?.(e)}
+                    className={`flex h-9 w-7 shrink-0 touch-none select-none items-center justify-center rounded-lg text-base leading-none transition disabled:cursor-not-allowed disabled:opacity-35 ${
+                      isDragging
+                        ? 'cursor-grabbing bg-accent text-white'
+                        : 'cursor-grab bg-white/5 text-zinc-400 hover:bg-white/15 hover:text-white active:cursor-grabbing'
+                    }`}
+                  >
+                    ⠿
+                  </button>
+                )}
+                <span className="w-5 shrink-0 text-center text-sm tabular-nums text-zinc-500">{index + 1}</span>
+                <Cover
+                  src={entry.track.thumbnail}
+                  alt={entry.track.title}
+                  className={`${compact ? 'h-10 w-10' : 'h-11 w-11 sm:h-12 sm:w-12'} shrink-0 rounded-lg`}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <p className="min-w-0 flex-1 truncate font-medium">{entry.track.title}</p>
+                    {etaLabel && (
+                      <span
+                        className="shrink-0 whitespace-nowrap rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-300"
+                        title="Tempo estimado de espera"
+                      >
+                        {etaLabel}
+                      </span>
+                    )}
+                  </div>
+                  <p className="truncate text-xs text-zinc-400">
+                    {entry.track.artist || '—'} · {formatTime(entry.track.durationSec)} · pedido por {entry.requesterName}
+                  </p>
+                  {(entry.pinnedByHost || showBoostBadge || isDragging) && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      {entry.pinnedByHost && (
+                        <span
+                          data-testid="queue-badge-pinned"
+                          title="Fixada pelo Host — prioridade soberana no topo da fila"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200"
+                        >
+                          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3 w-3 text-amber-300">
+                            <path d="M2.2 4.6a.6.6 0 0 1 1-.2l2.3 2.5 2-3.5a.6.6 0 0 1 1 0l2 3.5 2.3-2.5a.6.6 0 0 1 1 .2l-.9 6.6a1 1 0 0 1-1 .8H4.1a1 1 0 0 1-1-.8l-.9-6.6Zm1.4 8.1h8.8a.6.6 0 0 1 0 1.2H3.6a.6.6 0 0 1 0-1.2Z" />
+                          </svg>
+                          Fixada
+                        </span>
+                      )}
+                      {showBoostBadge && (
+                        <span
+                          data-testid="queue-badge-boost"
+                          title={`${entry.boostChance}% de chance de furar a fila para tocar a seguir`}
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-orange-400/35 bg-orange-500/15 px-2 py-0.5 text-[11px] font-semibold text-orange-200"
+                        >
+                          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3 w-3 text-orange-300">
+                            <path d="M8.6 1.6c.3-.2.7 0 .7.4-.1 1.6.6 2.5 1.5 3.4 1.2 1.2 2.2 2.5 2.2 4.4A5 5 0 0 1 8 14.8a5 5 0 0 1-5-5c0-1.7.8-3.2 2.1-4.3.3-.2.7 0 .7.3 0 .8.3 1.4.8 1.7-.1-1.9 1-4.1 2-5.9Z" />
+                          </svg>
+                          {entry.boostChance}%
+                        </span>
+                      )}
+                      {isDragging && (
+                        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-accent/30 px-2 py-0.5 text-[11px] font-semibold text-purple-100">
+                          Soltar em #{index + 1}
+                        </span>
+                      )}
+                    </div>
                   )}
+                  <DownloadStatus entry={entry} live={downloads[entry.trackId]} retryControl={retryControl} />
                 </div>
-                <p className="truncate text-xs text-zinc-400">
-                  {entry.track.artist || '—'} · {formatTime(entry.track.durationSec)} · pedido por {entry.requesterName}
-                </p>
-                <DownloadStatus entry={entry} live={downloads[entry.trackId]} retryControl={retryControl} />
               </div>
-              <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+              <div
+                className={
+                  canReorder
+                    ? `flex shrink-0 flex-wrap items-center justify-end gap-1 border-t border-white/10 pt-1.5 ${
+                        compact ? '' : 'sm:border-t-0 sm:pt-0 sm:gap-1.5'
+                      }`
+                    : 'flex shrink-0 items-center gap-1 sm:gap-2'
+                }
+              >
+                {canReorder && index > 0 && hasPlayNextHandler && (
+                  <button
+                    type="button"
+                    disabled={reorderBusy}
+                    onClick={() => {
+                      if (onPlayNext) void onPlayNext(entry);
+                      else if (onMoveItem) void onMoveItem(entry, 0);
+                      else if (onReorder) void onReorder(moveQueueItem(displayQueue, index, 0).map((x) => x.id));
+                    }}
+                    title="Tocar a seguir"
+                    aria-label={`Tocar a seguir ${entry.track.title}`}
+                    className="inline-flex h-8 min-w-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-amber-300/30 bg-amber-400/15 px-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">
+                      <path d="M2.5 3.4a.6.6 0 0 1 .9-.5l6.4 4.6a.6.6 0 0 1 0 1l-6.4 4.6a.6.6 0 0 1-.9-.5V3.4Zm9.5-.2a.7.7 0 0 1 .7.7v8.2a.7.7 0 1 1-1.4 0V3.9a.7.7 0 0 1 .7-.7Z" />
+                    </svg>
+                  </button>
+                )}
+                {canReorder && hasPositionHandlers && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={index === 0 || reorderBusy}
+                      onClick={() => {
+                        if (onMoveItem) void onMoveItem(entry, index - 1);
+                        else if (onReorder) void onReorder(moveQueueItem(displayQueue, index, index - 1).map((x) => x.id));
+                      }}
+                      title="Mover para cima"
+                      aria-label={`Mover ${entry.track.title} para cima`}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-bold text-zinc-200 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      disabled={index >= displayQueue.length - 1 || reorderBusy}
+                      onClick={() => {
+                        if (onMoveItem) void onMoveItem(entry, index + 1);
+                        else if (onReorder) void onReorder(moveQueueItem(displayQueue, index, index + 1).map((x) => x.id));
+                      }}
+                      title="Mover para baixo"
+                      aria-label={`Mover ${entry.track.title} para baixo`}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-bold text-zinc-200 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      ↓
+                    </button>
+                  </>
+                )}
                 {onVote ? (
                   <button
                     type="button"
