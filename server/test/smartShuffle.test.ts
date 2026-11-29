@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { createApp } from '../src/app.js';
 import { createJukebox } from '../src/container.js';
-import { orderQueue } from '../src/lib/fairQueue.js';
+import { orderQueue, pickNextPlayableWithBoost } from '../src/lib/fairQueue.js';
 import {
   MAX_PENDING_UNVOTED_SMART_SHUFFLE,
   SMART_SHUFFLE_REQUESTER_ID,
@@ -195,12 +195,13 @@ describe('smartShuffle pure helpers & fairQueue interleaving', () => {
     ]);
     expect(withVotes.map((i) => i.id)).toEqual([1, 2, 3, 5, 4]);
 
-    // Adopted smart-shuffle item (votes > 0) participates in normal vote ordering
+    // Adopted smart-shuffle item (votes > 0) stays in regular round-robin + participates in Vote Boost (55% at 2 votes)
     const adopted = orderQueue([
       mk(1, 'guest-1', 10, 0),
       mk(2, SMART_SHUFFLE_REQUESTER_ID, 20, 2),
     ]);
-    expect(adopted.map((i) => i.id)).toEqual([2, 1]);
+    expect(adopted.map((i) => i.id)).toEqual([1, 2]);
+    expect(pickNextPlayableWithBoost(adopted, () => 0.25)?.id).toBe(2);
 
     // Advances to #1 once 2 consecutive non-smart songs have already started/played
     const afterTwoHumanSongs = orderQueue(
