@@ -1,12 +1,28 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { classifyYtdlpError, ytdlpErrorMessage, YtdlpError, type YtdlpErrorKind } from '../lib/ytdlpErrors.js';
-import type { MediaProvider } from './ytdlp.js';
+import { inspectKioskYoutubeSession, type KioskYoutubeSessionInfo, type MediaProvider } from './ytdlp.js';
+
+const execFileAsync = promisify(execFile);
 
 export type YoutubeHealth = 'ok' | YtdlpErrorKind;
 
+export interface PoTokenStatus {
+  active: boolean;
+  version: string | null;
+}
+
+export interface KioskLoginStatus extends KioskYoutubeSessionInfo {
+  loginOpen: boolean;
+  supported: boolean;
+}
+
 export interface MediaStatus {
   ytdlpVersion: string | null;
+  poToken: PoTokenStatus;
+  kioskLogin: KioskLoginStatus;
   cookies: { present: boolean; updatedAt: number | null; sizeBytes: number | null };
   youtube: { status: YoutubeHealth; message: string | null; checkedAt: number } | null;
 }
@@ -15,6 +31,32 @@ export interface MediaStatus {
 export const MAX_COOKIES_BYTES = 512 * 1024;
 
 export class CookiesValidationError extends Error {}
+
+export class KioskLoginError extends Error {
+  constructor(
+    message: string,
+    readonly status = 500,
+  ) {
+    super(message);
+  }
+}
+
+export type KioskBrowserRunner = (args: string[]) => Promise<void>;
+
+export interface MediaHealthOptions {
+  /** Local bgutil PO token HTTP provider base URL (`http://127.0.0.1:4416`). */
+  potProviderUrl?: string | null;
+  /** Chromium profile directory used by the Kiosk (`~/.config/chromium/Default`). */
+  kioskProfileDir?: string | null;
+  /** Kiosk browser helper script (`os/jkbox-kiosk-browser.sh`). */
+  kioskBrowserHelper?: string | null;
+  /** Custom fetch function for tests. */
+  fetchFn?: typeof fetch;
+  /** Custom helper runner for tests. */
+  runKioskBrowser?: KioskBrowserRunner;
+  /** Timeout (ms) when pinging the local PO token server. */
+  potTimeoutMs?: number;
+}
 
 /**
  * Validates a Netscape-format cookies export: at least one 7-field tab-separated line for a
@@ -40,17 +82,37 @@ export const validateYoutubeCookies = (raw: string): string => {
   return text.endsWith('\n') ? text : `${text}\n`;
 };
 
-/** Tracks yt-dlp health (version, cookies, YouTube reachability) for the Host diagnostics panel. */
+const BOT_CHECK_WITH_POT_MESSAGE =
+  'O YouTube bloqueou o IP desta rede mesmo com o token automático ativo. Use "Entrar no YouTube pela TV" (recomendado usar uma conta secundária).';
+const BOT_CHECK_WITH_LOGIN_MESSAGE =
+  'O YouTube continuou bloqueando mesmo com a conta conectada na TV. Tente sair e entrar novamente com outra conta secundária.';
+
+/** Tracks yt-dlp health (version, PO token provider, TV kiosk login, cookies.txt, YouTube reachability). */
 export class MediaHealthService {
   private lastCheck: MediaStatus['youtube'] = null;
   private inflight: Promise<MediaStatus['youtube']> | null = null;
+  private loginOpen = false;
+  private readonly potProviderUrl: string | null;
+  private readonly kioskProfileDir: string | null;
+  private readonly kioskBrowserHelper: string | null;
+  private readonly fetchFn: typeof fetch;
+  private readonly runKioskBrowser: KioskBrowserRunner | null;
+  private readonly potTimeoutMs: number;
 
   constructor(
     private readonly media: MediaProvider,
     private readonly cookiesFile: string,
     private readonly log: (msg: string) => void = () => {},
     private readonly now: () => number = Date.now,
-  ) {}
+    options: MediaHealthOptions = {},
+  ) {
+    this.potProviderUrl = options.potProviderUrl?.trim().replace(/\/+$/, '') || null;
+    this.kioskProfileDir = options.kioskProfileDir?.trim() || null;
+    this.kioskBrowserHelper = options.kioskBrowserHelper?.trim() || null;
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.runKioskBrowser = options.runKioskBrowser ?? null;
+    this.potTimeoutMs = options.potTimeoutMs ?? 1500;
+  }
 
   private cookiesInfo(): MediaStatus['cookies'] {
     try {
@@ -58,6 +120,70 @@ export class MediaHealthService {
       return { present: true, updatedAt: Math.round(stat.mtimeMs), sizeBytes: stat.size };
     } catch {
       return { present: false, updatedAt: null, sizeBytes: null };
+    }
+  }
+
+  private async poTokenInfo(): Promise<PoTokenStatus> {
+    if (!this.potProviderUrl) return { active: false, version: null };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.potTimeoutMs);
+    try {
+      const res = await this.fetchFn(`${this.potProviderUrl}/ping`, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!res.ok) return { active: false, version: null };
+      const data = (await res.json().catch(() => ({}))) as { version?: unknown };
+      const version = typeof data?.version === 'string' && data.version.trim() ? data.version.trim() : null;
+      return { active: true, version };
+    } catch {
+      return { active: false, version: null };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private isKioskHelperSupported(): boolean {
+    if (this.runKioskBrowser) return true;
+    if (!this.kioskBrowserHelper) return false;
+    try {
+      return fs.existsSync(this.kioskBrowserHelper);
+    } catch {
+      return false;
+    }
+  }
+
+  private kioskLoginInfo(): KioskLoginStatus {
+    const session = inspectKioskYoutubeSession(this.kioskProfileDir);
+    return {
+      ...session,
+      loginOpen: this.loginOpen,
+      supported: this.isKioskHelperSupported() || Boolean(this.kioskProfileDir),
+    };
+  }
+
+  private async invokeKioskHelper(args: string[]): Promise<void> {
+    if (this.runKioskBrowser) {
+      await this.runKioskBrowser(args);
+      return;
+    }
+    if (!this.kioskBrowserHelper || !fs.existsSync(this.kioskBrowserHelper)) {
+      throw new KioskLoginError(
+        'Modo Kiosk na TV não encontrado neste servidor (disponível apenas na instalação nativa da jukebox).',
+        503,
+      );
+    }
+    try {
+      await execFileAsync('bash', [this.kioskBrowserHelper, ...args], {
+        timeout: 10_000,
+        env: {
+          ...process.env,
+          ...(this.kioskProfileDir ? { JKBOX_CHROMIUM_PROFILE_DIR: this.kioskProfileDir } : {}),
+        },
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new KioskLoginError(`Falha ao controlar navegador da TV: ${detail}`, 500);
     }
   }
 
@@ -70,7 +196,14 @@ export class MediaHealthService {
   }
 
   async status(): Promise<MediaStatus> {
-    return { ytdlpVersion: await this.version(), cookies: this.cookiesInfo(), youtube: this.lastCheck };
+    const [ytdlpVersion, poToken] = await Promise.all([this.version(), this.poTokenInfo()]);
+    return {
+      ytdlpVersion,
+      poToken,
+      kioskLogin: this.kioskLoginInfo(),
+      cookies: this.cookiesInfo(),
+      youtube: this.lastCheck,
+    };
   }
 
   /** Runs (or joins) a YouTube probe and caches the outcome. */
@@ -91,8 +224,64 @@ export class MediaHealthService {
       const kind = err instanceof YtdlpError ? err.kind : classifyYtdlpError(String((err as Error)?.message ?? err));
       const detail = err instanceof YtdlpError ? err.detail : String((err as Error)?.message ?? err);
       this.log(`[yt-dlp] autoteste falhou (${kind}): ${detail}`);
-      return { status: kind, message: ytdlpErrorMessage(kind), checkedAt: this.now() };
+      let message = ytdlpErrorMessage(kind);
+      if (kind === 'bot_check') {
+        const [pot, kioskLogin] = await Promise.all([this.poTokenInfo(), Promise.resolve(this.kioskLoginInfo())]);
+        const hasCookies = this.cookiesInfo().present;
+        if (kioskLogin.connected || hasCookies) {
+          message = BOT_CHECK_WITH_LOGIN_MESSAGE;
+        } else if (pot.active) {
+          message = BOT_CHECK_WITH_POT_MESSAGE;
+        }
+      }
+      return { status: kind, message, checkedAt: this.now() };
     }
+  }
+
+  /** Opens YouTube/Google login in the Kiosk Chromium on the TV so the Host can sign in with a remote/keyboard/mouse. */
+  async startTvLogin(): Promise<MediaStatus> {
+    await this.invokeKioskHelper(['--youtube-login']);
+    this.loginOpen = true;
+    this.log('[yt-dlp] janela de login do YouTube aberta na TV');
+    return this.status();
+  }
+
+  /** Closes the temporary YouTube TV login window and immediately probes YouTube with the Kiosk browser cookies. */
+  async finishTvLogin(): Promise<MediaStatus> {
+    if (this.isKioskHelperSupported()) {
+      try {
+        await this.invokeKioskHelper(['--youtube-close']);
+      } catch (err) {
+        this.log(`[yt-dlp] aviso ao fechar janela de login na TV: ${(err as Error).message}`);
+      }
+    }
+    this.loginOpen = false;
+    this.log('[yt-dlp] login do YouTube pela TV concluído; validando sessão');
+    return this.check();
+  }
+
+  /** Logs out of YouTube on the Kiosk TV by clearing the Chromium profile's Cookies SQLite files. */
+  async logoutTv(): Promise<MediaStatus> {
+    if (this.isKioskHelperSupported()) {
+      try {
+        await this.invokeKioskHelper(['--youtube-logout']);
+      } catch (err) {
+        this.log(`[yt-dlp] aviso ao limpar sessão via helper: ${(err as Error).message}`);
+      }
+    }
+    if (this.kioskProfileDir) {
+      for (const rel of ['Cookies', 'Cookies-journal', 'Cookies-wal', 'Cookies-shm', path.join('Network', 'Cookies'), path.join('Network', 'Cookies-journal'), path.join('Network', 'Cookies-wal'), path.join('Network', 'Cookies-shm')]) {
+        try {
+          fs.rmSync(path.join(this.kioskProfileDir, rel), { force: true });
+        } catch {
+          // Ignore missing files
+        }
+      }
+    }
+    this.loginOpen = false;
+    this.lastCheck = null;
+    this.log('[yt-dlp] sessão do YouTube na TV encerrada pelo Host');
+    return this.status();
   }
 
   /** Atomically stores a validated cookies export with owner-only permissions, then re-probes YouTube. */

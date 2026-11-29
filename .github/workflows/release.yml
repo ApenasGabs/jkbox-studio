@@ -97,6 +97,7 @@ jobs:
           cp -r os "$STAGE_DIR/os"
           chmod +x \
             "$STAGE_DIR/os/jkbox-update.sh" \
+            "$STAGE_DIR/os/jkbox-ytdlp-update.sh" \
             "$STAGE_DIR/os/install-kiosk.sh" \
             "$STAGE_DIR/os/jkbox-usb-mount.sh" \
             "$STAGE_DIR/os/jkbox-wifi-fallback.sh" \

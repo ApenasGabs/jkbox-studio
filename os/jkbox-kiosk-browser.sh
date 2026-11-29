@@ -1,12 +1,70 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Launches Chromium in fullscreen kiosk mode after the local jkbox backend is healthy.
+# Launches Chromium in fullscreen kiosk mode after the local jkbox backend is healthy,
+# and supports temporary YouTube TV login (--youtube-login / --youtube-close) using the
+# same Chromium profile (~/.config/chromium/Default) without breaking the kiosk session.
 
+MODE="kiosk"
 DRY_RUN=0
-if [ "${1:-}" = "--dry-run" ]; then
-  DRY_RUN=1
-fi
+LOGIN_URL="${JKBOX_YOUTUBE_LOGIN_URL:-https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F}"
+LOGIN_PID_FILE="${JKBOX_YOUTUBE_LOGIN_PID_FILE:-/tmp/jkbox-youtube-login.pid}"
+PROFILE_DIR="${JKBOX_CHROMIUM_PROFILE_DIR:-${HOME}/.config/chromium/Default}"
+
+usage() {
+  cat <<'EOF'
+Uso: jkbox-kiosk-browser.sh [--dry-run] [--youtube-login [url]] [--youtube-close] [--youtube-logout]
+
+Opções:
+  --dry-run                Imprime KIOSK_URL / HEALTH_URL (ou comando de login) sem abrir o Chromium
+  --youtube-login [url]    Abre janela do YouTube/Google em tela cheia sobre o kiosk para login pela TV
+  --youtube-close          Fecha a janela temporária de login no YouTube e devolve o foco ao kiosk
+  --youtube-logout         Fecha a janela de login e limpa os cookies do perfil Chromium do kiosk
+  -h, --help               Exibe esta ajuda
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    --youtube-login)
+      MODE="youtube-login"
+      if [ "$#" -ge 2 ] && [[ "${2:-}" != --* ]]; then
+        LOGIN_URL="$2"
+        shift 2
+      else
+        shift
+      fi
+      ;;
+    --youtube-close)
+      MODE="youtube-close"
+      shift
+      ;;
+    --youtube-logout)
+      MODE="youtube-logout"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf '[jkbox-kiosk-browser] Argumento desconhecido: %s\n' "$1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+validate_login_url() {
+  local url="$1"
+  if printf '%s' "$url" | grep -Eq '^https://([a-z0-9-]+\.)?(google\.com|youtube\.com)(/|$)'; then
+    return 0
+  fi
+  return 1
+}
 
 format_local_http_url() {
   local port="$1"
@@ -49,6 +107,90 @@ load_env_file() {
   done < "$env_file"
 }
 
+find_browser() {
+  if [ -n "${JKBOX_BROWSER_BIN:-}" ] && command -v "$JKBOX_BROWSER_BIN" >/dev/null 2>&1; then
+    printf '%s' "$JKBOX_BROWSER_BIN"
+    return 0
+  fi
+  for candidate in chromium chromium-browser google-chrome; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_display_env() {
+  export DISPLAY="${DISPLAY:-:0}"
+  if [ -z "${XAUTHORITY:-}" ] && [ -f "${HOME}/.Xauthority" ]; then
+    export XAUTHORITY="${HOME}/.Xauthority"
+  fi
+}
+
+close_login_window() {
+  if [ -f "$LOGIN_PID_FILE" ]; then
+    local pid
+    pid="$(tr -d '[:space:]' < "$LOGIN_PID_FILE" 2>/dev/null || true)"
+    if [ -n "$pid" ] && printf '%s' "$pid" | grep -Eq '^[0-9]+$'; then
+      kill "$pid" 2>/dev/null || true
+    fi
+    rm -f "$LOGIN_PID_FILE"
+  fi
+}
+
+if [ "$MODE" = "youtube-close" ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf 'MODE=youtube-close\nLOGIN_PID_FILE=%s\n' "$LOGIN_PID_FILE"
+    exit 0
+  fi
+  close_login_window
+  exit 0
+fi
+
+if [ "$MODE" = "youtube-logout" ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf 'MODE=youtube-logout\nPROFILE_DIR=%s\n' "$PROFILE_DIR"
+    exit 0
+  fi
+  close_login_window
+  rm -f \
+    "${PROFILE_DIR}/Cookies" \
+    "${PROFILE_DIR}/Cookies-journal" \
+    "${PROFILE_DIR}/Network/Cookies" \
+    "${PROFILE_DIR}/Network/Cookies-journal"
+  exit 0
+fi
+
+if [ "$MODE" = "youtube-login" ]; then
+  if ! validate_login_url "$LOGIN_URL"; then
+    printf '[jkbox-kiosk-browser] ERRO: URL de login inválida (permitido apenas google.com/youtube.com): %s\n' "$LOGIN_URL" >&2
+    exit 2
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf 'MODE=youtube-login\nLOGIN_URL=%s\nPROFILE_DIR=%s\n' "$LOGIN_URL" "$PROFILE_DIR"
+    exit 0
+  fi
+  BROWSER_BIN="$(find_browser || true)"
+  if [ -z "$BROWSER_BIN" ]; then
+    printf '[jkbox-kiosk-browser] ERRO: Chromium não encontrado no PATH.\n' >&2
+    exit 1
+  fi
+  ensure_display_env
+  close_login_window
+  nohup "$BROWSER_BIN" \
+    --new-window \
+    --start-fullscreen \
+    --noerrdialogs \
+    --disable-infobars \
+    --disable-session-crashed-bubble \
+    --disable-features=TranslateUI \
+    --no-first-run \
+    "$LOGIN_URL" >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "$LOGIN_PID_FILE"
+  exit 0
+fi
+
 JKBOX_ENV_FILE="${JKBOX_ENV_FILE:-/etc/jkbox/jkbox.env}"
 load_env_file "$JKBOX_ENV_FILE"
 
@@ -68,18 +210,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-find_browser() {
-  for candidate in chromium chromium-browser google-chrome; do
-    if command -v "$candidate" >/dev/null 2>&1; then
-      printf '%s' "$candidate"
-      return 0
-    fi
-  done
-  return 1
-}
-
 clear_crash_flags() {
-  local prefs="${HOME}/.config/chromium/Default/Preferences"
+  local prefs="${PROFILE_DIR}/Preferences"
   if [ -f "$prefs" ] && command -v sed >/dev/null 2>&1; then
     sed -i 's/"exited_cleanly":false/"exited_cleanly":true/g; s/"exit_type":"Crashed"/"exit_type":"Normal"/g' "$prefs" 2>/dev/null || true
   fi

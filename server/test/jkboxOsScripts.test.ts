@@ -21,6 +21,7 @@ describe('Phase 2 Etapa 3 OS scripts & manifests', () => {
     const scripts = [
       'os/install-kiosk.sh',
       'os/jkbox-update.sh',
+      'os/jkbox-ytdlp-update.sh',
       'os/jkbox-usb-mount.sh',
       'os/jkbox-wifi-fallback.sh',
       'os/jkbox-kiosk-browser.sh',
@@ -386,7 +387,13 @@ fi
     const script = path.join(REPO_ROOT, 'os', 'jkbox-ytdlp-update.sh');
     const run = (env: Record<string, string>) =>
       execFileAsync('bash', [script], {
-        env: { PATH: process.env.PATH ?? '', JKBOX_YTDLP_BIN: fakeBin, JKBOX_ENV_FILE: path.join(tmp, 'missing.env'), ...env },
+        env: {
+          PATH: process.env.PATH ?? '',
+          JKBOX_YTDLP_BIN: fakeBin,
+          JKBOX_POT_AUTO_UPDATE: 'false',
+          JKBOX_ENV_FILE: path.join(tmp, 'missing.env'),
+          ...env,
+        },
       });
 
     const updated = await run({});
@@ -413,10 +420,78 @@ fi
 
     const mainUnit = fs.readFileSync(path.join(REPO_ROOT, 'os', 'systemd', 'jkbox.service'), 'utf8');
     expect(mainUnit).toContain('ExecStartPre=+-/opt/jkbox/current/os/jkbox-ytdlp-update.sh');
+    expect(mainUnit).toContain('jkbox-pot.service');
+    const potUnit = fs.readFileSync(path.join(REPO_ROOT, 'os', 'systemd', 'jkbox-pot.service'), 'utf8');
+    expect(potUnit).toContain('/opt/jkbox/bgutil-pot-provider/server/build/main.js --host 127.0.0.1 --port 4416');
     const installer = fs.readFileSync(path.join(REPO_ROOT, 'os', 'install-kiosk.sh'), 'utf8');
     expect(installer).toContain('JKBOX_YTDLP_AUTO_UPDATE=true');
+    expect(installer).toContain('jkbox-pot.service');
     expect(installer).not.toContain('YTDLP_AUTO_UPDATE=false');
     const updater = fs.readFileSync(path.join(REPO_ROOT, 'os', 'jkbox-update.sh'), 'utf8');
     expect(updater.match(/^\s*update_ytdlp$/gm)).toHaveLength(2);
+    expect(updater).toContain('jkbox-pot.service');
+
+    // Verify jkbox-kiosk-browser.sh --youtube-login / --youtube-close / --youtube-logout (#105)
+    const browserScript = path.join(REPO_ROOT, 'os', 'jkbox-kiosk-browser.sh');
+    const loginDry = await execFileAsync('bash', [browserScript, '--dry-run', '--youtube-login']);
+    expect(loginDry.stdout).toContain('MODE=youtube-login');
+    expect(loginDry.stdout).toContain('accounts.google.com');
+
+    await expect(
+      execFileAsync('bash', [browserScript, '--dry-run', '--youtube-login', 'https://evil.example.com']),
+    ).rejects.toThrow();
+
+    const profileDir = path.join(tmp, 'chromium-profile');
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.writeFileSync(path.join(profileDir, 'Cookies'), 'cookie-db');
+    await execFileAsync('bash', [browserScript, '--youtube-logout'], {
+      env: { ...process.env, JKBOX_CHROMIUM_PROFILE_DIR: profileDir },
+    });
+    expect(fs.existsSync(path.join(profileDir, 'Cookies'))).toBe(false);
+
+    // Verify os/jkbox-ytdlp-update.sh installs PO token plugin zip and server tarball (#105)
+    const potPluginDir = path.join(tmp, 'pot-plugins');
+    const potServerDir = path.join(tmp, 'pot-server');
+    const srcServerDir = path.join(tmp, 'pot-src', 'bgutil-2.0.2', 'server', 'build');
+    fs.mkdirSync(srcServerDir, { recursive: true });
+    fs.writeFileSync(path.join(srcServerDir, 'main.js'), 'console.log("pot-server");\n');
+    const tarPath = path.join(tmp, 'bgutil.tar.gz');
+    await execFileAsync('tar', ['-czf', tarPath, '-C', path.join(tmp, 'pot-src'), 'bgutil-2.0.2']);
+
+    const pluginZipPath = path.join(tmp, 'plugin.zip');
+    await execFileAsync('python3', [
+      '-c',
+      `import zipfile, sys
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    z.writestr('yt_dlp_plugins/extractor/getpot_bgutil.py', "__version__ = '2.0.2'\\n")
+`,
+      pluginZipPath,
+    ]);
+
+    const potRes = await run({
+      JKBOX_POT_AUTO_UPDATE: 'true',
+      JKBOX_POT_PLUGIN_DIR: potPluginDir,
+      JKBOX_POT_SERVER_DIR: potServerDir,
+      JKBOX_POT_PLUGIN_URL: `file://${pluginZipPath}`,
+      JKBOX_POT_TARBALL_URL: `file://${tarPath}`,
+      JKBOX_POT_SKIP_NPM: '1',
+      JKBOX_SYSTEMCTL: 'true',
+    });
+    expect(potRes.stdout).toContain('Provedor PO token (bgutil 2.0.2) instalado');
+    expect(fs.existsSync(path.join(potPluginDir, 'bgutil-ytdlp-pot-provider.zip'))).toBe(true);
+    expect(fs.existsSync(path.join(potServerDir, 'server', 'build', 'main.js'))).toBe(true);
+    expect(fs.readFileSync(path.join(potServerDir, 'VERSION'), 'utf8').trim()).toBe('2.0.2');
+
+    // Second run with same version is idempotent
+    const potIdempotent = await run({
+      JKBOX_POT_AUTO_UPDATE: 'true',
+      JKBOX_POT_PLUGIN_DIR: potPluginDir,
+      JKBOX_POT_SERVER_DIR: potServerDir,
+      JKBOX_POT_PLUGIN_URL: `file://${pluginZipPath}`,
+      JKBOX_POT_TARBALL_URL: `file://${tarPath}`,
+      JKBOX_POT_SKIP_NPM: '1',
+      JKBOX_SYSTEMCTL: 'true',
+    });
+    expect(potIdempotent.stdout).toContain('Provedor PO token (bgutil) já atualizado (2.0.2)');
   });
 });

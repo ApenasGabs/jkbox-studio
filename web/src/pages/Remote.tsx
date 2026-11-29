@@ -445,7 +445,9 @@ export const Remote = ({
           ? 'Essa já está na fila — seu pedido contou como voto 👍'
           : outcome.cached
             ? 'Adicionada! Já está no acervo, pronta para tocar ⚡'
-            : 'Adicionada! Baixando em segundo plano…',
+            : playbackOutput.type === 'spotify'
+              ? 'Adicionada! Pronta para tocar via Spotify Connect ⚡'
+              : 'Adicionada! Baixando em segundo plano…',
       );
     } catch (err) {
       toast.show((err as Error).message, true);
@@ -464,7 +466,9 @@ export const Remote = ({
           ? 'Movida para tocar a seguir 👑'
           : outcome.cached
             ? 'Marcada para tocar a seguir 👑'
-            : 'Marcada para tocar a seguir! Baixando em segundo plano… 👑',
+            : playbackOutput.type === 'spotify'
+              ? 'Marcada para tocar a seguir via Spotify Connect 👑'
+              : 'Marcada para tocar a seguir! Baixando em segundo plano… 👑',
       );
     } catch (err) {
       toast.show((err as Error).message, true);
@@ -1056,6 +1060,7 @@ export const Remote = ({
             onReorder={canEditMetadata ? queueReorder.reorderEntries : undefined}
             onMoveItem={canEditMetadata ? queueReorder.moveEntry : undefined}
             drag={canEditMetadata ? queueReorder.dragProps : undefined}
+            isSpotifyOutput={playbackOutput.type === 'spotify'}
           />
         </section>
       ) : view === 'lyrics' ? (

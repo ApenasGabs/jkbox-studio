@@ -1995,6 +1995,7 @@ export function Kiosk() {
             onReorder={queueReorder.reorderEntries}
             onMoveItem={queueReorder.moveEntry}
             drag={queueReorder.dragProps}
+            isSpotifyOutput={isSpotifyOutput}
           />
         </aside>
       ) : (
@@ -2082,6 +2083,7 @@ export function Kiosk() {
               onReorder={queueReorder.reorderEntries}
               onMoveItem={queueReorder.moveEntry}
               drag={queueReorder.dragProps}
+              isSpotifyOutput={isSpotifyOutput}
             />
           </div>
         </div>
@@ -2466,6 +2468,7 @@ function QueueSidebarContent({
   onReorder,
   onMoveItem,
   drag,
+  isSpotifyOutput = false,
 }: {
   accessTargets: RemoteAccessTargets;
   publicUrlWarning: string | null;
@@ -2493,6 +2496,7 @@ function QueueSidebarContent({
   onReorder?: (orderedIds: number[]) => void | Promise<unknown>;
   onMoveItem?: (entry: QueueEntry, toIndex: number) => void | Promise<unknown>;
   drag?: QueueListDragProps;
+  isSpotifyOutput?: boolean;
 }) {
   return (
     <>
@@ -2538,6 +2542,7 @@ function QueueSidebarContent({
             onMoveItem={onMoveItem}
             drag={drag}
             compact
+            isSpotifyOutput={isSpotifyOutput}
           />
         </div>
       </div>

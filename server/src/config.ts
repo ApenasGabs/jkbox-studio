@@ -30,6 +30,16 @@ export interface Config {
   ytdlpExtraArgs: string[];
   /** Netscape cookies.txt used by yt-dlp when present (uploaded by the Host to pass YouTube bot checks). */
   ytdlpCookiesFile: string;
+  /** Kiosk Chromium profile directory inspected for YouTube session cookies (`--cookies-from-browser`). */
+  ytdlpKioskProfileDir: string;
+  /** Kiosk browser helper script used to open/close the TV YouTube login window (`os/jkbox-kiosk-browser.sh`). */
+  kioskBrowserHelper: string;
+  /** Local bgutil PO token HTTP provider base URL (`http://127.0.0.1:4416`). */
+  ytdlpPotProviderUrl: string;
+  /** Minimum delay (seconds) between yt-dlp HTTP sub-requests (`--sleep-requests`). */
+  ytdlpSleepRequestsSec: number;
+  /** Minimum spacing (ms) between consecutive YouTube download starts in DownloadManager. */
+  downloadMinIntervalMs: number;
   mdnsHostname: string;
   mdnsEnabled: boolean;
   hostnameHelper: string;
@@ -46,6 +56,11 @@ export interface Config {
 
 function int(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value ?? '', 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function float(value: string | undefined, fallback: number): number {
+  const parsed = Number.parseFloat(value ?? '');
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
@@ -108,6 +123,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ytdlpPath: env.YTDLP_PATH || 'yt-dlp',
     ytdlpExtraArgs: splitArgs(env.YTDLP_EXTRA_ARGS),
     ytdlpCookiesFile: path.resolve(env.YTDLP_COOKIES_FILE || path.join(dataDir, 'youtube-cookies.txt')),
+    ytdlpKioskProfileDir: path.resolve(
+      env.YTDLP_KIOSK_PROFILE_DIR || path.join(env.HOME || '/home/jkbox', '.config', 'chromium', 'Default'),
+    ),
+    kioskBrowserHelper:
+      (env.JKBOX_KIOSK_BROWSER_HELPER ?? '').trim() ||
+      path.join(env.JKBOX_BASE_DIR || '/opt/jkbox', 'current', 'os', 'jkbox-kiosk-browser.sh'),
+    ytdlpPotProviderUrl: (env.YTDLP_POT_PROVIDER_URL || 'http://127.0.0.1:4416').trim().replace(/\/+$/, ''),
+    ytdlpSleepRequestsSec: Math.max(0, float(env.YTDLP_SLEEP_REQUESTS_SEC, 0.75)),
+    downloadMinIntervalMs: Math.max(0, int(env.DOWNLOAD_MIN_INTERVAL_MS, 1500)),
     mdnsHostname: (env.MDNS_HOSTNAME || 'jkbox').trim(),
     mdnsEnabled: (env.MDNS_ENABLED ?? 'true').toLowerCase() !== 'false',
     hostnameHelper: (env.JKBOX_HOSTNAME_HELPER ?? '').trim(),

@@ -494,6 +494,35 @@ describe('Spotify integration', () => {
     jukebox.stop();
   });
 
+  it('never blocks or interrupts Spotify Connect audio playback when YouTube downloads fail (#105)', async () => {
+    const fake = fakeSpotify();
+    const { config, jukebox, media } = setup({ ...SPOTIFY_ENV, VIDEO_MODE: 'cache' }, fake.fetchFn);
+    const app = createApp({ config, jukebox });
+    const state = new URL((await request(app).get('/api/spotify/auth')).headers.location).searchParams.get('state');
+    await request(app).get('/api/spotify/callback').query({ code: 'c', state });
+    await request(app).post('/api/spotify/device').send({ deviceId: 'spk-sala' }).expect(200);
+
+    // Simulate total YouTube outage / bot check on both audio and video downloads
+    media.failIds.add('ytblocked01');
+    media.failVideoIds.add('ytblocked01');
+
+    const res = await request(app)
+      .post('/api/queue')
+      .send({ result: ytResult('ytblocked01', 'One More Time', 'Daft Punk'), clientId: 'u1', name: 'Gabs' })
+      .expect(201);
+    await jukebox.downloads.idle();
+
+    // Even though YouTube audio+video failed, Spotify Connect plays the track normally without interruption!
+    const current = jukebox.queue.state().nowPlaying;
+    expect(current?.item.id).toBe(res.body.item.id);
+    expect(current?.item.track.status).toBe('error');
+    expect(current?.item.track.videoPath).toBeNull();
+    await vi.waitFor(() =>
+      expect(fake.calls.some((c) => c.url.includes('/v1/me/player/play') && c.body?.includes('spotify:track:t1'))).toBe(true),
+    );
+    jukebox.stop();
+  });
+
   it('preserves Headers instances and tuple headers in SpotifyService api requests', async () => {
     const fake = fakeSpotify();
     const { jukebox } = setup(SPOTIFY_ENV, fake.fetchFn);
