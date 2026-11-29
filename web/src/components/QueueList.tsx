@@ -2,7 +2,7 @@ import { getClientId } from '../lib/api';
 import { computeQueueEtas, formatEta } from '../lib/eta';
 import { formatTime } from '../lib/format';
 import { moveQueueItem, type QueueListDragProps } from '../lib/queueReorder';
-import type { QueueEntry } from '../lib/types';
+import { SMART_SHUFFLE_REQUESTER_ID, type QueueEntry } from '../lib/types';
 import type { DownloadInfo } from '../lib/useJukebox';
 import { Cover } from './Cover';
 
@@ -155,12 +155,15 @@ export function QueueList({
       <ol className="flex flex-col gap-2">
         {displayQueue.map((entry, index) => {
           const voted = entry.voters.includes(me);
+          const isSmartShuffle = entry.requesterId === SMART_SHUFFLE_REQUESTER_ID;
+          const isAdoptedSmartShuffle = isSmartShuffle && (entry.votes > 0 || entry.pinnedByHost);
           const failed = (downloads[entry.trackId]?.status ?? entry.track.status) === 'error';
           const retrying = Boolean(retryingTrackIds?.[entry.trackId]);
           const allowRetry = failed && Boolean(onRetry) && (canRetry?.(entry) ?? true);
           const etaLabel = etas ? formatEta(etas[index]) : null;
           const isDragging = activeDrag?.draggingId === entry.id;
-          const showBoostBadge = !entry.pinnedByHost && entry.boostChance > 0 && index > 0;
+          const boostChance = entry.boostChance ?? 0;
+          const showBoostBadge = !entry.pinnedByHost && boostChance > 0 && index > 0;
           const retryControl = allowRetry ? (
             <button
               type="button"
@@ -173,19 +176,19 @@ export function QueueList({
             </button>
           ) : null;
 
+          const surfaceStyle = isDragging
+            ? 'z-10 bg-accent/20 ring-2 ring-accent shadow-lg shadow-black/40'
+            : entry.pinnedByHost
+              ? 'border border-amber-300/20 bg-white/[0.07]'
+              : isSmartShuffle
+                ? 'border border-emerald-400/20 bg-emerald-500/[0.07]'
+                : 'bg-white/5';
+
           const itemCardClasses = canReorder
             ? `flex flex-col gap-2 rounded-xl p-2.5 transition ${
                 compact ? '' : 'sm:flex-row sm:items-center sm:gap-3 sm:p-2'
-              } ${
-                isDragging
-                  ? 'z-10 bg-accent/20 ring-2 ring-accent shadow-lg shadow-black/40'
-                  : entry.pinnedByHost
-                    ? 'border border-amber-300/20 bg-white/[0.07]'
-                    : 'bg-white/5'
-              }`
-            : `flex items-center gap-2.5 rounded-xl p-2 sm:gap-3 ${
-                entry.pinnedByHost ? 'border border-amber-300/20 bg-white/[0.07]' : 'bg-white/5'
-              }`;
+              } ${surfaceStyle}`
+            : `flex items-center gap-2.5 rounded-xl p-2 sm:gap-3 ${surfaceStyle}`;
 
           return (
             <li
@@ -223,8 +226,19 @@ export function QueueList({
                   className={`${compact ? 'h-10 w-10' : 'h-11 w-11 sm:h-12 sm:w-12'} shrink-0 rounded-lg`}
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 sm:gap-2">
                     <p className="min-w-0 flex-1 truncate font-medium">{entry.track.title}</p>
+                    {isSmartShuffle && (
+                      <span
+                        data-testid="smart-shuffle-badge"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200"
+                      >
+                        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3 w-3 text-emerald-300">
+                          <path d="M8 1.5a.6.6 0 0 1 .57.42l.76 2.55 2.55.76a.6.6 0 0 1 0 1.14l-2.55.76-.76 2.55a.6.6 0 0 1-1.14 0l-.76-2.55-2.55-.76a.6.6 0 0 1 0-1.14l2.55-.76.76-2.55A.6.6 0 0 1 8 1.5Z" />
+                        </svg>
+                        Sugestão IA
+                      </span>
+                    )}
                     {etaLabel && (
                       <span
                         className="shrink-0 whitespace-nowrap rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-300"
@@ -235,7 +249,12 @@ export function QueueList({
                     )}
                   </div>
                   <p className="truncate text-xs text-zinc-400">
-                    {entry.track.artist || '—'} · {formatTime(entry.track.durationSec)} · pedido por {entry.requesterName}
+                    {entry.track.artist || '—'} · {formatTime(entry.track.durationSec)} ·{' '}
+                    {isSmartShuffle
+                      ? isAdoptedSmartShuffle
+                        ? 'adotada pela galera'
+                        : 'recomendada na vibe atual'
+                      : `pedido por ${entry.requesterName}`}
                   </p>
                   {(entry.pinnedByHost || showBoostBadge || isDragging) && (
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -254,13 +273,13 @@ export function QueueList({
                       {showBoostBadge && (
                         <span
                           data-testid="queue-badge-boost"
-                          title={`${entry.boostChance}% de chance de furar a fila para tocar a seguir`}
+                          title={`${boostChance}% de chance de furar a fila para tocar a seguir`}
                           className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-orange-400/35 bg-orange-500/15 px-2 py-0.5 text-[11px] font-semibold text-orange-200"
                         >
                           <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3 w-3 text-orange-300">
                             <path d="M8.6 1.6c.3-.2.7 0 .7.4-.1 1.6.6 2.5 1.5 3.4 1.2 1.2 2.2 2.5 2.2 4.4A5 5 0 0 1 8 14.8a5 5 0 0 1-5-5c0-1.7.8-3.2 2.1-4.3.3-.2.7 0 .7.3 0 .8.3 1.4.8 1.7-.1-1.9 1-4.1 2-5.9Z" />
                           </svg>
-                          {entry.boostChance}%
+                          {boostChance}%
                         </span>
                       )}
                       {isDragging && (

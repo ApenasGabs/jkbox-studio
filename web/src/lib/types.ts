@@ -213,6 +213,16 @@ export interface NetworkInfo {
   publicUrlWarning: string | null;
 }
 
+export const SMART_SHUFFLE_REQUESTER_ID = 'smart-shuffle';
+
+export interface SmartShuffleState {
+  enabled: boolean;
+}
+
+export interface SmartShuffleUpdateResponse extends SmartShuffleState {
+  removed: number;
+}
+
 export interface AutoDjConfig {
   enabled: boolean;
   mode: AutoDjMode;
@@ -234,6 +244,8 @@ export interface AppConfig {
   autoDjCategory?: string | null;
   autoDjSubgenre?: string | null;
   autoDjPlaylistId?: string | null;
+  smartShuffle?: SmartShuffleState;
+  smartShuffleEnabled?: boolean;
   playbackOutput: PlaybackOutput;
   spotify: SpotifyStatus;
   mdns?: MdnsStatus | null;
@@ -298,7 +310,14 @@ export interface KioskInputEvent {
 }
 
 export type ServerMessage =
-  | { type: 'state'; state: JukeboxState; playbackOutput?: PlaybackOutput; autoDj?: AutoDjConfig }
+  | {
+      type: 'state';
+      state: JukeboxState;
+      playbackOutput?: PlaybackOutput;
+      autoDj?: AutoDjConfig;
+      smartShuffle?: SmartShuffleState;
+    }
+  | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
   | { type: 'progress'; positionSec: number; paused: boolean }
   | { type: 'download'; trackId: string; status: TrackStatus; progress: number; error: string | null }
   | { type: 'lyrics_offset'; trackId: string; offsetMs: number }

@@ -468,8 +468,8 @@ export class DiscoveryService {
       return true;
     });
     const fallbackSeeds = uniqueSeeds.length > 0 ? uniqueSeeds : this.tracks.listCached().slice(0, 5);
-    const first = fallbackSeeds[0];
-    const isGospelSeed = Boolean(first && isGospelGenre(first.genre));
+    const firstCategorized = fallbackSeeds.find((t) => Boolean(t.genre?.trim())) ?? fallbackSeeds[0];
+    const isGospelSeed = Boolean(firstCategorized && isGospelGenre(firstCategorized.genre));
     const filteredSeeds = fallbackSeeds.filter((t) =>
       isGospelSeed ? isGospelGenre(t.genre) : !isGospelGenre(t.genre),
     );

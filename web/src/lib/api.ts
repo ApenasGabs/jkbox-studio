@@ -19,6 +19,8 @@ import type {
   PlaylistSummary,
   QueueEntry,
   SearchResult,
+  SmartShuffleState,
+  SmartShuffleUpdateResponse,
   SpotifyDevice,
   SpotifyStatus,
   Track,
@@ -232,6 +234,12 @@ export const api = {
       autoDjSubgenre: string | null;
       autoDjPlaylistId: string | null;
     }>('/api/config/autodj', settings),
+  smartShuffle: () => request<SmartShuffleState>('/api/smart-shuffle'),
+  setSmartShuffle: (enabled: boolean) =>
+    request<SmartShuffleUpdateResponse>('/api/smart-shuffle', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
   rescanLibrary: () => post<{ added: number }>('/api/library/rescan'),
   prefetchMissingLyrics: () => post<LyricsPrefetchSummary>('/api/library/lyrics/prefetch'),
   autocategorizeLibrary: (options?: { force?: boolean }) =>

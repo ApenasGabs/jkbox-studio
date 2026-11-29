@@ -8,6 +8,7 @@ import { LyricsView } from '../components/LyricsView';
 import { PlaylistImportDetectedCard, PlaylistImportFeedback } from '../components/PlaylistImportBanner';
 import { RemoteHostPanel } from '../components/RemoteHostPanel';
 import { QueueList } from '../components/QueueList';
+import { SmartShuffleToggle } from '../components/SmartShuffleToggle';
 import { SourceBadge } from '../components/SourceBadge';
 import { useToast } from '../components/Toast';
 import { TrackMetadataModal } from '../components/TrackMetadataModal';
@@ -57,7 +58,13 @@ import {
   type Track,
 } from '../lib/types';
 import { useInterpolatedTime } from '../lib/useInterpolatedTime';
-import { type DownloadInfo, mergeAutoDjIntoConfig, useJukebox } from '../lib/useJukebox';
+import {
+  type DownloadInfo,
+  mergeAutoDjIntoConfig,
+  mergeSmartShuffleIntoConfig,
+  resolveSmartShuffleEnabled,
+  useJukebox,
+} from '../lib/useJukebox';
 import { useTrackLyrics } from '../lib/useTrackLyrics';
 
 const TABS: { id: SearchSource; label: string }[] = [
@@ -133,6 +140,8 @@ export const Remote = ({
     state: liveState,
     playbackOutput,
     autoDj,
+    smartShuffle,
+    setSmartShuffle,
     position,
     downloads: liveDownloads,
     lyricsOffset,
@@ -176,6 +185,7 @@ export const Remote = ({
   const [hostVerified, setHostVerified] = useState(initialHostVerified);
   const [hostPinOpen, setHostPinOpen] = useState(false);
   const [hostPanelOpen, setHostPanelOpen] = useState(initialHostPanelOpen);
+  const [smartShuffleBusy, setSmartShuffleBusy] = useState(false);
   const [spotifyVolume, setSpotifyVolume] = useState(80);
   const [pinInput, setPinInput] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
@@ -254,6 +264,10 @@ export const Remote = ({
   useEffect(() => {
     setConfig((prev) => mergeAutoDjIntoConfig(prev, autoDj));
   }, [autoDj]);
+
+  useEffect(() => {
+    setConfig((prev) => mergeSmartShuffleIntoConfig(prev, smartShuffle));
+  }, [smartShuffle]);
 
   useEffect(() => {
     if (!embedded && notice) toast.show(notice.message, notice.error);
@@ -513,6 +527,31 @@ export const Remote = ({
 
   const vote = (entry: QueueEntry) => api.vote(entry.id).catch((err) => toast.show(err.message, true));
   const remove = (entry: QueueEntry) => api.remove(entry.id).catch((err) => toast.show(err.message, true));
+  const smartShuffleEnabled = resolveSmartShuffleEnabled(smartShuffle, config);
+
+  const toggleSmartShuffle = async (nextEnabled: boolean) => {
+    if (smartShuffleBusy) return;
+    setSmartShuffleBusy(true);
+    try {
+      const res = await api.setSmartShuffle(nextEnabled);
+      const nextState = { enabled: res.enabled };
+      setSmartShuffle(nextState);
+      setConfig((prev) => mergeSmartShuffleIntoConfig(prev, nextState));
+      if (res.enabled) {
+        toast.show('✨ Mistura IA ativada — intercalando recomendações na vibe atual');
+      } else if (res.removed > 0) {
+        toast.show(
+          `Mistura IA desativada — ${res.removed} sugest${res.removed === 1 ? 'ão removida' : 'ões removidas'}`,
+        );
+      } else {
+        toast.show('Mistura IA desativada');
+      }
+    } catch (err) {
+      toast.show((err as Error).message, true);
+    } finally {
+      setSmartShuffleBusy(false);
+    }
+  };
 
   const tabs = TABS.filter((t) => t.id !== 'spotify' || config?.spotify.configured);
 
@@ -900,7 +939,13 @@ export const Remote = ({
           )}
         </section>
       ) : view === 'queue' ? (
-        <section className="px-4">
+        <section className="flex flex-col gap-3 px-4">
+          <SmartShuffleToggle
+            enabled={smartShuffleEnabled}
+            isHost={canEditMetadata}
+            busy={smartShuffleBusy}
+            onToggle={toggleSmartShuffle}
+          />
           <QueueList
             queue={queueReorder.orderedQueue}
             downloads={downloads}
@@ -1134,6 +1179,9 @@ export const Remote = ({
           currentTitle={current?.track.title ?? null}
           spotifyVolume={spotifyVolume}
           onSpotifyVolumeChange={setSpotifyVolume}
+          smartShuffleEnabled={smartShuffleEnabled}
+          smartShuffleBusy={smartShuffleBusy}
+          onToggleSmartShuffle={toggleSmartShuffle}
           playlists={hostPlaylists}
           reloadKey={catalogReloadKey}
           mdns={mdns}

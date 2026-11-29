@@ -12,6 +12,7 @@ import { SystemUpdatePanel } from '../components/SystemUpdatePanel';
 import { PlaylistManagerPanel } from '../components/PlaylistManagerPanel';
 import { QrAccessCard } from '../components/QrAccessCard';
 import { QueueList } from '../components/QueueList';
+import { SmartShuffleToggle } from '../components/SmartShuffleToggle';
 import { SourceBadge } from '../components/SourceBadge';
 import { SpotifyConnectSelector } from '../components/SpotifyConnectSelector';
 import { useToast } from '../components/Toast';
@@ -65,7 +66,13 @@ import type {
   Track,
 } from '../lib/types';
 import { useInterpolatedTime } from '../lib/useInterpolatedTime';
-import { type DownloadInfo, mergeAutoDjIntoConfig, useJukebox } from '../lib/useJukebox';
+import {
+  type DownloadInfo,
+  mergeAutoDjIntoConfig,
+  mergeSmartShuffleIntoConfig,
+  resolveSmartShuffleEnabled,
+  useJukebox,
+} from '../lib/useJukebox';
 import { useKioskInput } from '../lib/useKioskInput';
 import {
   type GestureAction,
@@ -147,6 +154,8 @@ export function Kiosk() {
     state,
     playbackOutput,
     autoDj,
+    smartShuffle,
+    setSmartShuffle,
     position,
     downloads,
     lyricsOffset,
@@ -188,6 +197,7 @@ export function Kiosk() {
   const [discoveryContext, setDiscoveryContext] = useState<DiscoveryRequestContext | null>(null);
   const [addingKey, setAddingKey] = useState<string | null>(null);
   const [addingNextKey, setAddingNextKey] = useState<string | null>(null);
+  const [smartShuffleBusy, setSmartShuffleBusy] = useState(false);
   const [offsetBusy, setOffsetBusy] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
   const [cinemaIdle, setCinemaIdle] = useState(false);
@@ -314,6 +324,10 @@ export function Kiosk() {
   useEffect(() => {
     setConfig((prev) => mergeAutoDjIntoConfig(prev, autoDj));
   }, [autoDj]);
+
+  useEffect(() => {
+    setConfig((prev) => mergeSmartShuffleIntoConfig(prev, smartShuffle));
+  }, [smartShuffle]);
 
   useEffect(() => {
     if (notice) toast.show(notice.message, notice.error);
@@ -722,6 +736,31 @@ export function Kiosk() {
   };
 
   const remove = (entry: QueueEntry) => run(() => api.remove(entry.id));
+  const smartShuffleEnabled = resolveSmartShuffleEnabled(smartShuffle, config);
+
+  const toggleSmartShuffle = async (nextEnabled: boolean) => {
+    if (smartShuffleBusy) return;
+    setSmartShuffleBusy(true);
+    try {
+      const res = await api.setSmartShuffle(nextEnabled);
+      const nextState = { enabled: res.enabled };
+      setSmartShuffle(nextState);
+      setConfig((prev) => mergeSmartShuffleIntoConfig(prev, nextState));
+      if (res.enabled) {
+        toast.show('✨ Mistura IA ativada — intercalando recomendações na vibe atual');
+      } else if (res.removed > 0) {
+        toast.show(
+          `Mistura IA desativada — ${res.removed} sugest${res.removed === 1 ? 'ão removida' : 'ões removidas'}`,
+        );
+      } else {
+        toast.show('Mistura IA desativada');
+      }
+    } catch (err) {
+      toast.show((err as Error).message, true);
+    } finally {
+      setSmartShuffleBusy(false);
+    }
+  };
 
   const persistLyricsOffset = async (nextOffset: number) => {
     if (!current || !lyrics) return;
@@ -1847,6 +1886,9 @@ export function Kiosk() {
             queue={queueReorder.orderedQueue}
             downloads={downloads}
             currentRemainingSec={queueRemainingSec}
+            smartShuffleEnabled={smartShuffleEnabled}
+            smartShuffleBusy={smartShuffleBusy}
+            onToggleSmartShuffle={toggleSmartShuffle}
             onVote={(entry) => run(() => api.vote(entry.id))}
             onRemove={remove}
             onRetry={retryEntry}
@@ -1931,6 +1973,9 @@ export function Kiosk() {
               queue={queueReorder.orderedQueue}
               downloads={downloads}
               currentRemainingSec={queueRemainingSec}
+              smartShuffleEnabled={smartShuffleEnabled}
+              smartShuffleBusy={smartShuffleBusy}
+              onToggleSmartShuffle={toggleSmartShuffle}
               onVote={(entry) => run(() => api.vote(entry.id))}
               onRemove={remove}
               onRetry={retryEntry}
@@ -1979,6 +2024,9 @@ export function Kiosk() {
           playbackOutput={playbackOutput}
           spotifyVolume={spotifyVolume}
           onSpotifyVolumeChange={setSpotifyVolume}
+          smartShuffleEnabled={smartShuffleEnabled}
+          smartShuffleBusy={smartShuffleBusy}
+          onToggleSmartShuffle={toggleSmartShuffle}
           gestureSettings={gestureSettings}
           gestureStatus={gestureWebcam.status}
           gestureFps={gestureWebcam.fps}
@@ -2303,6 +2351,9 @@ function QueueSidebarContent({
   queue,
   downloads,
   currentRemainingSec,
+  smartShuffleEnabled,
+  smartShuffleBusy,
+  onToggleSmartShuffle,
   onVote,
   onRemove,
   onRetry,
@@ -2327,6 +2378,9 @@ function QueueSidebarContent({
   queue: QueueEntry[];
   downloads: Record<string, DownloadInfo>;
   currentRemainingSec: number | null;
+  smartShuffleEnabled: boolean;
+  smartShuffleBusy: boolean;
+  onToggleSmartShuffle: (enabled: boolean) => void | Promise<unknown>;
   onVote: (entry: QueueEntry) => void;
   onRemove: (entry: QueueEntry) => void;
   onRetry: (entry: QueueEntry) => void | Promise<unknown>;
@@ -2356,7 +2410,16 @@ function QueueSidebarContent({
       />
 
       <div className="flex min-h-0 flex-1 flex-col">
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-zinc-400">Próximas ({queue.length})</h2>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">Próximas ({queue.length})</h2>
+          <SmartShuffleToggle
+            enabled={smartShuffleEnabled}
+            isHost
+            compact
+            busy={smartShuffleBusy}
+            onToggle={onToggleSmartShuffle}
+          />
+        </div>
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
           <QueueList
             queue={queue}
@@ -2419,6 +2482,9 @@ interface HostPanelProps {
   playbackOutput: PlaybackOutput;
   spotifyVolume: number;
   onSpotifyVolumeChange: (volume: number) => void;
+  smartShuffleEnabled: boolean;
+  smartShuffleBusy: boolean;
+  onToggleSmartShuffle: (enabled: boolean) => void | Promise<unknown>;
   gestureSettings: GestureSettings;
   gestureStatus: 'off' | 'loading' | 'ready' | 'error';
   gestureFps: number;
@@ -2455,6 +2521,9 @@ function HostPanel({
   playbackOutput,
   spotifyVolume,
   onSpotifyVolumeChange,
+  smartShuffleEnabled,
+  smartShuffleBusy,
+  onToggleSmartShuffle,
   gestureSettings,
   gestureStatus,
   gestureFps,
@@ -2600,6 +2669,13 @@ function HostPanel({
             </p>
           )}
         </section>
+
+        <SmartShuffleToggle
+          enabled={smartShuffleEnabled}
+          isHost
+          busy={smartShuffleBusy}
+          onToggle={onToggleSmartShuffle}
+        />
 
         <AutoDjPanel
           config={config}
