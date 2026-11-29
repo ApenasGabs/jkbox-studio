@@ -52,6 +52,7 @@ function sanitizeRequesterName(name: string): string {
 export class QueueService extends EventEmitter<QueueEvents> {
   private positionSec = 0;
   private paused = false;
+  private lastAddedAt = 0;
   private playablePredicate: (track: Track) => boolean = (track) => track.status === 'ready';
 
   constructor(
@@ -101,7 +102,8 @@ export class QueueService extends EventEmitter<QueueEvents> {
       return { item: this.view(this.getRow(existing.id)!), duplicate: true };
     }
     const cleanName = sanitizeRequesterName(requesterName);
-    const now = Date.now();
+    const now = Math.max(Date.now(), this.lastAddedAt + 1);
+    this.lastAddedAt = now;
     const result = playNext
       ? this.db
           .prepare(
