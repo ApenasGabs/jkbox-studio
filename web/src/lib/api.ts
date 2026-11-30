@@ -193,12 +193,14 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
-  enqueue: (result: SearchResult, options?: { playNext?: boolean }) =>
+  /** `force` (Host only) enqueues even when the active output can't play the track (409 `unavailable_on_output`). */
+  enqueue: (result: SearchResult, options?: { playNext?: boolean; force?: boolean }) =>
     post<{ item: QueueEntry; duplicate: boolean; cached: boolean }>('/api/queue', {
       result,
       clientId: getClientId(),
       name: getName(),
       ...(options?.playNext ? { playNext: true } : {}),
+      ...(options?.force ? { force: true } : {}),
     }),
   playNext: (queueId: number) => post<{ item: QueueEntry } & JukeboxState>(`/api/queue/${queueId}/play-next`),
   reorderQueue: (payload: { orderedIds: number[] } | { id: number; toIndex: number }) =>

@@ -7,7 +7,16 @@ const LABELS: Record<TrackSource, { label: string; className: string }> = {
   deezer: { label: 'Deezer', className: 'bg-fuchsia-500/20 text-fuchsia-300' },
 };
 
-export function SourceBadge({ source, cached }: { source: TrackSource; cached?: boolean }) {
+export function SourceBadge({
+  source,
+  cached,
+  unavailable,
+}: {
+  source: TrackSource;
+  cached?: boolean;
+  /** Active output is Spotify Connect and there's no validated match: it would be skipped (#94). */
+  unavailable?: boolean;
+}) {
   const { label, className } = LABELS[source];
   return (
     <span className="inline-flex gap-1">
@@ -15,6 +24,11 @@ export function SourceBadge({ source, cached }: { source: TrackSource; cached?: 
       {cached && source !== 'local' && (
         <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
           no disco
+        </span>
+      )}
+      {unavailable && (
+        <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-200">
+          Indisponível no Spotify
         </span>
       )}
     </span>

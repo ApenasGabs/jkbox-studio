@@ -39,6 +39,8 @@ export interface SearchResult {
   spotifyUri?: string | null;
   trackId?: string;
   cached?: boolean;
+  /** False when the active output (Spotify Connect) has no validated match for this result (#94). */
+  playable?: boolean;
 }
 
 export interface TrackMetadataPatch {
@@ -381,7 +383,7 @@ export type ServerMessage =
   | { type: 'download_queue'; activeCount: number }
   | { type: 'lyrics_offset'; trackId: string; offsetMs: number }
   | { type: 'reaction'; emoji: ReactionEmoji; senderName?: string }
-  | { type: 'notice'; message: string; error?: boolean }
+  | { type: 'notice'; message: string; error?: boolean; targetClientId?: string }
   | { type: 'input'; command: KioskCommand; phase?: KioskInputPhase; source?: string }
   | { type: 'mdns'; mdns: MdnsStatus }
   | { type: 'network'; network: NetworkInfo }

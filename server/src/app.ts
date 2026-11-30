@@ -682,14 +682,25 @@ export const createApp = ({
     }
   });
 
-  api.post('/queue', (req, res, next) => {
+  api.post('/queue', async (req, res, next) => {
     try {
-      const { result, clientId, name, playNext } = req.body ?? {};
+      const { result, clientId, name, playNext, force } = req.body ?? {};
       if (playNext !== undefined && typeof playNext !== 'boolean') {
         return void res.status(400).json({ error: 'playNext deve ser booleano' });
       }
-      if (playNext === true && !isHost(req)) {
+      if (force !== undefined && typeof force !== 'boolean') {
+        return void res.status(400).json({ error: 'force deve ser booleano' });
+      }
+      if ((playNext === true || force === true) && !isHost(req)) {
         return void res.status(403).json({ error: 'PIN do host inválido' });
+      }
+      // #94: refuse tracks the active output would skip, unless the Host confirms (force).
+      if (force !== true && (await jukebox.playableOnOutput(result)) === false) {
+        return void res.status(409).json({
+          error: 'Esta música não está disponível no Spotify e seria pulada.',
+          code: 'unavailable_on_output',
+          playable: false,
+        });
       }
       const outcome = jukebox.enqueue({
         result,

@@ -44,6 +44,8 @@ export interface JukeboxNotice {
   seq: number;
   message: string;
   error: boolean;
+  /** Only this guest should see the toast (e.g. who requested a skipped track). */
+  targetClientId?: string;
 }
 
 /** Applies live WebSocket Auto-DJ configuration updates onto the loaded AppConfig. */
@@ -188,7 +190,12 @@ export function useJukebox() {
           setNetwork(msg.network);
         } else if (msg.type === 'notice') {
           noticeSeqRef.current += 1;
-          setNotice({ seq: noticeSeqRef.current, message: msg.message, error: Boolean(msg.error) });
+          setNotice({
+            seq: noticeSeqRef.current,
+            message: msg.message,
+            error: Boolean(msg.error),
+            ...(msg.targetClientId ? { targetClientId: msg.targetClientId } : {}),
+          });
         } else if (msg.type === 'reaction') {
           const id = ++reactionSeqRef.current;
           const createdAt = Date.now();

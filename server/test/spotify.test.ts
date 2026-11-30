@@ -355,20 +355,28 @@ describe('Spotify integration', () => {
     const state = new URL((await request(app).get('/api/spotify/auth')).headers.location).searchParams.get('state');
     await request(app).get('/api/spotify/callback').query({ code: 'c', state });
 
-    const notices: { message: string; error: boolean }[] = [];
-    jukebox.on('notice', (message, error) => notices.push({ message, error }));
+    const notices: { message: string; error: boolean; targetClientId?: string }[] = [];
+    jukebox.on('notice', (message, error, targetClientId) => notices.push({ message, error, targetClientId }));
 
     await request(app).post('/api/spotify/device').send({ deviceId: 'spk-sala' }).expect(200);
 
-    // 1. Track unavailable on Spotify -> notice + auto-skip to next compatible track
-    await request(app).post('/api/queue').send({ result: ytResult('unavail0001', 'Unavailable Song', 'Nobody'), clientId: 'a' }).expect(201);
+    // 1. Track unavailable on Spotify -> refused without confirmation (#94); forced, it's skipped on its turn
+    const unavailable = ytResult('unavail0001', 'Unavailable Song', 'Nobody');
+    const refused = await request(app).post('/api/queue').send({ result: unavailable, clientId: 'a' }).expect(409);
+    expect(refused.body).toMatchObject({ code: 'unavailable_on_output', playable: false });
+    expect(jukebox.queue.state().queue).toHaveLength(0);
+    await request(app).post('/api/queue').send({ result: unavailable, clientId: 'a', force: true }).expect(201);
     await request(app).post('/api/queue').send({ result: { ...ytResult('match000002', 'One More Time', 'Daft Punk'), durationSec: 200 }, clientId: 'b' }).expect(201);
     await jukebox.downloads.idle();
 
     await vi.waitFor(() => {
       expect(jukebox.queue.state().nowPlaying?.item.track.title).toBe('One More Time');
     });
-    expect(notices.some((n) => n.error && n.message.includes('Unavailable Song'))).toBe(true);
+    expect(notices).toContainEqual({
+      message: '"Unavailable Song" não está no Spotify e foi pulada.',
+      error: true,
+      targetClientId: 'a',
+    });
     await vi.waitFor(() =>
       expect(fake.calls.some((c) => c.url.includes('/v1/me/player/play') && c.body?.includes('spotify:track:t1'))).toBe(true),
     );
@@ -400,6 +408,53 @@ describe('Spotify integration', () => {
     await vi.waitFor(() =>
       expect(fake.calls.some((c) => c.url.includes('/v1/me/player/play') && c.body?.includes('spotify:track:t3'))).toBe(true),
     );
+
+    await jukebox.downloads.idle();
+    jukebox.stop();
+  });
+
+  it('flags results without Spotify match, lets only the Host force them and keeps skipped tracks out of history (#94)', async () => {
+    const fake = fakeSpotify({ searchEmptyFor: ['Unavailable Song'] });
+    const { config, jukebox } = setup({ ...SPOTIFY_ENV, HOST_PIN: '4321' }, fake.fetchFn);
+    const app = createApp({ config, jukebox });
+    const state = new URL((await request(app).get('/api/spotify/auth').query({ pin: '4321' })).headers.location).searchParams.get('state');
+    await request(app).get('/api/spotify/callback').query({ code: 'c', state });
+
+    // Local output: everything is playable and nothing is checked against Spotify.
+    const localSearch = await request(app).get('/api/search').query({ q: 'one more time', source: 'youtube' }).expect(200);
+    expect(localSearch.body.results.every((r: { playable?: boolean }) => r.playable === true)).toBe(true);
+
+    await request(app).post('/api/spotify/device').set('x-host-pin', '4321').send({ deviceId: 'spk-sala' }).expect(200);
+
+    const res = await request(app).get('/api/search').query({ q: 'one more time' }).expect(200);
+    const spotifyHit = res.body.results.find((r: { source: string }) => r.source === 'spotify');
+    const youtubeHit = res.body.results.find((r: { source: string }) => r.source === 'youtube');
+    expect(spotifyHit).toMatchObject({ sourceId: 't1', playable: true });
+    // FakeMedia results come from "Artist", which the validated matcher refuses to pair with Daft Punk.
+    expect(youtubeHit).toMatchObject({ playable: false });
+
+    const unavailable = ytResult('unavail0003', 'Unavailable Song', 'Nobody');
+    await request(app).post('/api/queue').send({ result: unavailable, clientId: 'guest' }).expect(409);
+    await request(app).post('/api/queue').send({ result: unavailable, clientId: 'guest', force: true }).expect(403);
+    await request(app).post('/api/queue').send({ result: unavailable, clientId: 'guest', force: 'yes' }).expect(400);
+    await request(app)
+      .post('/api/queue')
+      .set('x-host-pin', '4321')
+      .send({ result: unavailable, clientId: 'guest', force: true })
+      .expect(201);
+
+    await vi.waitFor(() => expect(jukebox.queue.state().nowPlaying).toBeNull());
+    const history = await request(app).get('/api/history').expect(200);
+    expect(history.body.history).toEqual([]);
+    expect(jukebox.queue.recentTrackIds()).toEqual([]);
+
+    // A validated match passes the check and is reused for playback without another search.
+    const match = { ...ytResult('match000004', 'One More Time', 'Daft Punk'), durationSec: 200 };
+    await request(app).post('/api/queue').send({ result: match, clientId: 'guest' }).expect(201);
+    await vi.waitFor(() =>
+      expect(fake.calls.some((c) => c.url.includes('/v1/me/player/play') && c.body?.includes('spotify:track:t1'))).toBe(true),
+    );
+    expect(jukebox.queue.state().nowPlaying?.item.track.spotifyUri).toBe('spotify:track:t1');
 
     await jukebox.downloads.idle();
     jukebox.stop();
@@ -770,7 +825,7 @@ describe('Spotify integration', () => {
     await request(app2).post('/api/spotify/device').send({ deviceId: 'spk-sala' }).expect(200);
     unavailableFake.setPlaybackState({ is_playing: true, progress_ms: 10_000, item: track('autoBeforeFail', 'Before Fail') });
     await ctx2.jukebox.pollSpotifyPlayback();
-    await request(app2).post('/api/queue').send({ result: ytResult('unavail0002', 'Unavailable Followup', 'Nobody'), clientId: 'u2' }).expect(201);
+    await request(app2).post('/api/queue').send({ result: ytResult('unavail0002', 'Unavailable Followup', 'Nobody'), clientId: 'u2', force: true }).expect(201);
     await request(app2).post('/api/player/skip').expect(200);
     await vi.waitFor(() => expect(ctx2.jukebox.queue.state().nowPlaying).toBeNull());
     await ctx2.jukebox.pollSpotifyPlayback();
