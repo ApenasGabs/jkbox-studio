@@ -43,9 +43,9 @@ import { isDownloadPriority, type DownloadManager } from './downloads.js';
 import type { LyricsPrefetchSummary, LyricsService } from './lyrics.js';
 import { PlaylistError, type PlaylistRepository } from './playlists.js';
 import { QueueError, type QueueService } from './queue.js';
+import { findSpotifyMatch, scoreSpotifyCandidate } from '../lib/trackMatch.js';
 import {
   pickYoutubeVideoCandidate,
-  stripTitleBrackets,
   youtubeQueryFor,
   youtubeVideoQueryFor,
 } from '../lib/youtubeMatch.js';
@@ -548,22 +548,10 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private async resolveSpotifyUri(track: Track): Promise<string | null> {
     if (track.spotifyUri) return track.spotifyUri;
     if (track.source === 'spotify') return `spotify:track:${track.sourceId}`;
-    const primaryQuery = `${track.title} ${track.artist}`.trim();
-    if (primaryQuery) {
-      const [match] = await this.spotify.search(primaryQuery, 1);
-      if (match?.spotifyUri) {
-        this.tracks.update(track.id, { spotifyUri: match.spotifyUri });
-        return match.spotifyUri;
-      }
-    }
-    const cleanedTitle = stripTitleBrackets(track.title);
-    const fallbackQuery = `${cleanedTitle} ${track.artist}`.trim();
-    if (fallbackQuery && fallbackQuery !== primaryQuery) {
-      const [match] = await this.spotify.search(fallbackQuery, 1);
-      if (match?.spotifyUri) {
-        this.tracks.update(track.id, { spotifyUri: match.spotifyUri });
-        return match.spotifyUri;
-      }
+    const match = await findSpotifyMatch(track, this.spotify);
+    if (match?.spotifyUri) {
+      this.tracks.update(track.id, { spotifyUri: match.spotifyUri });
+      return match.spotifyUri;
     }
     return null;
   }
@@ -1857,11 +1845,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     try {
       const uris: string[] = [];
       for (const track of tracks) {
-        let uri = track.spotifyUri;
-        if (!uri) {
-          const [match] = await this.spotify.search(`${track.title} ${track.artist}`.trim(), 1);
-          uri = match?.spotifyUri ?? null;
-        }
+        const uri = await this.resolveSpotifyUri(track);
         if (uri) uris.push(uri);
       }
       if (uris.length > 0) await this.spotify.addToPlaylist(uris);
@@ -1874,15 +1858,142 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   async syncToSpotify(track: Track): Promise<void> {
     if (!this.spotify.connected) return;
     try {
-      let uri = track.spotifyUri;
-      if (!uri) {
-        const [match] = await this.spotify.search(`${track.title} ${track.artist}`.trim(), 1);
-        uri = match?.spotifyUri ?? null;
-      }
+      const uri = await this.resolveSpotifyUri(track);
       if (uri) await this.spotify.addToPlaylist([uri]);
     } catch (err) {
       this.log(`[spotify] falha ao sincronizar playlist: ${errorMessage(err)}`);
     }
+  }
+
+  private spotifyBackfillInFlight: Promise<{
+    checked: number;
+    valid: number;
+    updated: number;
+    cleared: number;
+  }> | null = null;
+
+  /**
+   * Boot-time idempotent backfill (#93): revalidates `spotifyUri` saved on `source='youtube'` tracks.
+   * When a saved URI does not pass `scoreSpotifyCandidate` (or cannot be resolved), clears it and
+   * attempts a validated re-match via `findSpotifyMatch`.
+   */
+  revalidateYoutubeSpotifyUris(options: { force?: boolean } = {}): Promise<{
+    checked: number;
+    valid: number;
+    updated: number;
+    cleared: number;
+  }> {
+    if (!this.spotify.configured) {
+      return Promise.resolve({ checked: 0, valid: 0, updated: 0, cleared: 0 });
+    }
+    if (this.spotifyBackfillInFlight) {
+      return this.spotifyBackfillInFlight;
+    }
+
+    const BACKFILL_KEY = 'spotify_uri_backfill_v1';
+    const run = (async () => {
+      const candidates = this.tracks.listYoutubeWithSpotifyUri();
+      const validatedMap =
+        options.force
+          ? {}
+          : (this.settings?.get<Record<string, string>>(BACKFILL_KEY) ?? {});
+      const nextValidatedMap: Record<string, string> = { ...validatedMap };
+
+      const toInspect = candidates.filter((t) => {
+        if (!t.spotifyUri) return false;
+        if (options.force) return true;
+        return validatedMap[t.id] !== t.spotifyUri;
+      });
+
+      if (toInspect.length === 0) {
+        return { checked: 0, valid: 0, updated: 0, cleared: 0 };
+      }
+
+      const trackIdByUri = new Map<string, string>();
+      const spotifyIds: string[] = [];
+      for (const t of toInspect) {
+        const m = t.spotifyUri?.match(/^spotify:track:([A-Za-z0-9]+)$/);
+        if (m?.[1]) {
+          trackIdByUri.set(t.spotifyUri!, m[1]);
+          spotifyIds.push(m[1]);
+        }
+      }
+
+      let remoteById = new Map<string, SearchResult>();
+      if (spotifyIds.length > 0) {
+        try {
+          remoteById = await this.spotify.getTracks(spotifyIds);
+        } catch (err) {
+          this.log(`[spotify-backfill] falha ao consultar lote de faixas no Spotify: ${errorMessage(err)}`);
+          return { checked: 0, valid: 0, updated: 0, cleared: 0 };
+        }
+      }
+
+      let valid = 0;
+      let updated = 0;
+      let cleared = 0;
+
+      for (const track of toInspect) {
+        const currentUri = track.spotifyUri!;
+        const spId = trackIdByUri.get(currentUri);
+        let remoteTrack = spId ? remoteById.get(spId) ?? null : null;
+        if (!remoteTrack && spId) {
+          try {
+            remoteTrack = await this.spotify.getTrack(spId);
+          } catch {
+            remoteTrack = null;
+          }
+        }
+
+        if (remoteTrack && scoreSpotifyCandidate(track, remoteTrack) !== null) {
+          valid += 1;
+          nextValidatedMap[track.id] = currentUri;
+          continue;
+        }
+
+        // Invalid or non-matching saved URI: clear it and try to re-resolve with validation
+        this.tracks.update(track.id, { spotifyUri: null });
+        delete nextValidatedMap[track.id];
+
+        try {
+          const freshMatch = await findSpotifyMatch(track, this.spotify);
+          if (freshMatch?.spotifyUri) {
+            this.tracks.update(track.id, { spotifyUri: freshMatch.spotifyUri });
+            nextValidatedMap[track.id] = freshMatch.spotifyUri;
+            updated += 1;
+            this.log(
+              `[spotify-backfill] corrigido "${track.title}" (${track.artist || 'sem artista'}): ${currentUri} -> ${freshMatch.spotifyUri} ("${freshMatch.title}" — ${freshMatch.artist})`,
+            );
+          } else {
+            cleared += 1;
+            this.log(
+              `[spotify-backfill] removido spotifyUri inválido de "${track.title}" (${track.artist || 'sem artista'}): ${currentUri} (sem match confiável)`,
+            );
+          }
+        } catch (err) {
+          cleared += 1;
+          this.log(
+            `[spotify-backfill] removido spotifyUri inválido de "${track.title}" (${currentUri}); falha ao re-resolver: ${errorMessage(err)}`,
+          );
+        }
+      }
+
+      this.settings?.set(BACKFILL_KEY, nextValidatedMap);
+      this.log(
+        `[spotify-backfill] concluído: ${toInspect.length} verificada(s), ${valid} válida(s), ${updated} corrigida(s), ${cleared} limpa(s)`,
+      );
+
+      if (updated > 0 || cleared > 0) {
+        this.queue.emit('change');
+      }
+
+      return { checked: toInspect.length, valid, updated, cleared };
+    })();
+
+    this.spotifyBackfillInFlight = run.finally(() => {
+      this.spotifyBackfillInFlight = null;
+    });
+    return this.spotifyBackfillInFlight;
   }
 
   /** Imports songs added to the shared playlist from the Spotify app into the jukebox queue. */
