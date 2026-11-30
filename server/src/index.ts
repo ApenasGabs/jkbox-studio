@@ -30,6 +30,9 @@ async function main() {
   void jukebox.autocategorizeLibrary().catch((err) => {
     console.warn(`[jkbox] falha na auto-categorização inicial: ${(err as Error).message}`);
   });
+  void jukebox.revalidateYoutubeSpotifyUris().catch((err) => {
+    console.warn(`[jkbox] falha no backfill de spotifyUri: ${(err as Error).message}`);
+  });
   if (config.lyricsPrefetch) {
     // Soft backfill: wait for startup to settle, then cache lyrics for offline parties (#64).
     setTimeout(() => {

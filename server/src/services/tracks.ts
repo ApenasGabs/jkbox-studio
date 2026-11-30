@@ -314,6 +314,14 @@ export class TrackRepository {
     return rows.map(toTrack).filter((track) => this.isCached(track));
   }
 
+  /** Returns all YouTube tracks that currently have a saved `spotify_uri` for boot validation/backfill (#93). */
+  listYoutubeWithSpotifyUri(): Track[] {
+    const rows = this.db
+      .prepare("SELECT * FROM tracks WHERE source = 'youtube' AND spotify_uri IS NOT NULL AND TRIM(spotify_uri) <> '' ORDER BY created_at DESC")
+      .all() as unknown as TrackRow[];
+    return rows.map(toTrack);
+  }
+
   // --- Catalog (#10, #27) --------------------------------------------------
 
   /** Genres/categories of playable tracks with counts, subcategories and a representative cover. */

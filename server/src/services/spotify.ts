@@ -240,6 +240,23 @@ export class SpotifyService {
     return spotifyTrackToResult(await this.api<SpotifyTrack>(`/tracks/${encodeURIComponent(id)}`));
   }
 
+  /** Fetches up to `limit` Spotify tracks in batches of 50 (`GET /v1/tracks?ids=`). */
+  async getTracks(ids: readonly string[]): Promise<Map<string, SearchResult>> {
+    this.requireConfigured();
+    const validIds = [...new Set(ids.filter((id) => SPOTIFY_ID_RE.test(id)))];
+    const results = new Map<string, SearchResult>();
+    for (let i = 0; i < validIds.length; i += 50) {
+      const batch = validIds.slice(i, i + 50);
+      const data = await this.api<{ tracks?: (SpotifyTrack | null)[] }>(`/tracks?ids=${batch.join(',')}`, {}, 'any');
+      for (const item of data.tracks ?? []) {
+        if (item?.id) {
+          results.set(item.id, spotifyTrackToResult(item));
+        }
+      }
+    }
+    return results;
+  }
+
   /** Fetches Spotify artist genres (and album release year) for a track ID using app or user auth. */
   async getTrackArtistGenres(id: string): Promise<{ genres: string[]; year: number | null; artistName?: string }> {
     this.requireConfigured();

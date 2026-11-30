@@ -13,12 +13,12 @@ import { FakeMedia, setup, ytResult } from './helpers.js';
 
 const SPOTIFY_ENV = { SPOTIFY_CLIENT_ID: 'cid', SPOTIFY_CLIENT_SECRET: 'secret', PUBLIC_URL: 'http://192.168.0.10:3000' };
 
-const track = (id: string, name: string) => ({
+const track = (id: string, name: string, duration_ms = 200_000, artist = 'Daft Punk') => ({
   id,
   uri: `spotify:track:${id}`,
   name,
-  duration_ms: 200_000,
-  artists: [{ name: 'Daft Punk' }],
+  duration_ms,
+  artists: [{ name: artist }],
   album: { name: 'Discovery', images: [{ url: 'cover.jpg', width: 640 }] },
   type: 'track',
 });
@@ -193,9 +193,13 @@ describe('Spotify integration', () => {
     expect(jukebox.queue.state().nowPlaying?.item.track).toMatchObject({ source: 'spotify', status: 'ready' });
 
     // YouTube songs are matched in the Spotify catalog before syncing.
-    await request(app).post('/api/queue').send({ result: ytResult('aaaaaaaaaaa'), clientId: 'b' }).expect(201);
+    await request(app).post('/api/queue').send({ result: { ...ytResult('aaaaaaaaaaa', 'One More Time (Official Video)', 'Daft Punk'), durationSec: 200 }, clientId: 'b' }).expect(201);
     await vi.waitFor(() => expect(fake.playlistItems.map((p) => p.item.id)).toEqual(['t2', 't1']));
     await jukebox.downloads.idle();
+    // Unmatched YouTube songs (e.g. type beat / wrong artist) are NOT added to the shared playlist (#93).
+    await request(app).post('/api/queue').send({ result: ytResult('typebeat001', 'Drake Type Beat 2026', 'Prod Beats'), clientId: 'c' }).expect(201);
+    await jukebox.downloads.idle();
+    expect(fake.playlistItems.map((p) => p.item.id)).toEqual(['t2', 't1']);
   });
 
   it('imports songs added to the shared playlist from the Spotify app', async () => {
@@ -358,7 +362,7 @@ describe('Spotify integration', () => {
 
     // 1. Track unavailable on Spotify -> notice + auto-skip to next compatible track
     await request(app).post('/api/queue').send({ result: ytResult('unavail0001', 'Unavailable Song', 'Nobody'), clientId: 'a' }).expect(201);
-    await request(app).post('/api/queue').send({ result: ytResult('match000002', 'One More Time', 'Daft Punk'), clientId: 'b' }).expect(201);
+    await request(app).post('/api/queue').send({ result: { ...ytResult('match000002', 'One More Time', 'Daft Punk'), durationSec: 200 }, clientId: 'b' }).expect(201);
     await jukebox.downloads.idle();
 
     await vi.waitFor(() => {
@@ -476,7 +480,7 @@ describe('Spotify integration', () => {
     await request(app).post('/api/spotify/device').send({ deviceId: 'spk-sala' }).expect(200);
 
     // Manually insert pending YouTube track (simulating slow yt-dlp download)
-    const pendingTrack = jukebox.tracks.upsertFromResult(ytResult('slowyt00001', 'One More Time', 'Daft Punk'));
+    const pendingTrack = jukebox.tracks.upsertFromResult({ ...ytResult('slowyt00001', 'One More Time', 'Daft Punk'), durationSec: 200 });
     expect(pendingTrack.status).toBe('pending');
     jukebox.queue.enqueue(pendingTrack.id, 'u1', 'Ana');
 
@@ -508,7 +512,7 @@ describe('Spotify integration', () => {
 
     const res = await request(app)
       .post('/api/queue')
-      .send({ result: ytResult('ytblocked01', 'One More Time', 'Daft Punk'), clientId: 'u1', name: 'Gabs' })
+      .send({ result: { ...ytResult('ytblocked01', 'One More Time', 'Daft Punk'), durationSec: 200 }, clientId: 'u1', name: 'Gabs' })
       .expect(201);
     await jukebox.downloads.idle();
 
@@ -545,7 +549,7 @@ describe('Spotify integration', () => {
       playbackState: {
         is_playing: true,
         progress_ms: 12_345,
-        item: track('auto1', 'Around the World'),
+        item: track('auto1', 'Around the World', 200_000),
       },
     });
     const { config, jukebox } = setup(SPOTIFY_ENV, fake.fetchFn);
