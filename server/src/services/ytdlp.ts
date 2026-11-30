@@ -8,6 +8,8 @@ import type { SearchResult } from '../types.js';
 import { YOUTUBE_ID_RE } from '../lib/validate.js';
 import { YtdlpError } from '../lib/ytdlpErrors.js';
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 export interface DownloadResult {
   filePath: string;
 }
@@ -156,6 +158,10 @@ export interface YtDlpOptions {
   kioskProfileDir?: string | null;
   /** Minimum delay in seconds between yt-dlp HTTP sub-requests (`--sleep-requests`). */
   sleepRequestsSec?: number;
+  /** Waits (ms) before each retry after a transient YouTube bot check. Default: 4s, then 12s. */
+  botCheckRetryDelaysMs?: number[];
+  /** Minimum gap (ms) between two yt-dlp launches, so bursts don't look like a bot. Default: 1200. */
+  minSpacingMs?: number;
 }
 
 export interface KioskYoutubeSessionInfo {
@@ -269,6 +275,9 @@ export function inspectKioskYoutubeSession(profileDir?: string | null): KioskYou
   }
 }
 
+export const DEFAULT_BOT_CHECK_RETRY_DELAYS_MS = [4_000, 12_000];
+export const DEFAULT_MIN_SPACING_MS = 1_200;
+
 /** Stable, public, short video used to probe whether YouTube accepts this machine. */
 export const SELF_TEST_VIDEO_ID = 'jNQXAC9IVRw';
 
@@ -276,6 +285,10 @@ export class YtDlp implements MediaProvider {
   private readonly cookiesFile: string | null;
   private readonly kioskProfileDir: string | null;
   private readonly sleepRequestsSec: number;
+  private readonly retryDelaysMs: number[];
+  private readonly minSpacingMs: number;
+  /** Earliest time the next yt-dlp process may start (shared by every call of this instance). */
+  private nextSlotAt = 0;
 
   constructor(
     private readonly bin: string,
@@ -289,6 +302,16 @@ export class YtDlp implements MediaProvider {
       typeof options.sleepRequestsSec === 'number' && Number.isFinite(options.sleepRequestsSec) && options.sleepRequestsSec > 0
         ? options.sleepRequestsSec
         : 0;
+    this.retryDelaysMs = options.botCheckRetryDelaysMs ?? DEFAULT_BOT_CHECK_RETRY_DELAYS_MS;
+    this.minSpacingMs = options.minSpacingMs ?? DEFAULT_MIN_SPACING_MS;
+  }
+
+  /** Reserves the next launch slot; resolves once the minimum spacing since the previous launch has passed. */
+  private async waitForSlot(): Promise<void> {
+    const now = Date.now();
+    const startAt = Math.max(now, this.nextSlotAt);
+    this.nextSlotAt = startAt + this.minSpacingMs;
+    if (startAt > now) await sleep(startAt - now);
   }
 
   private cookieArgs(): string[] {
@@ -329,7 +352,25 @@ export class YtDlp implements MediaProvider {
     await this.run(['--simulate', '--skip-download', '--no-playlist', '-q', `https://www.youtube.com/watch?v=${SELF_TEST_VIDEO_ID}`]);
   }
 
-  private run(args: string[], onLine?: (line: string) => void): Promise<string> {
+  /**
+   * Runs yt-dlp, retrying with growing waits when YouTube answers with a (usually transient) bot check.
+   * Any other failure is returned immediately.
+   */
+  private async run(args: string[], onLine?: (line: string) => void): Promise<string> {
+    for (let attempt = 0; ; attempt += 1) {
+      await this.waitForSlot();
+      try {
+        return await this.runOnce(args, onLine);
+      } catch (err) {
+        const retryable = err instanceof YtdlpError && err.kind === 'bot_check';
+        const delay = this.retryDelaysMs[attempt];
+        if (!retryable || delay === undefined) throw err;
+        await sleep(delay);
+      }
+    }
+  }
+
+  private runOnce(args: string[], onLine?: (line: string) => void): Promise<string> {
     return new Promise((resolve, reject) => {
       const child = spawn(this.bin, [...this.baseArgs(), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '';

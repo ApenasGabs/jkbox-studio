@@ -19,7 +19,8 @@ const PATTERNS: ReadonlyArray<readonly [YtdlpErrorKind, RegExp]> = [
 ];
 
 const MESSAGES: Record<YtdlpErrorKind, string> = {
-  bot_check: 'O YouTube bloqueou o download nesta rede. O Host precisa configurar os cookies do YouTube em Config → Acervo & Rede.',
+  bot_check:
+    'O YouTube bloqueou o download de músicas novas agora. O acervo continua tocando normalmente; o Host pode liberar novos downloads em Config → Acervo & Rede.',
   outdated: 'O YouTube mudou e o yt-dlp desta jukebox está desatualizado. Atualize o sistema em Config → Acervo & Rede.',
   missing: 'O yt-dlp não está instalado nesta jukebox. Reinicie o serviço com internet para instalá-lo automaticamente.',
   unavailable: 'Este vídeo não está disponível (privado, removido ou bloqueado na região).',
