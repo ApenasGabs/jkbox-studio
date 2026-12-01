@@ -73,7 +73,8 @@ export interface EnqueueRequest {
 
 export interface JukeboxEvents {
   output: [output: PlaybackOutput];
-  notice: [message: string, error: boolean];
+  /** `targetClientId` limits the toast to one guest (e.g. who requested a skipped track, #94). */
+  notice: [message: string, error: boolean, targetClientId?: string];
   kiosk_control: [control: KioskControl];
   kiosk_settings: [settings: KioskSettings];
   smart_shuffle: [state: SmartShuffleState];
@@ -95,6 +96,10 @@ function parsePlaylistPriority(raw: unknown, fallback: PlaylistDownloadPriority)
 const DEFAULT_PLAYLIST_IMPORT_MAX_TRACKS = 500;
 const DEFAULT_SPOTIFY_POLL_MS = 2500;
 const SPOTIFY_START_GRACE_MS = 5000;
+/** Search results checked in parallel against the Spotify matcher, and how long search waits for them (#94). */
+const AVAILABILITY_CONCURRENCY = 4;
+const AVAILABILITY_BUDGET_MS = 2500;
+const MAX_SPOTIFY_MATCH_CACHE = 500;
 const PLAYLIST_NOT_FOUND_RE = /private|privad|does not exist|not exist|not found|404|unavailable|inacess|incomplete/i;
 
 function errorMessage(err: unknown): string {
@@ -132,6 +137,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private outputGen = 0;
   private outputSwitchChain: Promise<unknown> = Promise.resolve();
   private readonly spotifyUnavailableTrackIds = new Set<string>();
+  /** `source:sourceId` → validated Spotify URI (null = no match), shared by search and enqueue (#94). */
+  private readonly spotifyMatchCache = new Map<string, string | null>();
   private activeSpotifyQueueId: number | null = null;
   private activeSpotifyTrackUri: string | null = null;
   private suppressedSpotifyUri: string | null = null;
@@ -429,12 +436,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
           }
           this.commitSpotifyOutput(device);
           if (this.queue.state().nowPlaying?.item.id === nowPlaying.item.id) {
-            this.spotifyUnavailableTrackIds.add(nowPlaying.item.trackId);
-            this.consecutiveSpotifyMisses += 1;
-            const msg = `Faixa "${nowPlaying.item.track.title}" não encontrada no Spotify — pulando para a próxima.`;
-            this.log(`[spotify-connect] ${msg}`);
-            this.emit('notice', msg, true);
-            this.queue.skip();
+            this.skipUnavailableOnSpotify(nowPlaying.item);
           }
           return this._playbackOutput;
         }
@@ -556,6 +558,79 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     return null;
   }
 
+  /** Skips a track Spotify can't play: kept out of "Já tocou" and the requester gets a direct toast (#94). */
+  private skipUnavailableOnSpotify(entry: QueueEntryView): void {
+    this.spotifyUnavailableTrackIds.add(entry.track.id);
+    this.consecutiveSpotifyMisses += 1;
+    const msg = `"${entry.track.title}" não está no Spotify e foi pulada.`;
+    this.log(`[spotify-connect] ${msg}`);
+    this.queue.skipUnavailable();
+    this.emit('notice', msg, true, entry.requesterId);
+  }
+
+  /** Cheap availability on the active output from what is already known (no network). */
+  private knownPlayable(result: SearchResult): boolean | undefined {
+    if (this._playbackOutput.type !== 'spotify') return true;
+    if (result.source === 'spotify' || result.spotifyUri) return true;
+    const track = result.trackId ? this.tracks.get(result.trackId) : this.tracks.findBySource(result.source, result.sourceId);
+    if (track?.spotifyUri) return true;
+    if (track && this.spotifyUnavailableTrackIds.has(track.id)) return false;
+    const key = `${result.source}:${result.sourceId}`;
+    if (this.spotifyMatchCache.has(key)) return this.spotifyMatchCache.get(key) !== null;
+    return undefined;
+  }
+
+  /**
+   * Whether the active output can play `result` (#94). Spotify Connect needs a validated match
+   * (`findSpotifyMatch`); `undefined` when Spotify couldn't be asked (don't block the guest on it).
+   */
+  async playableOnOutput(input: unknown): Promise<boolean | undefined> {
+    const result = sanitizeResult(input);
+    if (!result) return undefined;
+    const known = this.knownPlayable(result);
+    if (known !== undefined) return known;
+    const key = `${result.source}:${result.sourceId}`;
+    try {
+      const match = await findSpotifyMatch(result, this.spotify);
+      const uri = match?.spotifyUri ?? null;
+      if (this.spotifyMatchCache.size >= MAX_SPOTIFY_MATCH_CACHE) {
+        const oldest = this.spotifyMatchCache.keys().next().value;
+        if (oldest !== undefined) this.spotifyMatchCache.delete(oldest);
+      }
+      this.spotifyMatchCache.set(key, uri);
+      return uri !== null;
+    } catch (err) {
+      this.log(`[spotify-connect] falha ao verificar "${result.title}" no Spotify: ${errorMessage(err)}`);
+      return undefined;
+    }
+  }
+
+  /** Adds `playable` to search results, waiting at most `AVAILABILITY_BUDGET_MS` for Spotify lookups. */
+  private async withPlayable(results: SearchResult[]): Promise<SearchResult[]> {
+    const out = results.map((r) => ({ ...r }));
+    if (this._playbackOutput.type !== 'spotify') return out.map((r) => ({ ...r, playable: true }));
+    let next = 0;
+    const worker = async () => {
+      while (next < out.length) {
+        const i = next++;
+        const playable = await this.playableOnOutput(out[i]);
+        if (playable !== undefined) out[i].playable = playable;
+      }
+    };
+    let timer: NodeJS.Timeout | undefined;
+    const budget = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, AVAILABILITY_BUDGET_MS);
+      timer.unref();
+    });
+    await Promise.race([
+      Promise.all(Array.from({ length: Math.min(AVAILABILITY_CONCURRENCY, out.length) }, worker)),
+      budget,
+    ]);
+    clearTimeout(timer);
+    // Snapshot: lookups still running after the budget only warm the cache.
+    return out.map((r) => ({ ...r }));
+  }
+
   private async playCurrentOnSpotify(entry: QueueEntryView, positionMs = 0): Promise<void> {
     if (this._playbackOutput.type !== 'spotify') return;
     const deviceId = this._playbackOutput.deviceId;
@@ -573,12 +648,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
 
       if (!uri) {
-        this.spotifyUnavailableTrackIds.add(entry.track.id);
-        this.consecutiveSpotifyMisses += 1;
-        const msg = `Faixa "${entry.track.title}" não encontrada no Spotify — pulando para a próxima.`;
-        this.log(`[spotify-connect] ${msg}`);
-        this.emit('notice', msg, true);
-        this.queue.skip();
+        this.skipUnavailableOnSpotify(entry);
         return;
       }
 
@@ -1301,7 +1371,20 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       spotifyUri: t.spotifyUri,
       trackId: t.id,
       cached: this.tracks.isCached(t),
+      ...this.playableField(t),
     };
+  }
+
+  private playableField(t: Track): { playable?: boolean } {
+    const playable = this.knownPlayable({
+      source: t.source,
+      sourceId: t.sourceId,
+      title: t.title,
+      artist: t.artist,
+      trackId: t.id,
+      spotifyUri: t.spotifyUri,
+    });
+    return playable === undefined ? {} : { playable };
   }
 
   async search(rawQuery: string, source: SearchSource = 'all'): Promise<SearchResponse> {
@@ -1313,7 +1396,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     const parsed = parseInput(query);
     if (parsed.kind !== 'query') {
       try {
-        return { results: this.annotate(await this.resolveLink(parsed)), errors };
+        return { results: await this.withPlayable(this.annotate(await this.resolveLink(parsed))), errors };
       } catch (err) {
         const key: TrackSource = parsed.kind.startsWith('spotify') ? 'spotify' : 'youtube';
         this.log(`[search] falha ao resolver link (${key}): ${errorDetail(err)}`);
@@ -1352,7 +1435,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         results.push(r);
       }
     });
-    return { results: this.annotate(results), errors };
+    return { results: await this.withPlayable(this.annotate(results)), errors };
   }
 
   private async resolveLink(parsed: Exclude<ReturnType<typeof parseInput>, { kind: 'query' }>): Promise<SearchResult[]> {
@@ -1402,6 +1485,9 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       if (result.source === 'local') throw new QueueError('Faixa local não encontrada', 404);
       track = this.tracks.upsertFromResult(result);
     }
+    // Reuse the validated match from the availability check so playback doesn't search Spotify again.
+    const matchedUri = this.spotifyMatchCache.get(`${result.source}:${result.sourceId}`);
+    if (!track.spotifyUri && matchedUri) this.tracks.update(track.id, { spotifyUri: matchedUri });
     const cached = this.downloads.ensure(track.id);
     void this.classifyTrackInBackground(track.id);
     const outcome = this.queue.enqueue(track.id, requesterId, requesterName, { playNext });

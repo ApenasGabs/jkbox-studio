@@ -407,7 +407,7 @@ export function CatalogBrowser({
               {formatTime(result.durationSec)}
             </p>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <SourceBadge source={result.source} cached={result.cached} />
+              <SourceBadge source={result.source} cached={result.cached} unavailable={result.playable === false} />
               {result.genre && (
                 <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-zinc-300">
                   {result.genre}

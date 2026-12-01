@@ -68,6 +68,11 @@ export interface SearchResult {
   /** Id of an already-stored track (local library / cached). */
   trackId?: string;
   cached?: boolean;
+  /**
+   * Whether the active playback output can play this result (#94): always true for the local output;
+   * with Spotify Connect, true only when a validated Spotify match exists. Absent = not checked yet.
+   */
+  playable?: boolean;
 }
 
 /** Editable catalog metadata of a track (PATCH /api/tracks/:id/metadata). */
@@ -184,7 +189,8 @@ export interface CatalogArtistDetail extends CatalogArtist {
   tracks: Track[];
 }
 
-export type QueueStatus = 'queued' | 'playing' | 'played' | 'removed';
+/** `skipped_unavailable`: reached its turn but the active output (Spotify Connect) had no match (#94). */
+export type QueueStatus = 'queued' | 'playing' | 'played' | 'removed' | 'skipped_unavailable';
 
 export const REACTION_EMOJIS = ['🔥', '👏', '❤️', '🎤', '🎉'] as const;
 export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];

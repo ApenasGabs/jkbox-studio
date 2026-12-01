@@ -27,6 +27,17 @@ describe('HTTP API', () => {
     await request(app).get('/api/search').query({ q: 'x', source: 'spotify' }).expect(503);
   });
 
+  it('keeps the local output unchanged: every result is playable and enqueue skips the Spotify check (#94)', async () => {
+    const { app, jukebox } = makeApp({ HOST_PIN: '4321' });
+    const res = await request(app).get('/api/search').query({ q: 'daft punk' }).expect(200);
+    expect(res.body.results.every((r: { playable?: boolean }) => r.playable === true)).toBe(true);
+    await request(app).post('/api/queue').send({ result: ytResult('localout001'), clientId: 'phone-1' }).expect(201);
+    // force is a Host-only escape hatch even when it isn't needed.
+    await request(app).post('/api/queue').send({ result: ytResult('localout002'), clientId: 'phone-1', force: true }).expect(403);
+    await jukebox.downloads.idle();
+    jukebox.stop();
+  });
+
   it('resolves pasted YouTube links', async () => {
     const { app } = makeApp();
     const res = await request(app).get('/api/search').query({ q: 'https://youtu.be/dQw4w9WgXcQ' }).expect(200);

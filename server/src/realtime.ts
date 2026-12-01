@@ -55,7 +55,7 @@ export type ServerMessage =
   | { type: 'download_queue'; activeCount: number }
   | { type: 'lyrics_offset'; trackId: string; offsetMs: number }
   | { type: 'reaction'; emoji: ReactionEmoji; senderName?: string }
-  | { type: 'notice'; message: string; error?: boolean }
+  | { type: 'notice'; message: string; error?: boolean; targetClientId?: string }
   | { type: 'input'; command: KioskCommand; phase: KioskInputPhase; source?: string }
   | { type: 'mdns'; mdns: MdnsStatus }
   | { type: 'network'; network: EffectivePublicUrlResult }
@@ -167,7 +167,9 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
 
   queue.on('change', pushState);
   jukebox.on('output', pushState);
-  jukebox.on('notice', (message, error) => broadcast({ type: 'notice', message, error }));
+  jukebox.on('notice', (message, error, targetClientId) =>
+    broadcast({ type: 'notice', message, error, ...(targetClientId ? { targetClientId } : {}) }),
+  );
   const onKioskControl = (control: KioskControl) => broadcast({ type: 'kiosk_control', control });
   jukebox.on('kiosk_control', onKioskControl);
   const onKioskSettings = (kioskSettings: KioskSettings) => broadcast({ type: 'kiosk_settings', kioskSettings });

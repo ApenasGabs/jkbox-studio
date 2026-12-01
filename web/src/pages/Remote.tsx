@@ -13,7 +13,7 @@ import { SmartShuffleToggle } from '../components/SmartShuffleToggle';
 import { SourceBadge } from '../components/SourceBadge';
 import { useToast } from '../components/Toast';
 import { TrackMetadataModal } from '../components/TrackMetadataModal';
-import { api, getClientId, getHostPin, getName, type SearchSource, setHostPin, setName } from '../lib/api';
+import { api, ApiError, getClientId, getHostPin, getName, type SearchSource, setHostPin, setName } from '../lib/api';
 import {
   buildDiscoveryContext,
   type CatalogRoute,
@@ -173,6 +173,8 @@ export const Remote = ({
   const [loading, setLoading] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [addingNext, setAddingNext] = useState<string | null>(null);
+  /** Result the active output can't play, waiting for the guest/Host to decide (#94). */
+  const [unavailableConfirm, setUnavailableConfirm] = useState<{ result: SearchResult; playNext: boolean } | null>(null);
   const [history, setHistory] = useState<QueueEntry[]>(initialHistory);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -337,8 +339,10 @@ export const Remote = ({
   }, [smartShuffle]);
 
   useEffect(() => {
-    if (!embedded && notice) toast.show(notice.message, notice.error);
-  }, [embedded, notice, toast.show]);
+    if (embedded || !notice) return;
+    if (notice.targetClientId && notice.targetClientId !== me) return;
+    toast.show(notice.message, notice.error);
+  }, [embedded, notice, me, toast.show]);
 
   useEffect(() => {
     return () => {
@@ -435,32 +439,57 @@ export const Remote = ({
     }
   };
 
-  const add = async (result: SearchResult) => {
+  const isUnavailableError = (err: unknown) =>
+    err instanceof ApiError && err.status === 409 && err.code === 'unavailable_on_output';
+
+  /** Remembers a 409 from the server so the card shows the badge from now on. */
+  const markUnavailable = (result: SearchResult) =>
+    setResults((prev) =>
+      prev.map((r) => (r.source === result.source && r.sourceId === result.sourceId ? { ...r, playable: false } : r)),
+    );
+
+  /** With Spotify Connect, a result without match asks for confirmation before entering the queue (#94). */
+  const needsUnavailableConfirm = (result: SearchResult, playNext: boolean, force: boolean) => {
+    if (force || playbackOutput.type !== 'spotify' || result.playable !== false) return false;
+    setUnavailableConfirm({ result, playNext });
+    return true;
+  };
+
+  const add = async (result: SearchResult, force = false) => {
+    if (needsUnavailableConfirm(result, false, force)) return;
     const key = `${result.source}:${result.sourceId}`;
     setAdding(key);
     try {
-      const outcome = await api.enqueue(result);
+      const outcome = await api.enqueue(result, force ? { force: true } : undefined);
       toast.show(
         outcome.duplicate
           ? 'Essa já está na fila — seu pedido contou como voto 👍'
-          : outcome.cached
+          : force
+            ? 'Adicionada mesmo sem match no Spotify — será pulada se a saída continuar no Spotify.'
+            : outcome.cached
             ? 'Adicionada! Já está no acervo, pronta para tocar ⚡'
             : playbackOutput.type === 'spotify'
               ? 'Adicionada! Pronta para tocar via Spotify Connect ⚡'
               : 'Adicionada! Baixando em segundo plano…',
       );
     } catch (err) {
-      toast.show((err as Error).message, true);
+      if (isUnavailableError(err)) {
+        markUnavailable(result);
+        setUnavailableConfirm({ result, playNext: false });
+      } else {
+        toast.show((err as Error).message, true);
+      }
     } finally {
       setAdding(null);
     }
   };
 
-  const addPlayNext = async (result: SearchResult) => {
+  const addPlayNext = async (result: SearchResult, force = false) => {
+    if (needsUnavailableConfirm(result, true, force)) return;
     const key = `${result.source}:${result.sourceId}`;
     setAddingNext(key);
     try {
-      const outcome = await api.enqueue(result, { playNext: true });
+      const outcome = await api.enqueue(result, { playNext: true, ...(force ? { force: true } : {}) });
       toast.show(
         outcome.duplicate
           ? 'Movida para tocar a seguir 👑'
@@ -471,7 +500,12 @@ export const Remote = ({
               : 'Marcada para tocar a seguir! Baixando em segundo plano… 👑',
       );
     } catch (err) {
-      toast.show((err as Error).message, true);
+      if (isUnavailableError(err)) {
+        markUnavailable(result);
+        setUnavailableConfirm({ result, playNext: true });
+      } else {
+        toast.show((err as Error).message, true);
+      }
     } finally {
       setAddingNext(null);
     }
@@ -480,11 +514,23 @@ export const Remote = ({
   const addAlbum = async (items: SearchResult[], albumName: string) => {
     let addedCount = 0;
     let votedCount = 0;
+    let unavailableCount = 0;
     try {
       for (const item of items) {
-        const outcome = await api.enqueue(item);
-        if (outcome.duplicate) votedCount += 1;
-        else addedCount += 1;
+        try {
+          const outcome = await api.enqueue(item);
+          if (outcome.duplicate) votedCount += 1;
+          else addedCount += 1;
+        } catch (err) {
+          if (!isUnavailableError(err)) throw err;
+          unavailableCount += 1;
+        }
+      }
+      if (unavailableCount > 0) {
+        toast.show(
+          `${unavailableCount} faixa${unavailableCount === 1 ? '' : 's'} de "${albumName}" não ${unavailableCount === 1 ? 'está' : 'estão'} no Spotify e ${unavailableCount === 1 ? 'ficou' : 'ficaram'} de fora`,
+          true,
+        );
       }
       if (addedCount > 0) {
         toast.show(
@@ -964,7 +1010,11 @@ export const Remote = ({
                             {result.artist || '—'} · {formatTime(result.durationSec)}
                           </p>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <SourceBadge source={result.source} cached={result.cached} />
+                            <SourceBadge
+                              source={result.source}
+                              cached={result.cached}
+                              unavailable={result.playable === false}
+                            />
                             <GenreBadges genre={result.genre} subgenre={result.subgenre} />
                           </div>
                         </div>
@@ -1253,6 +1303,55 @@ export const Remote = ({
             </ul>
           )}
         </section>
+      )}
+      {unavailableConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setUnavailableConfirm(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unavailable-confirm-title"
+            onClick={(e) => e.stopPropagation()}
+            className="flex w-full max-w-sm flex-col gap-3 rounded-3xl border border-white/15 bg-panel p-5 shadow-2xl"
+          >
+            <h2 id="unavailable-confirm-title" className="text-base font-bold">
+              Indisponível no Spotify
+            </h2>
+            <p className="text-sm text-zinc-300">
+              “{unavailableConfirm.result.title}” não foi encontrada no Spotify. Com a saída Spotify Connect ativa, ela
+              seria pulada quando chegasse a vez dela.
+            </p>
+            {!canEditMetadata && (
+              <p className="text-xs text-zinc-400">
+                Tente outra versão da música — só o host pode adicionar mesmo assim.
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setUnavailableConfirm(null)}
+                className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-semibold text-zinc-200 hover:bg-white/15"
+              >
+                {canEditMetadata ? 'Cancelar' : 'Entendi'}
+              </button>
+              {canEditMetadata && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const { result, playNext } = unavailableConfirm;
+                    setUnavailableConfirm(null);
+                    void (playNext ? addPlayNext(result, true) : add(result, true));
+                  }}
+                  className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900"
+                >
+                  Adicionar mesmo assim
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
       {hostPinOpen && (
         <div

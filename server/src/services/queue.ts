@@ -239,6 +239,21 @@ export class QueueService extends EventEmitter<QueueEvents> {
     if (!advanced && this.isIdleWithoutPlayable()) this.emit('drained');
   }
 
+  /**
+   * Skips the current track because the active output can't play it (#94). The row is kept as
+   * `skipped_unavailable` so it never shows up in "Já tocou". Returns the skipped entry.
+   */
+  skipUnavailable(random?: () => number): QueueEntryView | null {
+    const current = this.currentRow();
+    if (!current) return null;
+    this.finishCurrent('skipped_unavailable');
+    const skipped = this.view(this.getRow(current.id)!);
+    const advanced = this.advanceIfIdle(random);
+    this.emit('change');
+    if (!advanced && this.isIdleWithoutPlayable()) this.emit('drained');
+    return skipped;
+  }
+
   /** Called by the kiosk or Spotify poller when a track reaches its natural end (idempotent per item). */
   ended(queueId: number, random?: () => number): void {
     const current = this.currentRow();
@@ -375,7 +390,7 @@ export class QueueService extends EventEmitter<QueueEvents> {
     return this.db.prepare("SELECT * FROM queue WHERE status = 'playing' LIMIT 1").get() as QueueRow | undefined;
   }
 
-  private finishCurrent(status: 'played' | 'removed'): void {
+  private finishCurrent(status: 'played' | 'removed' | 'skipped_unavailable'): void {
     this.db
       .prepare("UPDATE queue SET status = ?, finished_at = ? WHERE status = 'playing'")
       .run(status, Date.now());
