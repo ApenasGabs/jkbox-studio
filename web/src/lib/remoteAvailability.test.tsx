@@ -33,7 +33,10 @@ const result = (sourceId: string, title: string, playable?: boolean): SearchResu
 
 describe('active output availability on /remote (#94)', () => {
   it('SourceBadge flags only results the active output cannot play', () => {
-    expect(renderToStaticMarkup(<SourceBadge source="youtube" unavailable />)).toContain('Indisponível no Spotify');
+    const html = renderToStaticMarkup(<SourceBadge source="youtube" cached unavailable />);
+    expect(html).toContain('Indisponível no Spotify');
+    expect(html).toContain('flex-wrap items-center');
+    expect(html.match(/whitespace-nowrap/g)).toHaveLength(3);
     expect(renderToStaticMarkup(<SourceBadge source="youtube" />)).not.toContain('Indisponível no Spotify');
   });
 

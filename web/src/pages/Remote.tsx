@@ -528,7 +528,7 @@ export const Remote = ({
       }
       if (unavailableCount > 0) {
         toast.show(
-          `${unavailableCount} faixa${unavailableCount === 1 ? '' : 's'} de "${albumName}" não ${unavailableCount === 1 ? 'está' : 'estão'} no Spotify e ficou de fora`,
+          `${unavailableCount} faixa${unavailableCount === 1 ? '' : 's'} de "${albumName}" não ${unavailableCount === 1 ? 'está' : 'estão'} no Spotify e ${unavailableCount === 1 ? 'ficou' : 'ficaram'} de fora`,
           true,
         );
       }

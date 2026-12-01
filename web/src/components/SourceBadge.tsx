@@ -19,15 +19,15 @@ export function SourceBadge({
 }) {
   const { label, className } = LABELS[source];
   return (
-    <span className="inline-flex gap-1">
-      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${className}`}>{label}</span>
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${className}`}>{label}</span>
       {cached && source !== 'local' && (
-        <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+        <span className="whitespace-nowrap rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
           no disco
         </span>
       )}
       {unavailable && (
-        <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-200">
+        <span className="whitespace-nowrap rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-200">
           Indisponível no Spotify
         </span>
       )}
