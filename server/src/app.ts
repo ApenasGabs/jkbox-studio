@@ -425,6 +425,14 @@ export const createApp = ({
     }
   });
 
+  api.post('/library/review-covers', requireHost, async (_req, res, next) => {
+    try {
+      res.json(await jukebox.reviewLibraryCovers());
+    } catch (err) {
+      next(err);
+    }
+  });
+
   api.post('/library/autocategorize', requireHost, async (req, res, next) => {
     try {
       const rawForce = req.body?.force;
@@ -677,6 +685,14 @@ export const createApp = ({
     try {
       const body = req.body ?? {};
       res.json(jukebox.prioritizePlaylistDownloads(str(req.params.id).trim(), body.priority, body.retryFailed));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.post('/playlists/:id/review-covers', requireHost, async (req, res, next) => {
+    try {
+      res.json(await jukebox.reviewPlaylistCovers(str(req.params.id).trim()));
     } catch (err) {
       next(err);
     }

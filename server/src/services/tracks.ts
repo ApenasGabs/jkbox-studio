@@ -225,6 +225,15 @@ export class TrackRepository {
     );
   }
 
+  /** Tracks whose cover comes from a remote source (Spotify/YouTube), for cover review (#85). */
+  listRemoteTracks(): Track[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM tracks WHERE source IN ('spotify', 'youtube') ORDER BY created_at ASC")
+        .all() as unknown as TrackRow[]
+    ).map(toTrack);
+  }
+
   /** True when the track's audio file is available on disk. */
   isCached(track: Track): boolean {
     return track.status === 'ready' && !!track.filePath && fs.existsSync(track.filePath);

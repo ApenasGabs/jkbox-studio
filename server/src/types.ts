@@ -169,6 +169,14 @@ export interface PlaylistImportResult {
   tracks: PlaylistTrackResult[];
 }
 
+/** Outcome of a cover review over a playlist or the whole library (#85). */
+export interface CoverReviewResult {
+  checked: number;
+  updated: number;
+  unchanged: number;
+  failed: number;
+}
+
 export interface CatalogAlbum {
   name: string;
   artist: string;

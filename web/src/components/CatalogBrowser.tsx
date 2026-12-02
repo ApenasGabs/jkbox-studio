@@ -27,6 +27,7 @@ import type {
   PlaylistSummary,
   SearchResult,
 } from '../lib/types';
+import { coverReviewMessage } from '../lib/coverReview';
 import { formatPlaylistOfflineProgress } from '../lib/playlistImport';
 import { Cover } from './Cover';
 import {
@@ -36,6 +37,7 @@ import {
   DiscIcon,
   DownloadIcon,
   EditIcon,
+  ImageIcon,
   LibraryIcon,
   MicIcon,
   MusicNoteIcon,
@@ -318,6 +320,24 @@ export function CatalogBrowser({
     const timer = setTimeout(() => void refreshPlaylistDetail(), 1500);
     return () => clearTimeout(timer);
   }, [downloadQueueVersion, hasPendingInDetail, refreshPlaylistDetail]);
+
+  const [reviewingCovers, setReviewingCovers] = useState(false);
+  const handleReviewPlaylistCovers = async () => {
+    if (!playlistDetail) return;
+    setReviewingCovers(true);
+    try {
+      const result = await api.reviewPlaylistCovers(playlistDetail.id);
+      onToast?.(coverReviewMessage(result, `em "${playlistDetail.name}"`));
+      if (result.updated > 0) {
+        await refreshPlaylistDetail();
+        onPlaylistsChanged?.();
+      }
+    } catch (err) {
+      onToast?.((err as Error).message, true);
+    } finally {
+      setReviewingCovers(false);
+    }
+  };
 
   const handleSavePlaylistEdit = async (e: FormEvent) => {
     e.preventDefault();
@@ -944,6 +964,18 @@ export function CatalogBrowser({
                           >
                             <SparkleIcon className="h-3.5 w-3.5 text-purple-300" />
                             <span>Popular semelhantes</span>
+                          </button>
+                        )}
+                        {canEditMetadata && playlistDetail.tracks.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={reviewingCovers}
+                            onClick={() => void handleReviewPlaylistCovers()}
+                            title="Troca capas ausentes ou da playlist pela capa oficial de cada música"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
+                          >
+                            <ImageIcon className="h-3.5 w-3.5" />
+                            <span>{reviewingCovers ? 'Revisando capas…' : 'Revisar capas'}</span>
                           </button>
                         )}
                         {canEditMetadata && !editingPlaylistOpen && !confirmDeletePlaylist && (
