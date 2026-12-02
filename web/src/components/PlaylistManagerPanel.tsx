@@ -1,8 +1,9 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { formatTrackCount } from '../lib/catalog';
+import { coverReviewMessage } from '../lib/coverReview';
 import type { PlaylistSummary } from '../lib/types';
-import { EditIcon, TrashIcon } from './Icons';
+import { EditIcon, ImageIcon, TrashIcon } from './Icons';
 import { PlaylistDownloadControls } from './PlaylistDownloadControls';
 import { type ImportPlaylistHandler, PlaylistImportForm } from './PlaylistImportForm';
 import { SourceBadge } from './SourceBadge';
@@ -49,6 +50,7 @@ export function PlaylistManagerPanel({
   const [editDescription, setEditDescription] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -116,6 +118,19 @@ export function PlaylistManagerPanel({
       onToast((err as Error).message, true);
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const handleReviewCovers = async (pl: PlaylistSummary) => {
+    setReviewingId(pl.id);
+    try {
+      const result = await api.reviewPlaylistCovers(pl.id);
+      onToast(coverReviewMessage(result, `em "${pl.name}"`));
+      if (result.updated > 0) onChanged();
+    } catch (err) {
+      onToast((err as Error).message, true);
+    } finally {
+      setReviewingId(null);
     }
   };
 
@@ -269,6 +284,18 @@ export function PlaylistManagerPanel({
                   </div>
                 ) : (
                   <div className="flex shrink-0 items-center gap-1.5">
+                    {pl.trackCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={reviewingId === pl.id}
+                        onClick={() => void handleReviewCovers(pl)}
+                        aria-label={`Revisar capas da playlist ${pl.name}`}
+                        title="Revisar capas: troca capas ausentes ou da playlist pela capa oficial de cada música"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 text-zinc-200 hover:bg-white/20 disabled:animate-pulse disabled:opacity-50"
+                      >
+                        <ImageIcon className="h-4 w-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => startEdit(pl)}

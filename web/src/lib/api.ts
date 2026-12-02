@@ -20,6 +20,7 @@ import type {
   PlaylistDownloadPriority,
   PlaylistImportResult,
   PlaylistSummary,
+  CoverReviewResult,
   QueueEntry,
   SearchResult,
   SmartShuffleState,
@@ -188,6 +189,10 @@ export const api = {
       `/api/playlists/${encodeURIComponent(playlistId)}/prioritize-downloads`,
       { priority, retryFailed },
     ),
+  reviewPlaylistCovers: (playlistId: string) =>
+    post<CoverReviewResult & { playlist: PlaylistSummary }>(
+      `/api/playlists/${encodeURIComponent(playlistId)}/review-covers`,
+    ),
   updateTrackMetadata: (trackId: string, patch: TrackMetadataPatch) =>
     request<Track>(`/api/tracks/${encodeURIComponent(trackId)}/metadata`, {
       method: 'PATCH',
@@ -284,6 +289,7 @@ export const api = {
     }),
   rescanLibrary: () => post<{ added: number }>('/api/library/rescan'),
   prefetchMissingLyrics: () => post<LyricsPrefetchSummary>('/api/library/lyrics/prefetch'),
+  reviewLibraryCovers: () => post<CoverReviewResult>('/api/library/review-covers'),
   autocategorizeLibrary: (options?: { force?: boolean }) =>
     post<{ processed: number; updated: number; skippedManual: number; failed: number }>(
       '/api/library/autocategorize',

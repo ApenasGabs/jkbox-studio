@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import type { FetchFn } from '../src/services/spotify.js';
@@ -137,6 +137,144 @@ describe('Spotify embed playlist import keeps per-track album covers (#63)', () 
       const healed = jukebox.tracks.get(old.id)!;
       expect(healed.thumbnail).toBe('https://i.scdn.co/image/cover-a');
       expect(healed.album).toBe('Album A');
+    } finally {
+      jukebox.stop();
+    }
+  });
+});
+
+describe('Review covers of downloaded playlists and the library (#85)', () => {
+  const TRACK_C = '4uLU6hMCjMI75M1A2tKUQC';
+  const YT_ID = 'dQw4w9WgXcQ';
+  // Same playlist image served by another CDN host/resolution: exact string equality would miss it.
+  const PLAYLIST_IMAGE = 'https://i.scdn.co/image/ab67706c0000da84radiocover';
+  const PLAYLIST_IMAGE_OTHER_CDN = 'https://image-cdn-ak.spotifycdn.com/image/ab67706c0000da84radiocover';
+  const MOSAIC = 'https://mosaic.scdn.co/640/ab67616d0000b273aaaaab67616d0000b273bbbb';
+
+  const seedContaminatedPlaylist = (jukebox: ReturnType<typeof setup>['jukebox']) => {
+    const spotifyTrack = (sourceId: string, artist: string, thumbnail: string | null) =>
+      jukebox.tracks.upsertFromResult({
+        source: 'spotify',
+        sourceId,
+        title: sourceId,
+        artist,
+        album: null,
+        thumbnail,
+        spotifyUri: `spotify:track:${sourceId}`,
+      });
+    const a = spotifyTrack(TRACK_A, 'Thomas Reid', PLAYLIST_IMAGE_OTHER_CDN);
+    const b = spotifyTrack(TRACK_B, 'Rxseboy', MOSAIC);
+    const yt = jukebox.tracks.upsertFromResult({ source: 'youtube', sourceId: YT_ID, title: 'Video', artist: 'Canal', thumbnail: null });
+    const { playlist } = jukebox.playlists!.upsertImported({
+      source: 'spotify',
+      sourceId: PLAYLIST_ID,
+      name: 'Are You Okay? Radio',
+      thumbnail: PLAYLIST_IMAGE,
+      trackIds: [a.id, b.id, yt.id],
+    });
+    return { playlist, a, b, yt };
+  };
+
+  it('repairs a downloaded playlist via public oEmbed without Spotify credentials and requires the Host PIN', async () => {
+    const calls: string[] = [];
+    const { config, jukebox } = setup({ HOST_PIN: '4321' }, makeFetch('ok', calls));
+    const app = createApp({ config, jukebox });
+    try {
+      const { playlist, a, b, yt } = seedContaminatedPlaylist(jukebox);
+      const changes = vi.fn();
+      jukebox.queue.on('change', changes);
+
+      await request(app).post(`/api/playlists/${playlist.id}/review-covers`).expect(403);
+      expect(calls).toHaveLength(0);
+
+      const res = await request(app)
+        .post(`/api/playlists/${playlist.id}/review-covers`)
+        .set('x-host-pin', '4321')
+        .expect(200);
+      expect(res.body).toMatchObject({ checked: 3, updated: 2, unchanged: 0, failed: 1 });
+      expect(res.body.playlist.id).toBe(playlist.id);
+
+      expect(jukebox.tracks.get(a.id)!.thumbnail).toBe('https://i.scdn.co/image/oembed-a');
+      // No official cover found: the contaminated one is kept rather than blanked, and reported as failed.
+      expect(jukebox.tracks.get(b.id)!.thumbnail).toBe(MOSAIC);
+      expect(jukebox.tracks.get(yt.id)!.thumbnail).toBe(`https://i.ytimg.com/vi/${YT_ID}/hqdefault.jpg`);
+      expect(calls.some((u) => u.includes('accounts.spotify.com'))).toBe(false);
+      expect(changes).toHaveBeenCalled();
+
+      await request(app).post('/api/playlists/missing/review-covers').set('x-host-pin', '4321').expect(404);
+    } finally {
+      jukebox.stop();
+    }
+  });
+
+  it('revalidates every Spotify track of the playlist in one /v1/tracks batch when configured', async () => {
+    const calls: string[] = [];
+    const { config, jukebox } = setup(
+      { SPOTIFY_CLIENT_ID: 'cid', SPOTIFY_CLIENT_SECRET: 'csec', HOST_PIN: '4321' },
+      makeFetch('ok', calls),
+    );
+    const app = createApp({ config, jukebox });
+    try {
+      const { playlist, a, b } = seedContaminatedPlaylist(jukebox);
+      // A plausible but stale album cover is also refreshed in playlist review mode.
+      jukebox.tracks.update(b.id, { thumbnail: 'https://i.scdn.co/image/ab67616d0000b273stale' });
+
+      const res = await request(app)
+        .post(`/api/playlists/${playlist.id}/review-covers`)
+        .set('x-host-pin', '4321')
+        .expect(200);
+      expect(res.body).toMatchObject({ checked: 3, updated: 3, failed: 0 });
+      expect(jukebox.tracks.get(a.id)).toMatchObject({ thumbnail: 'https://i.scdn.co/image/cover-a', album: 'Album A' });
+      expect(jukebox.tracks.get(b.id)).toMatchObject({ thumbnail: 'https://i.scdn.co/image/cover-b', album: 'Album B' });
+      expect(calls.filter((u) => u.includes('/v1/tracks?ids='))).toHaveLength(1);
+      expect(calls.some((u) => u.includes('oembed'))).toBe(false);
+      // The playlist keeps its own remote cover.
+      expect(res.body.playlist.thumbnail).toBe(PLAYLIST_IMAGE);
+
+      // Second pass is idempotent.
+      const again = await request(app)
+        .post(`/api/playlists/${playlist.id}/review-covers`)
+        .set('x-host-pin', '4321')
+        .expect(200);
+      expect(again.body).toMatchObject({ checked: 3, updated: 0, unchanged: 3, failed: 0 });
+    } finally {
+      jukebox.stop();
+    }
+  });
+
+  it('library review only touches suspicious covers, including tracks outside playlists', async () => {
+    const calls: string[] = [];
+    const { config, jukebox } = setup({ HOST_PIN: '4321' }, makeFetch('ok', calls));
+    const app = createApp({ config, jukebox });
+    try {
+      // Loose tracks sharing one cover across different artists (old import contamination).
+      const loose = (sourceId: string, artist: string) =>
+        jukebox.tracks.upsertFromResult({
+          source: 'spotify',
+          sourceId,
+          title: sourceId,
+          artist,
+          album: null,
+          thumbnail: 'https://i.scdn.co/image/ab67616d0000b273shared',
+        });
+      const a = loose(TRACK_A, 'Thomas Reid');
+      const b = loose(TRACK_B, 'Rxseboy');
+      const healthy = jukebox.tracks.upsertFromResult({
+        source: 'spotify',
+        sourceId: TRACK_C,
+        title: 'Healthy',
+        artist: 'Someone',
+        album: 'Own Album',
+        thumbnail: 'https://i.scdn.co/image/ab67616d0000b273own',
+      });
+
+      await request(app).post('/api/library/review-covers').expect(403);
+      const res = await request(app).post('/api/library/review-covers').set('x-host-pin', '4321').expect(200);
+      expect(res.body).toEqual({ checked: 3, updated: 1, unchanged: 1, failed: 1 });
+      expect(jukebox.tracks.get(a.id)!.thumbnail).toBe('https://i.scdn.co/image/oembed-a');
+      expect(jukebox.tracks.get(b.id)!.thumbnail).toBe('https://i.scdn.co/image/ab67616d0000b273shared');
+      expect(jukebox.tracks.get(healthy.id)!.thumbnail).toBe('https://i.scdn.co/image/ab67616d0000b273own');
+      expect(calls.some((u) => u.includes(TRACK_C))).toBe(false);
     } finally {
       jukebox.stop();
     }

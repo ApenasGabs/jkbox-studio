@@ -460,13 +460,36 @@ export class SpotifyService {
       }
     }
 
-    const queue = [...pending];
+    await this.fillOEmbedThumbnails([...pending]);
+  }
+
+  private async fillOEmbedThumbnails(tracks: SearchResult[]): Promise<void> {
+    const queue = [...tracks];
     const worker = async () => {
       for (let track = queue.shift(); track; track = queue.shift()) {
         track.thumbnail = await this.fetchOEmbedThumbnail(track.sourceId);
       }
     };
     await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+  }
+
+  /**
+   * Resolves the official per-track album cover (and album name) for Spotify track IDs (#85):
+   * `GET /v1/tracks?ids=` in batches when credentials exist, public oEmbed otherwise or as fallback.
+   * Unresolvable IDs map to `{ thumbnail: null }`.
+   */
+  async resolveTrackCovers(ids: readonly string[]): Promise<Map<string, { thumbnail: string | null; album: string | null }>> {
+    const stubs: SearchResult[] = [...new Set(ids.filter((id) => SPOTIFY_ID_RE.test(id)))].map((id) => ({
+      source: 'spotify',
+      sourceId: id,
+      title: '',
+      artist: '',
+      album: null,
+      thumbnail: null,
+    }));
+    if (this.configured) await this.hydrateEmbedTracks(stubs);
+    else await this.fillOEmbedThumbnails(stubs);
+    return new Map(stubs.map((t) => [t.sourceId, { thumbnail: t.thumbnail ?? null, album: t.album ?? null }]));
   }
 
   private async fetchOEmbedThumbnail(trackId: string): Promise<string | null> {

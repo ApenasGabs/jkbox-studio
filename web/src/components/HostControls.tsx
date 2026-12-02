@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { api } from '../lib/api';
+import { coverReviewMessage } from '../lib/coverReview';
 import {
   GESTURE_RESOLUTION_PRESETS,
   type GestureHudMode,
@@ -15,7 +16,7 @@ import type {
   PlaylistSummary,
   SpotifyStatus,
 } from '../lib/types';
-import { LibraryIcon, MicIcon, RefreshIcon, SparkleIcon } from './Icons';
+import { ImageIcon, LibraryIcon, MicIcon, RefreshIcon, SparkleIcon } from './Icons';
 
 /** Shared Host controls used by the Kiosk (`⚙︎ Host`) and the Main Controller (`/remote`). */
 export type RunFn = <T>(action: () => Promise<T>, ok?: string | ((result: T) => string)) => Promise<void>;
@@ -493,6 +494,14 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
       return `Letras: ${found} encontrada(s), ${empty} instrumental/sem letra, ${transient} falha(s) de rede`;
     }).finally(() => setPrefetchingLyrics(false));
   };
+  const [reviewingCovers, setReviewingCovers] = useState(false);
+  const reviewCovers = () => {
+    setReviewingCovers(true);
+    void run(api.reviewLibraryCovers, (result) => {
+      if (result.updated > 0) onCatalogChanged();
+      return coverReviewMessage(result, 'no acervo');
+    }).finally(() => setReviewingCovers(false));
+  };
   return (
     <section className="glass flex flex-col gap-2 p-4">
       <h3 className="font-semibold">Acervo local &amp; catálogo</h3>
@@ -551,6 +560,16 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
       >
         <MicIcon className="h-4 w-4" />
         <span>{prefetchingLyrics ? 'Baixando letras…' : 'Baixar letras faltantes do acervo'}</span>
+      </button>
+      <button
+        type="button"
+        disabled={reviewingCovers}
+        onClick={reviewCovers}
+        title="Troca capas ausentes ou copiadas de playlists pela capa oficial de cada música, inclusive faixas fora de playlists"
+        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
+      >
+        <ImageIcon className="h-4 w-4" />
+        <span>{reviewingCovers ? 'Revisando capas…' : 'Revisar capas do acervo'}</span>
       </button>
       {onDiscoverQueueVibe && (
         <button

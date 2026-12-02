@@ -113,6 +113,14 @@ export interface PlaylistSummary {
   containsTrack?: boolean;
 }
 
+/** Outcome of `POST /api/playlists/:id/review-covers` and `/api/library/review-covers` (#85). */
+export interface CoverReviewResult {
+  checked: number;
+  updated: number;
+  unchanged: number;
+  failed: number;
+}
+
 export interface PlaylistTrackResult extends SearchResult {
   position: number;
   addedAt: number;
