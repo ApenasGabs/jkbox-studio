@@ -6,10 +6,41 @@ import {
   type GestureResolutionId,
   type GestureSettings,
 } from '../lib/gestureEngine';
-import type { AppConfig, AutoDjMode, CatalogCategory, PlaylistSummary, SpotifyStatus } from '../lib/types';
+import type {
+  AppConfig,
+  AutoDjMode,
+  CatalogCategory,
+  KioskControl,
+  PlaybackOutput,
+  PlaylistSummary,
+  SpotifyStatus,
+} from '../lib/types';
 
 /** Shared Host controls used by the Kiosk (`⚙︎ Host`) and the Main Controller (`/remote`). */
 export type RunFn = <T>(action: () => Promise<T>, ok?: string | ((result: T) => string)) => Promise<void>;
+
+/** Human-readable name of the active playback output (`Spotify · <device>` or `TV · Player local`). */
+export function formatPlaybackOutputLabel(playbackOutput: PlaybackOutput): string {
+  return playbackOutput.type === 'spotify' ? `Spotify · ${playbackOutput.deviceName}` : 'TV · Player local';
+}
+
+/** Label for the single Host play/pause control reflecting the active output and current pause state. */
+export function formatPlaybackToggleLabel(playbackOutput: PlaybackOutput, paused: boolean): string {
+  const outputLabel = formatPlaybackOutputLabel(playbackOutput);
+  return paused ? `▶ Tocar (${outputLabel})` : `❚❚ Pausar (${outputLabel})`;
+}
+
+/** Toggles play/pause on whichever output is currently active (Spotify Connect or local TV player). */
+export function toggleActivePlayback(
+  playbackOutput: PlaybackOutput,
+  paused: boolean,
+  sendKioskControl: (control: KioskControl) => Promise<unknown> = api.kioskControl,
+): Promise<unknown> {
+  if (playbackOutput.type === 'spotify') {
+    return paused ? api.spotifyResume() : api.spotifyPause();
+  }
+  return sendKioskControl({ action: paused ? 'play' : 'pause' });
+}
 
 export function makeRun(onToast: (message: string, error?: boolean) => void): RunFn {
   return async (action, ok) => {

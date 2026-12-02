@@ -4,6 +4,7 @@ import { resolveRemoteAccessUrls } from '../lib/format';
 import { DEFAULT_GESTURE_SETTINGS, type GestureSettings } from '../lib/gestureEngine';
 import { REMOTE_HOST_TABS, type RemoteHostTab } from '../lib/remoteRole';
 import { describeSpotifyConnectError } from '../lib/spotifyConnect';
+import { useModalDialog } from '../lib/useModalDialog';
 import type {
   AppConfig,
   KioskControl,
@@ -17,10 +18,12 @@ import type {
 } from '../lib/types';
 import {
   AutoDjPanel,
+  formatPlaybackToggleLabel,
   GestureControlPanel,
   LibraryMaintenancePanel,
   makeRun,
   SpotifyAccountPanel,
+  toggleActivePlayback,
 } from './HostControls';
 import { HostPinPanel } from './HostPinPanel';
 import { KioskRemoteControls } from './KioskRemoteControls';
@@ -70,6 +73,8 @@ export interface RemoteHostPanelProps {
   onEditCurrentTrack?: () => void;
   onAddCurrentToPlaylist: () => void;
   onClose: () => void;
+  /** Element to restore focus to when the panel closes. */
+  returnFocusTo?: HTMLElement | null;
   initialTab?: RemoteHostTab;
   /** Overrides the TV transport (tests). */
   kioskSend?: (control: KioskControl) => Promise<unknown>;
@@ -108,12 +113,14 @@ export function RemoteHostPanel({
   onEditCurrentTrack,
   onAddCurrentToPlaylist,
   onClose,
+  returnFocusTo,
   initialTab = 'player',
   kioskSend,
 }: RemoteHostPanelProps) {
   const [tab, setTab] = useState<RemoteHostTab>(initialTab);
   const [playbackBusy, setPlaybackBusy] = useState(false);
   const tabPanelRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useModalDialog({ open: true, onClose, returnFocusTo });
   const run = useMemo(() => makeRun(onToast), [onToast]);
 
   useEffect(() => {
@@ -200,11 +207,13 @@ export function RemoteHostPanel({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="remote-host-panel-title"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-white/15 bg-panel shadow-2xl sm:rounded-3xl"
+        className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-white/15 bg-panel shadow-2xl outline-none sm:rounded-3xl"
       >
         <div className="flex items-center justify-between gap-2 px-4 pt-4">
           <h2 id="remote-host-panel-title" className="min-w-0 truncate text-base font-bold">
@@ -246,22 +255,21 @@ export function RemoteHostPanel({
                   <p className="truncate text-xs text-zinc-400">
                     Tocando agora: <span className="font-semibold text-white">{currentTitle}</span>
                   </p>
-                  <div className="flex items-center gap-2">
-                    {playbackOutput.type === 'spotify' && (
-                      <button
-                        type="button"
-                        disabled={playbackBusy}
-                        onClick={() => playback(paused ? api.spotifyResume : api.spotifyPause)}
-                        className="min-w-0 flex-1 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-zinc-900 disabled:opacity-50"
-                      >
-                        {paused ? '▶ Tocar no Spotify' : '❚❚ Pausar Spotify'}
-                      </button>
-                    )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={playbackBusy}
+                      data-testid="host-panel-play-pause"
+                      onClick={() => playback(() => toggleActivePlayback(playbackOutput, paused, kioskSend))}
+                      className="min-h-[44px] min-w-0 flex-1 basis-auto rounded-xl bg-white px-3 py-2 text-xs font-semibold text-zinc-900 disabled:opacity-50"
+                    >
+                      {formatPlaybackToggleLabel(playbackOutput, paused)}
+                    </button>
                     <button
                       type="button"
                       disabled={playbackBusy}
                       onClick={() => playback(api.skip)}
-                      className="min-w-0 flex-1 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50"
+                      className="min-h-[44px] min-w-0 shrink-0 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50"
                     >
                       ⏭ Pular faixa
                     </button>
