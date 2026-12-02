@@ -4,6 +4,7 @@ import { formatTrackCount, type PlaylistPickerTrack } from '../lib/catalog';
 import type { PlaylistSummary } from '../lib/types';
 import { useModalDialog } from '../lib/useModalDialog';
 import { Cover } from './Cover';
+import { CloseIcon } from './Icons';
 
 interface Props {
   track: PlaylistPickerTrack | null;
@@ -157,9 +158,9 @@ export function AddToPlaylistModal({ track, onClose, onChanged, onToast }: Props
             onClick={onClose}
             disabled={creating || Boolean(busyId)}
             aria-label="Fechar"
-            className="rounded-lg px-2 py-1 text-zinc-400 hover:bg-white/10 hover:text-white disabled:opacity-50"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white disabled:opacity-50"
           >
-            ✕
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -216,12 +217,12 @@ export function AddToPlaylistModal({ track, onClose, onChanged, onToast }: Props
               maxLength={80}
               data-kiosk-default={playlists.length === 0 ? 'true' : undefined}
               placeholder="Ex.: Churrasco, Festa, Esquenta"
-              className="min-w-0 flex-1 rounded-xl bg-white/10 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-accent"
+              className="min-h-11 min-w-0 flex-1 rounded-xl bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
             />
             <button
               type="submit"
               disabled={creating || Boolean(busyId)}
-              className="shrink-0 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
             >
               {creating ? '…' : 'Criar +'}
             </button>

@@ -117,11 +117,16 @@ export function HostPinPanel({ remoteUrl, onToast, onChanged }: HostPinPanelProp
                 status.enabled ? 'PIN desativado — todos os celulares têm controle total' : 'PIN do Host ativado',
               )
             }
-            className={`relative h-7 w-12 shrink-0 rounded-full transition ${status.enabled ? 'bg-accent' : 'bg-white/20'}`}
+            className="inline-flex min-h-11 min-w-12 shrink-0 items-center justify-center rounded-full"
           >
             <span
-              className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${status.enabled ? 'left-6' : 'left-1'}`}
-            />
+              aria-hidden="true"
+              className={`relative inline-flex h-7 w-12 items-center rounded-full transition ${status.enabled ? 'bg-accent' : 'bg-white/20'}`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${status.enabled ? 'translate-x-6' : 'translate-x-1'}`}
+              />
+            </span>
           </button>
         )}
       </div>
@@ -147,7 +152,7 @@ export function HostPinPanel({ remoteUrl, onToast, onChanged }: HostPinPanelProp
               <button
                 type="button"
                 onClick={() => setRevealed((v) => !v)}
-                className="self-start rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20"
+                className="inline-flex min-h-11 items-center self-start rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold hover:bg-white/20"
               >
                 {revealed ? 'Ocultar PIN e QR' : 'Mostrar PIN e QR do Controlador'}
               </button>
@@ -168,13 +173,13 @@ export function HostPinPanel({ remoteUrl, onToast, onChanged }: HostPinPanelProp
                 inputMode="numeric"
                 autoComplete="off"
                 aria-label="Novo PIN do host"
-                className="min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-2 outline-none focus:ring-2 focus:ring-accent"
+                className="min-h-11 min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-2 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
                 placeholder="Novo PIN (4 a 8 dígitos)"
               />
               <button
                 type="submit"
                 disabled={busy || draft.trim().length < 4}
-                className="rounded-lg bg-accent px-3 py-2 font-semibold disabled:opacity-50"
+                className="inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-4 py-2 font-semibold text-white disabled:opacity-50"
               >
                 Alterar
               </button>

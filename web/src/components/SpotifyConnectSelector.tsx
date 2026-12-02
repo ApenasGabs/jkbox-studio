@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import {
   describeSpotifyConnectError,
-  spotifyDeviceIcon,
   spotifyDeviceLabel,
 } from '../lib/spotifyConnect';
 import type { AppConfig, PlaybackOutput, SpotifyDevice } from '../lib/types';
 import { useSpotifyVolumeControl } from '../lib/useSpotifyVolume';
+import { MonitorIcon, RefreshIcon, SpeakerIcon, VolumeDownIcon, VolumeUpIcon } from './Icons';
 
 interface SpotifyConnectSelectorProps {
   config: AppConfig | null;
@@ -125,9 +125,10 @@ export function SpotifyConnectSelector({
             type="button"
             onClick={() => void loadDevices()}
             disabled={loading}
-            className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/20 disabled:opacity-50"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/20 disabled:opacity-50"
           >
-            {loading ? 'Atualizando…' : '↻ Atualizar'}
+            <RefreshIcon className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>{loading ? 'Atualizando…' : 'Atualizar'}</span>
           </button>
         )}
       </div>
@@ -137,7 +138,7 @@ export function SpotifyConnectSelector({
           <p>Conecte uma conta Spotify Premium para enviar o áudio para caixas Wi-Fi ou TVs.</p>
           <a
             href={api.spotifyAuthUrl()}
-            className="rounded-lg bg-green-500 px-3 py-2 text-center font-semibold text-black transition hover:brightness-105"
+            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-green-500 px-3 py-2 text-center font-semibold text-black transition hover:brightness-105"
           >
             Conectar Spotify
           </a>
@@ -151,7 +152,7 @@ export function SpotifyConnectSelector({
           </p>
           <a
             href={api.spotifyAuthUrl()}
-            className="rounded-lg bg-amber-400 px-3 py-2 text-center font-semibold text-zinc-950 transition hover:brightness-105"
+            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-amber-400 px-3 py-2 text-center font-semibold text-zinc-950 transition hover:brightness-105"
           >
             Reconectar Spotify
           </a>
@@ -191,7 +192,7 @@ export function SpotifyConnectSelector({
           } disabled:opacity-50`}
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="text-lg">🖥️</span>
+            <MonitorIcon className="h-5 w-5 text-zinc-200" />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">Player Local (Jukebox)</p>
               <p className="text-[11px] text-zinc-400">Áudio e clipe direto neste equipamento</p>
@@ -221,7 +222,7 @@ export function SpotifyConnectSelector({
                 } disabled:cursor-not-allowed disabled:opacity-50`}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="text-lg">{spotifyDeviceIcon(device.type)}</span>
+                  <SpeakerIcon className="h-5 w-5 text-green-300" />
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold">{device.name}</p>
                     <p className="truncate text-[11px] text-zinc-400">
@@ -265,9 +266,9 @@ export function SpotifyConnectSelector({
                 type="button"
                 onClick={() => applyVolume(volume - 10, true)}
                 aria-label="Diminuir volume do Spotify Connect"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-bold hover:bg-white/20"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-zinc-100 hover:bg-white/20"
               >
-                🔉-
+                <VolumeDownIcon className="h-4 w-4" />
               </button>
               <input
                 type="range"
@@ -278,15 +279,15 @@ export function SpotifyConnectSelector({
                 value={volume}
                 onChange={(e) => applyVolume(Number(e.target.value), false)}
                 aria-label="Volume do Spotify Connect"
-                className="min-w-0 flex-1 accent-green-400"
+                className="min-h-11 min-w-0 flex-1 accent-green-400"
               />
               <button
                 type="button"
                 onClick={() => applyVolume(volume + 10, true)}
                 aria-label="Aumentar volume do Spotify Connect"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-bold hover:bg-white/20"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-zinc-100 hover:bg-white/20"
               >
-                🔊+
+                <VolumeUpIcon className="h-4 w-4" />
               </button>
             </div>
           )}

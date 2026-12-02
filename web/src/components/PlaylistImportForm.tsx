@@ -137,7 +137,7 @@ export function PlaylistImportForm({ onImport, defaultEnqueue = false, onToast, 
           rows={2}
           placeholder={'https://www.youtube.com/playlist?list=…\nhttps://open.spotify.com/playlist/…'}
           aria-describedby={`${textareaId}-hint`}
-          className="min-h-16 resize-y rounded-xl bg-white/10 px-3 py-2 text-sm text-white outline-none placeholder:text-zinc-500 focus:ring-2 focus:ring-accent"
+          className="min-h-16 resize-y rounded-xl bg-white/10 px-3 py-2 text-sm text-white outline-none placeholder:text-zinc-400 focus:ring-2 focus:ring-accent"
         />
         <span id={`${textareaId}-hint`} className="text-[11px] text-zinc-400">
           Um link por linha. Dá para colar mais links enquanto as anteriores importam.
@@ -163,7 +163,7 @@ export function PlaylistImportForm({ onImport, defaultEnqueue = false, onToast, 
               type="button"
               aria-pressed={enqueue === option.value}
               onClick={() => setEnqueue(option.value)}
-              className={`min-h-11 rounded-full border px-3 text-xs font-semibold transition sm:min-h-8 ${
+              className={`min-h-11 rounded-full border px-3 text-xs font-semibold transition ${
                 enqueue === option.value
                   ? 'border-accent bg-accent text-white shadow-sm'
                   : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15 hover:text-white'
@@ -211,7 +211,7 @@ export function PlaylistImportForm({ onImport, defaultEnqueue = false, onToast, 
               <button
                 type="button"
                 onClick={() => setJobs([])}
-                className="min-h-11 rounded-lg px-2 text-[11px] text-zinc-400 hover:text-white sm:min-h-0"
+                className="min-h-11 rounded-lg px-3 text-xs text-zinc-400 hover:text-white"
               >
                 Limpar lista
               </button>

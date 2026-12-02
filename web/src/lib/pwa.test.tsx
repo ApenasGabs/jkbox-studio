@@ -217,7 +217,7 @@ describe('Botão Instalar nas Configurações (/remote e PwaInstallPanel)', () =
       />,
     );
     expect(hostHtml).toContain('data-remote-settings-btn="true"');
-    expect(hostHtml).toContain('⚙︎ Configurações');
+    expect(hostHtml).toContain('Configurações');
     expect(hostHtml).toContain('data-pwa-install-panel="true"');
     expect(hostHtml).toContain('data-pwa-install-btn="true"');
     expect(hostHtml).toContain('>Instalar<');

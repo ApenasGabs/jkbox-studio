@@ -15,6 +15,7 @@ import type {
   PlaylistSummary,
   SpotifyStatus,
 } from '../lib/types';
+import { LibraryIcon, MicIcon, RefreshIcon, SparkleIcon } from './Icons';
 
 /** Shared Host controls used by the Kiosk (`⚙︎ Host`) and the Main Controller (`/remote`). */
 export type RunFn = <T>(action: () => Promise<T>, ok?: string | ((result: T) => string)) => Promise<void>;
@@ -118,15 +119,20 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
               next ? 'Auto-DJ ativado' : 'Auto-DJ desativado',
             ).then(onChanged);
           }}
-          className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
-            config?.autoDjEnabled ? 'bg-accent' : 'bg-white/20'
-          } disabled:opacity-50`}
+          className="inline-flex min-h-11 min-w-12 shrink-0 items-center justify-center rounded-full disabled:opacity-50"
         >
           <span
-            className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
-              config?.autoDjEnabled ? 'translate-x-6' : 'translate-x-1'
+            aria-hidden="true"
+            className={`relative inline-flex h-7 w-12 items-center rounded-full transition ${
+              config?.autoDjEnabled ? 'bg-accent' : 'bg-white/20'
             }`}
-          />
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                config?.autoDjEnabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </span>
         </button>
       </div>
 
@@ -232,10 +238,10 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
                         `Auto-DJ travado na playlist ${pl.name}`,
                       ).then(onChanged);
                     }}
-                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                    className={`min-h-11 rounded-full border px-3 py-2 text-xs font-medium transition ${
                       active
                         ? 'border-accent bg-accent text-white'
-                        : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15'
+                        : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15'
                     }`}
                   >
                     {pl.name} ({pl.trackCount})
@@ -277,10 +283,10 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
                           `Auto-DJ travado em ${cat.name}`,
                         ).then(onChanged);
                       }}
-                      className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                      className={`min-h-11 rounded-full border px-3 py-2 text-xs font-medium transition ${
                         active
                           ? 'border-accent bg-accent text-white'
-                          : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15'
+                          : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15'
                       }`}
                     >
                       {cat.name} ({cat.trackCount})
@@ -311,10 +317,10 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
                       `Auto-DJ: todas de ${activeCategoryObj.name}`,
                     ).then(onChanged);
                   }}
-                  className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
+                  className={`min-h-11 rounded-full border px-3 py-2 text-xs transition ${
                     !activeSubcategoryName
                       ? 'border-accent-2 bg-accent-2/25 font-semibold text-white'
-                      : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15'
+                      : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15'
                   }`}
                 >
                   Todas da categoria
@@ -337,10 +343,10 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
                           `Auto-DJ travado em ${sub.name}`,
                         ).then(onChanged);
                       }}
-                      className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
+                      className={`min-h-11 rounded-full border px-3 py-2 text-xs transition ${
                         active
                           ? 'border-accent-2 bg-accent-2/25 font-semibold text-white'
-                          : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15'
+                          : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15'
                       }`}
                     >
                       {sub.name} ({sub.trackCount})
@@ -355,9 +361,10 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
       <button
         type="button"
         onClick={onDiscoverQueueVibe}
-        className="rounded-xl border border-accent/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-purple-100 transition hover:bg-accent/30"
+        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-accent/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-purple-100 transition hover:bg-accent/30"
       >
-        ✨ Completar fila na vibe atual
+        <SparkleIcon className="h-3.5 w-3.5 text-purple-300" />
+        <span>Completar fila na vibe atual</span>
       </button>
     </section>
   );
@@ -384,10 +391,10 @@ export function SpotifyAccountPanel({ spotify, onChanged, run }: SpotifyAccountP
       {spotify?.configured && !spotify.connected && (
         <>
           <p className="text-sm text-zinc-400">Busca no catálogo ativa. Conecte uma conta para criar a playlist compartilhada e usar o Spotify Connect.</p>
-          <a href={api.spotifyAuthUrl()} className="rounded-lg bg-green-500 px-3 py-2 text-center font-semibold text-black">
+          <a href={api.spotifyAuthUrl()} className="inline-flex min-h-11 items-center justify-center rounded-lg bg-green-500 px-3 py-2 text-center font-semibold text-black">
             Conectar Spotify
           </a>
-          <p className="break-all text-xs text-zinc-500">Redirect URI: {spotify.redirectUri}</p>
+          <p className="break-all text-xs text-zinc-400">Redirect URI: {spotify.redirectUri}</p>
         </>
       )}
       {spotify?.connected && (
@@ -395,13 +402,13 @@ export function SpotifyAccountPanel({ spotify, onChanged, run }: SpotifyAccountP
           {!spotify.playbackAuthorized && (
             <a
               href={api.spotifyAuthUrl()}
-              className="rounded-lg bg-amber-400 px-3 py-2 text-center text-sm font-semibold text-zinc-950"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-amber-400 px-3 py-2 text-center text-sm font-semibold text-zinc-950"
             >
               Reconectar Spotify (liberar Spotify Connect)
             </a>
           )}
           {spotify.playlistUrl && (
-            <a href={spotify.playlistUrl} target="_blank" rel="noreferrer" className="text-sm text-green-300 underline">
+            <a href={spotify.playlistUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-sm text-green-300 underline">
               Abrir playlist compartilhada ↗
             </a>
           )}
@@ -419,16 +426,16 @@ export function SpotifyAccountPanel({ spotify, onChanged, run }: SpotifyAccountP
             <input
               value={playlist}
               onChange={(e) => setPlaylist(e.target.value)}
-              className="min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-accent"
+              className="min-h-11 min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-2 text-sm placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
               placeholder="Link de uma playlist existente"
               aria-label="Link ou ID de uma playlist existente do Spotify"
             />
-            <button type="submit" className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold hover:bg-white/20">
+            <button type="submit" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold hover:bg-white/20">
               Vincular
             </button>
           </form>
           <div className="grid grid-cols-2 gap-2">
-            <button onClick={() => run(api.spotifySync, 'Fila sincronizada com o Spotify')} className="rounded-lg bg-white/10 px-3 py-2 text-sm hover:bg-white/20">
+            <button onClick={() => run(api.spotifySync, 'Fila sincronizada com o Spotify')} className="inline-flex min-h-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 text-sm hover:bg-white/20">
               Sincronizar fila
             </button>
             <button
@@ -437,14 +444,14 @@ export function SpotifyAccountPanel({ spotify, onChanged, run }: SpotifyAccountP
                   imported ? `${imported} faixa(s) importada(s) para a fila` : 'Nenhuma faixa nova na playlist',
                 )
               }
-              className="rounded-lg bg-white/10 px-3 py-2 text-sm hover:bg-white/20"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 text-sm hover:bg-white/20"
             >
               Importar da playlist
             </button>
           </div>
           <button
             onClick={() => run(api.spotifyDisconnect, 'Spotify desconectado').then(onChanged)}
-            className="text-left text-xs text-zinc-400 underline"
+            className="inline-flex min-h-11 items-center self-start text-left text-xs text-zinc-400 underline hover:text-zinc-200"
           >
             Desconectar
           </button>
@@ -496,9 +503,10 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
         <button
           type="button"
           onClick={onOpenCatalog}
-          className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:brightness-110"
+          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:brightness-110"
         >
-          📚 Explorar catálogo
+          <LibraryIcon className="h-4 w-4" />
+          <span>Explorar catálogo</span>
         </button>
         <button
           type="button"
@@ -508,7 +516,7 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
               return added ? `${added} arquivo(s) adicionados ao acervo` : 'Nenhum arquivo novo encontrado';
             })
           }
-          className="rounded-lg bg-white/10 px-3 py-2 text-sm hover:bg-white/20"
+          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 text-sm hover:bg-white/20"
         >
           Reescanear acervo
         </button>
@@ -518,18 +526,20 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
           type="button"
           disabled={autocategorizing}
           onClick={() => autocategorize(false)}
-          className="rounded-lg border border-accent/35 bg-accent/15 px-3 py-2 text-sm font-semibold text-purple-100 transition hover:bg-accent/25 disabled:opacity-50"
+          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-accent/35 bg-accent/15 px-3 py-2 text-sm font-semibold text-purple-100 transition hover:bg-accent/25 disabled:opacity-50"
         >
-          {autocategorizing ? 'Categorizando acervo…' : '✨ Auto-categorizar acervo'}
+          <SparkleIcon className="h-4 w-4 text-purple-300" />
+          <span>{autocategorizing ? 'Categorizando acervo…' : 'Auto-categorizar acervo'}</span>
         </button>
         <button
           type="button"
           disabled={autocategorizing}
           onClick={() => autocategorize(true)}
           title="Recalcula a categoria de todas as faixas (preserva as editadas manualmente)"
-          className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
+          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
         >
-          ♻️ Forçar recategorização
+          <RefreshIcon className="h-4 w-4" />
+          <span>Forçar recategorização</span>
         </button>
       </div>
       <button
@@ -537,17 +547,19 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
         disabled={prefetchingLyrics}
         onClick={prefetchLyrics}
         title="Busca e salva as letras de todas as músicas baixadas para tocar sem internet"
-        className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
+        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
       >
-        {prefetchingLyrics ? 'Baixando letras…' : '🎤 Baixar letras faltantes do acervo'}
+        <MicIcon className="h-4 w-4" />
+        <span>{prefetchingLyrics ? 'Baixando letras…' : 'Baixar letras faltantes do acervo'}</span>
       </button>
       {onDiscoverQueueVibe && (
         <button
           type="button"
           onClick={onDiscoverQueueVibe}
-          className="rounded-lg border border-accent/40 bg-accent/20 px-3 py-2 text-sm font-semibold text-purple-100 transition hover:bg-accent/25"
+          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-accent/40 bg-accent/20 px-3 py-2 text-sm font-semibold text-purple-100 transition hover:bg-accent/25"
         >
-          ✨ Popular semelhantes na vibe atual
+          <SparkleIcon className="h-4 w-4 text-purple-300" />
+          <span>Popular semelhantes na vibe atual</span>
         </button>
       )}
       {children}
@@ -620,15 +632,20 @@ export const GestureControlPanel = ({
           aria-label="Ativar controle por gestos via webcam"
           aria-checked={settings.enabled}
           onClick={() => onChange({ ...settings, enabled: !settings.enabled })}
-          className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
-            settings.enabled ? 'bg-accent' : 'bg-white/20'
-          }`}
+          className="inline-flex min-h-11 min-w-12 shrink-0 items-center justify-center rounded-full"
         >
           <span
-            className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
-              settings.enabled ? 'translate-x-6' : 'translate-x-1'
+            aria-hidden="true"
+            className={`relative inline-flex h-7 w-12 items-center rounded-full transition ${
+              settings.enabled ? 'bg-accent' : 'bg-white/20'
             }`}
-          />
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                settings.enabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </span>
         </button>
       </div>
 
@@ -704,7 +721,7 @@ export const GestureControlPanel = ({
                 value={settings.dwellMs}
                 aria-label="Tempo de sustentação do gesto em milissegundos"
                 onChange={(e) => onChange({ ...settings, dwellMs: Number(e.target.value) })}
-                className="accent-accent"
+                className="min-h-11 accent-accent"
               />
             </label>
 
@@ -724,7 +741,7 @@ export const GestureControlPanel = ({
                 onChange={(e) =>
                   onChange({ ...settings, minHandScale: Number(e.target.value) / 100 })
                 }
-                className="accent-accent"
+                className="min-h-11 accent-accent"
               />
             </label>
           </div>

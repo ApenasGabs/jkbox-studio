@@ -9,6 +9,7 @@ import {
 import type { Track } from '../lib/types';
 import { useModalDialog } from '../lib/useModalDialog';
 import { Cover } from './Cover';
+import { CloseIcon } from './Icons';
 
 interface Props {
   track: EditableTrack | null;
@@ -102,9 +103,9 @@ export function TrackMetadataModal({ track, categorySuggestions, onClose, onSave
             onClick={onClose}
             disabled={saving}
             aria-label="Fechar"
-            className="rounded-lg px-2 py-1 text-zinc-400 hover:bg-white/10 hover:text-white disabled:opacity-50"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white disabled:opacity-50"
           >
-            ✕
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -151,10 +152,10 @@ export function TrackMetadataModal({ track, categorySuggestions, onClose, onSave
                     key={item}
                     type="button"
                     onClick={() => setGenre(active ? '' : item)}
-                    className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
+                    className={`min-h-11 rounded-full border px-3 py-1.5 text-xs transition ${
                       active
                         ? 'border-accent bg-accent/30 font-semibold text-white'
-                        : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15 hover:text-white'
+                        : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
                     }`}
                   >
                     {item}
@@ -184,10 +185,10 @@ export function TrackMetadataModal({ track, categorySuggestions, onClose, onSave
                       key={item}
                       type="button"
                       onClick={() => setSubgenre(active ? '' : item)}
-                      className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
+                      className={`min-h-11 rounded-full border px-3 py-1.5 text-xs transition ${
                         active
                           ? 'border-accent-2 bg-accent-2/25 font-semibold text-white'
-                          : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15 hover:text-white'
+                          : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
                       }`}
                     >
                       {item}
@@ -241,14 +242,14 @@ export function TrackMetadataModal({ track, categorySuggestions, onClose, onSave
               type="button"
               onClick={onClose}
               disabled={saving}
-              className="rounded-xl bg-white/10 px-4 py-2 text-sm font-medium text-zinc-200 hover:bg-white/20 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-white/10 px-4 py-2 text-sm font-medium text-zinc-200 hover:bg-white/20 disabled:opacity-50"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-50"
             >
               {saving ? 'Salvando…' : 'Salvar alterações'}
             </button>

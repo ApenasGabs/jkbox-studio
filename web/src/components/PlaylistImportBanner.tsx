@@ -7,6 +7,7 @@ import {
 import type { PlaylistDownloadPriority, PlaylistImportResult, PlaylistSummary } from '../lib/types';
 import { Cover } from './Cover';
 import { DownloadPriorityPicker } from './DownloadPriorityPicker';
+import { CloseIcon } from './Icons';
 import { SourceBadge } from './SourceBadge';
 
 interface DetectedCardProps {
@@ -107,9 +108,9 @@ export function PlaylistImportFeedback({
             type="button"
             onClick={onDismissError}
             aria-label="Fechar erro de importação"
-            className="shrink-0 rounded-lg px-2 py-1 text-xs text-red-200 hover:bg-red-500/25"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-red-200 hover:bg-red-500/25"
           >
-            ✕
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
       )}
@@ -136,7 +137,7 @@ export function PlaylistImportFeedback({
                 <button
                   type="button"
                   onClick={() => onOpenPlaylist(result.playlist)}
-                  className="mt-1.5 rounded-lg border border-emerald-300/30 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
+                  className="mt-1.5 inline-flex min-h-11 items-center rounded-lg border border-emerald-300/30 bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
                 >
                   Abrir no Catálogo →
                 </button>
@@ -147,9 +148,9 @@ export function PlaylistImportFeedback({
             type="button"
             onClick={onDismissResult}
             aria-label="Fechar resumo da importação"
-            className="shrink-0 rounded-lg px-2 py-1 text-xs text-emerald-200 hover:bg-emerald-500/20"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-emerald-200 hover:bg-emerald-500/20"
           >
-            ✕
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
       )}

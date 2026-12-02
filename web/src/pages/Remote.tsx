@@ -5,6 +5,24 @@ import { Cover } from '../components/Cover';
 import { DiscoveryModal, type DiscoveryRequestContext } from '../components/DiscoveryModal';
 import { GenreBadges } from '../components/GenreBadges';
 import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
+import {
+  CloseIcon,
+  DownloadIcon,
+  EditIcon,
+  HistoryIcon,
+  LibraryIcon,
+  LockIcon,
+  MicIcon,
+  PauseIcon,
+  PlayIcon,
+  QueueIcon,
+  RefreshIcon,
+  SearchIcon,
+  SettingsIcon,
+  SkipIcon,
+  SpeakerIcon,
+  UnlockIcon,
+} from '../components/Icons';
 import { LyricsView } from '../components/LyricsView';
 import { PlaylistImportDetectedCard, PlaylistImportFeedback } from '../components/PlaylistImportBanner';
 import type { PlaylistImportOptions } from '../components/PlaylistImportForm';
@@ -28,7 +46,8 @@ import {
   playlistTrackFromResult,
   playlistTrackFromTrack,
 } from '../lib/catalog';
-import { formatTime } from '../lib/format';
+import { formatSearchSourceError, formatSourceDisplayName, formatUserError } from '../lib/errors';
+import { formatTime, splitDisplayTrackTitle } from '../lib/format';
 import { activateHostPin, takePinFromUrl } from '../lib/hostPin';
 import { applyKaraokeFilter } from '../lib/karaoke';
 import {
@@ -260,7 +279,7 @@ export const Remote = ({
         const updated = await api.updateLyricsOffset(current.trackId, clamped);
         setLyrics(updated);
       } catch (err) {
-        toast.show((err as Error).message, true);
+        toast.show(formatUserError(err), true);
       } finally {
         setLyricsSyncBusy(false);
       }
@@ -275,7 +294,7 @@ export const Remote = ({
       reloadLyrics();
       toast.show('Buscando letra novamente…');
     } catch (err) {
-      toast.show((err as Error).message, true);
+      toast.show(formatUserError(err), true);
     } finally {
       setLyricsSyncBusy(false);
     }
@@ -399,7 +418,7 @@ export const Remote = ({
       const res = await api.history(30);
       setHistory(res.history);
     } catch (err) {
-      setHistoryError((err as Error).message);
+      setHistoryError(formatUserError(err, 'Não foi possível carregar o histórico.'));
     } finally {
       setHistoryLoading(false);
     }
@@ -434,7 +453,7 @@ export const Remote = ({
       setErrors(res.errors);
       setSearchedQuery(displayQuery || null);
     } catch (err) {
-      if ((err as Error).name !== 'AbortError') toast.show((err as Error).message, true);
+      if ((err as Error).name !== 'AbortError') toast.show(formatUserError(err, 'Não foi possível buscar agora.'), true);
     } finally {
       if (abortRef.current === controller) setLoading(false);
     }
@@ -504,7 +523,7 @@ export const Remote = ({
         markUnavailable(result);
         setUnavailableConfirm({ result, playNext: false });
       } else {
-        toast.show((err as Error).message, true);
+        toast.show(formatUserError(err, 'Não foi possível adicionar a música.'), true);
       }
     } finally {
       setAdding(null);
@@ -519,19 +538,19 @@ export const Remote = ({
       const outcome = await api.enqueue(result, { playNext: true, ...(force ? { force: true } : {}) });
       toast.show(
         outcome.duplicate
-          ? 'Movida para tocar a seguir 👑'
+          ? 'Movida para tocar a seguir'
           : outcome.cached
-            ? 'Marcada para tocar a seguir 👑'
+            ? 'Marcada para tocar a seguir'
             : playbackOutput.type === 'spotify'
-              ? 'Marcada para tocar a seguir via Spotify Connect 👑'
-              : 'Marcada para tocar a seguir! Baixando em segundo plano… 👑',
+              ? 'Marcada para tocar a seguir via Spotify Connect'
+              : 'Marcada para tocar a seguir! Baixando em segundo plano…',
       );
     } catch (err) {
       if (isUnavailableError(err)) {
         markUnavailable(result);
         setUnavailableConfirm({ result, playNext: true });
       } else {
-        toast.show((err as Error).message, true);
+        toast.show(formatUserError(err, 'Não foi possível marcar para tocar a seguir.'), true);
       }
     } finally {
       setAddingNext(null);
@@ -567,7 +586,7 @@ export const Remote = ({
         toast.show(`As faixas de "${albumName}" já estavam na fila — votos registrados 👍`);
       }
     } catch (err) {
-      toast.show((err as Error).message, true);
+      toast.show(formatUserError(err, 'Não foi possível adicionar o álbum.'), true);
     }
   };
 
@@ -580,13 +599,13 @@ export const Remote = ({
       }
       if (outcome.enqueued > 0) {
         toast.show(
-          `${outcome.enqueued} música${outcome.enqueued === 1 ? '' : 's'} de "${playlist.name}" adicionada${outcome.enqueued === 1 ? '' : 's'}${shuffle ? ' (embaralhadas)' : ''} ⚡`,
+          `${outcome.enqueued} música${outcome.enqueued === 1 ? '' : 's'} de "${playlist.name}" adicionada${outcome.enqueued === 1 ? '' : 's'}${shuffle ? ' (embaralhadas)' : ''}`,
         );
       } else if (outcome.duplicates > 0) {
-        toast.show(`As faixas de "${playlist.name}" já estavam na fila 👍`);
+        toast.show(`As faixas de "${playlist.name}" já estavam na fila`);
       }
     } catch (err) {
-      toast.show((err as Error).message, true);
+      toast.show(formatUserError(err, 'Não foi possível adicionar a playlist.'), true);
     }
   };
 
@@ -659,10 +678,10 @@ export const Remote = ({
       setHostVerified(true);
       setHostPinOpen(false);
       setPinInput('');
-      toast.show('Modo Controlador Principal ativado 🎛');
+      toast.show('Modo Controlador Principal ativado');
     } catch (err) {
       setHostPin(previous);
-      setPinError((err as Error).message);
+      setPinError(formatUserError(err, 'Não foi possível validar o PIN agora.'));
     } finally {
       setPinBusy(false);
     }
@@ -672,8 +691,8 @@ export const Remote = ({
     setDiscoveryContext(buildDiscoveryContext(req));
   }, []);
 
-  const vote = (entry: QueueEntry) => api.vote(entry.id).catch((err) => toast.show(err.message, true));
-  const remove = (entry: QueueEntry) => api.remove(entry.id).catch((err) => toast.show(err.message, true));
+  const vote = (entry: QueueEntry) => api.vote(entry.id).catch((err) => toast.show(formatUserError(err), true));
+  const remove = (entry: QueueEntry) => api.remove(entry.id).catch((err) => toast.show(formatUserError(err), true));
   const smartShuffleEnabled = resolveSmartShuffleEnabled(smartShuffle, config);
 
   const toggleSmartShuffle = async (nextEnabled: boolean) => {
@@ -685,7 +704,7 @@ export const Remote = ({
       setSmartShuffle(nextState);
       setConfig((prev) => mergeSmartShuffleIntoConfig(prev, nextState));
       if (res.enabled) {
-        toast.show('✨ Mistura IA ativada — intercalando recomendações na vibe atual');
+        toast.show('Mistura IA ativada — intercalando recomendações na vibe atual');
       } else if (res.removed > 0) {
         toast.show(
           `Mistura IA desativada — ${res.removed} sugest${res.removed === 1 ? 'ão removida' : 'ões removidas'}`,
@@ -694,13 +713,14 @@ export const Remote = ({
         toast.show('Mistura IA desativada');
       }
     } catch (err) {
-      toast.show((err as Error).message, true);
+      toast.show(formatUserError(err), true);
     } finally {
       setSmartShuffleBusy(false);
     }
   };
 
   const tabs = TABS.filter((t) => t.id !== 'spotify' || config?.spotify.configured);
+  const currentDisplay = current ? splitDisplayTrackTitle(current.track.title, current.track.artist) : null;
 
   return (
     <div className="mx-auto flex min-h-full max-w-3xl flex-col pb-24 lg:max-w-4xl">
@@ -711,7 +731,7 @@ export const Remote = ({
               type="button"
               data-kiosk-default="true"
               onClick={onClose}
-              className="w-full rounded-xl bg-accent px-4 py-2.5 text-center text-xs font-bold text-white shadow-md shadow-accent/30 transition hover:brightness-110 sm:w-auto sm:text-sm"
+              className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-accent px-4 py-2.5 text-center text-xs font-bold text-white shadow-md shadow-accent/30 transition hover:brightness-110 sm:w-auto sm:text-sm"
             >
               {EMBEDDED_GUEST_RETURN_LABEL}
             </button>
@@ -724,7 +744,7 @@ export const Remote = ({
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-accent-2/40 bg-accent-2/10 p-2 sm:px-3.5 sm:py-2">
             <a
               href={STANDALONE_KIOSK_RETURN_HREF}
-              className="w-full rounded-xl bg-white/15 px-3.5 py-2 text-center text-xs font-bold text-white transition hover:bg-white/25 sm:w-auto sm:text-sm"
+              className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-white/15 px-3.5 py-2 text-center text-xs font-bold text-white transition hover:bg-white/25 sm:w-auto sm:text-sm"
             >
               {STANDALONE_KIOSK_RETURN_LABEL}
             </a>
@@ -733,11 +753,11 @@ export const Remote = ({
             </span>
           </div>
         )}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xl font-black tracking-tight">
-            jkbox<span className="text-accent">studio</span>
+            jkbox<span className="text-purple-400">studio</span>
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {canEditMetadata && hostDownloadsActive > 0 && (
               <button
                 type="button"
@@ -749,9 +769,10 @@ export const Remote = ({
                 }}
                 aria-label={`${hostDownloadsActive} ${hostDownloadsActive === 1 ? 'download' : 'downloads'} na fila — abrir fila de downloads`}
                 title="Abrir a fila de downloads"
-                className="rounded-full border border-accent-2/40 bg-accent-2/15 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-accent-2/25"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border border-accent-2/40 bg-accent-2/15 px-3 py-2 text-xs font-semibold text-cyan-100 transition hover:bg-accent-2/25"
               >
-                ↓ {hostDownloadsActive}
+                <DownloadIcon className="h-3.5 w-3.5" />
+                <span className="tabular-nums">{hostDownloadsActive}</span>
               </button>
             )}
             {canEditMetadata && (
@@ -765,13 +786,14 @@ export const Remote = ({
                   setHostPanelOpen(true);
                 }}
                 title="Configurações do Controlador Principal: Instalar app, Player & TV, Auto-DJ, Spotify, Acervo & Rede"
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${
                   spotifyBadge
                     ? 'border-green-400/50 bg-green-500/20 text-green-200 hover:bg-green-500/30'
                     : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15'
                 }`}
               >
-                {spotifyBadge ? '⚙︎ Config · Spotify' : '⚙︎ Configurações'}
+                <SettingsIcon className="h-3.5 w-3.5" />
+                <span>{spotifyBadge ? 'Config · Spotify' : 'Configurações'}</span>
               </button>
             )}
             {!embedded && config?.hostPinRequired && (
@@ -790,43 +812,54 @@ export const Remote = ({
                     setHostPinOpen(true);
                   }
                 }}
+                aria-label={hostVerified ? 'Bloquear modo host' : 'Entrar no modo host'}
                 title={hostVerified ? 'Modo host ativo (clique para bloquear)' : 'Entrar no modo host para editar metadados e escolher saída'}
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${
                   hostVerified
                     ? 'border-accent/50 bg-accent/20 text-purple-100 hover:bg-accent/30'
-                    : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15 hover:text-white'
+                    : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
                 }`}
               >
-                {hostVerified ? '🔓 Host' : '🔒 Host'}
+                {hostVerified ? <UnlockIcon className="h-3.5 w-3.5" /> : <LockIcon className="h-3.5 w-3.5" />}
+                <span>Host</span>
               </button>
             )}
-            <span className={`text-xs ${connected ? 'text-emerald-400' : 'text-red-400'}`}>{connected ? '● ao vivo' : '● reconectando'}</span>
+            <span className={`inline-flex items-center gap-1.5 text-xs ${connected ? 'text-emerald-400' : 'text-red-400'}`}>
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-red-400'}`} />
+              {connected ? 'ao vivo' : 'reconectando'}
+            </span>
           </div>
         </div>
 
-        {current && (
+        {current && currentDisplay && (
           <div className="glass flex flex-col gap-2 p-2">
             <div className={canEditMetadata ? 'flex flex-col gap-2 sm:flex-row sm:items-center' : 'flex items-center gap-2'}>
               <button
                 type="button"
                 onClick={() => setView('lyrics')}
                 title="Abrir letra sincronizada"
-                className="flex min-w-0 flex-1 items-center gap-3 rounded-xl p-0.5 text-left transition hover:bg-white/5"
+                className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl p-1 text-left transition hover:bg-white/5"
               >
-                <Cover src={current.track.thumbnail} alt={current.track.title} className="h-12 w-12 shrink-0 rounded-lg" />
+                <Cover src={current.track.thumbnail} alt={currentDisplay.title} className="h-12 w-12 shrink-0 rounded-lg" />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold">
-                    {position.paused ? '⏸' : '▶'} {current.track.title}
+                  <p className="flex items-start gap-1.5 text-sm font-semibold leading-snug">
+                    <span className="mt-0.5 text-purple-300" aria-hidden="true">
+                      {position.paused ? <PauseIcon className="h-3.5 w-3.5" /> : <PlayIcon className="h-3.5 w-3.5" />}
+                    </span>
+                    <span className="min-w-0 flex-1 line-clamp-2">{currentDisplay.title}</span>
                   </p>
-                  <p className="truncate text-xs text-zinc-400">{current.track.artist}</p>
-                  {spotifyBadge && (
-                    <p className="mt-0.5 truncate text-[11px] font-medium text-green-300">{spotifyBadge}</p>
+                  <p className="truncate text-xs text-zinc-400">{currentDisplay.artist || '—'}</p>
+                  {playbackOutput.type === 'spotify' && (
+                    <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-green-300">
+                      <SpeakerIcon className="h-3 w-3" />
+                      <span className="truncate">{playbackOutput.deviceName} · Spotify Connect</span>
+                    </p>
                   )}
                   <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
                     <div className="h-full bg-accent" style={{ width: `${duration ? Math.min(100, (livePositionSec / duration) * 100) : 0}%` }} />
                   </div>
                 </div>
-                <span className="shrink-0 text-xs text-zinc-400">{formatTime(livePositionSec)}</span>
+                <span className="shrink-0 text-xs tabular-nums text-zinc-400">{formatTime(livePositionSec)}</span>
               </button>
               {canEditMetadata && (
                 <div
@@ -843,7 +876,7 @@ export const Remote = ({
                     title={cardToggleLabel}
                     className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-50 sm:flex-initial"
                   >
-                    <span aria-hidden="true">{position.paused ? '▶' : '❚❚'}</span>
+                    {position.paused ? <PlayIcon className="h-3.5 w-3.5" /> : <PauseIcon className="h-3.5 w-3.5" />}
                     <span className="sm:hidden">{position.paused ? 'Tocar' : 'Pausar'}</span>
                   </button>
                   <button
@@ -855,13 +888,13 @@ export const Remote = ({
                     title="Pular faixa atual"
                     className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50 sm:flex-initial"
                   >
-                    <span aria-hidden="true">⏭</span>
+                    <SkipIcon className="h-3.5 w-3.5" />
                     <span className="sm:hidden">Pular</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
-                    aria-label={`Adicionar ${current.track.title} à playlist`}
+                    aria-label={`Adicionar ${currentDisplay.title} à playlist`}
                     title="Adicionar faixa tocando agora a uma playlist"
                     className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
                   >
@@ -871,9 +904,9 @@ export const Remote = ({
                 </div>
               )}
             </div>
-            <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-1.5">
-              <span className="pl-1 text-[11px] text-zinc-400">Reagir na TV</span>
-              <div className="flex items-center gap-1" role="group" aria-label="Reações ao vivo">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+              <span className="pl-1 text-xs text-zinc-400">Reagir na TV</span>
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Reações ao vivo">
                 {REACTION_EMOJIS.map((emoji) => (
                   <button
                     key={emoji}
@@ -881,7 +914,7 @@ export const Remote = ({
                     disabled={!connected}
                     aria-label={`Enviar reação ${emoji}`}
                     onClick={() => sendReaction(emoji)}
-                    className={`rounded-lg px-2 py-1 text-base transition active:scale-90 disabled:opacity-40 ${
+                    className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-lg transition active:scale-90 disabled:opacity-40 ${
                       lastReactionEmoji === emoji ? 'scale-110 bg-accent/30' : 'bg-white/10 hover:bg-white/20'
                     }`}
                   >
@@ -894,7 +927,7 @@ export const Remote = ({
         )}
 
         <label className="flex items-center gap-2 text-sm">
-          <span className="text-zinc-400">Seu nome:</span>
+          <span className="shrink-0 text-zinc-300">Seu nome:</span>
           <input
             value={name}
             onChange={(e) => {
@@ -903,30 +936,31 @@ export const Remote = ({
             }}
             maxLength={40}
             placeholder="Convidado"
-            className="min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-1.5 outline-none focus:ring-2 focus:ring-accent"
+            className="min-h-11 min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-2 text-base placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent sm:text-sm"
           />
         </label>
 
         <div className="grid grid-cols-4 gap-1 rounded-xl bg-white/5 p-1 text-[11px] sm:text-sm" role="tablist" aria-label="Abas do controle remoto">
           {(
             [
-              { id: 'search', label: '🔎 Buscar' },
-              { id: 'queue', label: `🎶 Fila (${listedQueue.length})` },
-              { id: 'lyrics', label: '🎤 Letra' },
-              { id: 'history', label: '🕘 Histórico' },
+              { id: 'search', label: 'Buscar', icon: SearchIcon },
+              { id: 'queue', label: `Fila (${listedQueue.length})`, icon: QueueIcon },
+              { id: 'lyrics', label: 'Letra', icon: MicIcon },
+              { id: 'history', label: 'Histórico', icon: HistoryIcon },
             ] as const
-          ).map((tab) => (
+          ).map(({ id, label, icon: TabIcon }) => (
             <button
-              key={tab.id}
+              key={id}
               type="button"
               role="tab"
-              aria-selected={view === tab.id}
-              onClick={() => setView(tab.id)}
-              className={`truncate rounded-lg px-1.5 py-2 font-semibold transition sm:px-2 ${
-                view === tab.id ? 'bg-white text-zinc-900' : 'text-zinc-300 hover:text-white'
+              aria-selected={view === id}
+              onClick={() => setView(id)}
+              className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-lg px-1 py-2 font-semibold transition sm:gap-1.5 sm:px-2 ${
+                view === id ? 'bg-white text-zinc-900' : 'text-zinc-300 hover:text-white'
               }`}
             >
-              {tab.label}
+              <TabIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              <span className="truncate">{label}</span>
             </button>
           ))}
         </div>
@@ -944,13 +978,17 @@ export const Remote = ({
               }}
               placeholder={
                 source === 'local'
-                  ? 'Filtrar categorias, álbuns, artistas ou músicas…'
-                  : 'Nome da música ou link do YouTube/Spotify'
+                  ? 'Filtrar no acervo'
+                  : 'Música, artista ou link'
               }
               enterKeyHint="search"
-              className="min-w-0 flex-1 rounded-xl bg-white/10 px-4 py-3 outline-none focus:ring-2 focus:ring-accent"
+              className="min-h-11 min-w-0 flex-1 rounded-xl bg-white/10 px-4 py-2.5 text-base placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent sm:text-sm"
             />
-            <button type="submit" className="rounded-xl bg-accent px-4 font-semibold disabled:opacity-50" disabled={loading && source !== 'local'}>
+            <button
+              type="submit"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-accent px-4 font-semibold text-white disabled:opacity-50"
+              disabled={loading && source !== 'local'}
+            >
               {loading && source !== 'local' ? '…' : 'Buscar'}
             </button>
           </form>
@@ -974,7 +1012,9 @@ export const Remote = ({
                     void runSearch(applyKaraokeFilter(query, karaoke), tab.id, query.trim());
                   }
                 }}
-                className={`rounded-full px-3 py-1 text-sm ${source === tab.id ? 'bg-accent text-white' : 'bg-white/10 text-zinc-300'}`}
+                className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-3.5 py-2 text-sm font-medium transition ${
+                  source === tab.id ? 'bg-accent text-white' : 'bg-white/10 text-zinc-200 hover:bg-white/15'
+                }`}
               >
                 {tab.label}
               </button>
@@ -984,13 +1024,14 @@ export const Remote = ({
               aria-pressed={karaoke}
               onClick={toggleKaraoke}
               title="Adicionar filtro karaokê na busca do YouTube"
-              className={`rounded-full border px-3 py-1 text-sm font-medium transition ${
+              className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition ${
                 karaoke
                   ? 'border-accent bg-accent/25 text-white shadow-sm'
-                  : 'border-white/10 bg-white/10 text-zinc-300 hover:bg-white/15 hover:text-white'
+                  : 'border-white/10 bg-white/10 text-zinc-200 hover:bg-white/15 hover:text-white'
               }`}
             >
-              🎤 Karaokê
+              <MicIcon className="h-3.5 w-3.5" />
+              <span>Karaokê</span>
             </button>
           </div>
 
@@ -1035,15 +1076,16 @@ export const Remote = ({
           ) : (
             <>
               {Object.entries(errors).map(([src, message]) => (
-                <p key={src} className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                  {src}: {message}
-                </p>
+                <div key={src} role="alert" className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2.5 text-xs text-red-200">
+                  <span className="font-semibold text-red-100">{formatSourceDisplayName(src)}:</span>{' '}
+                  {formatSearchSourceError(src, message)}
+                </div>
               ))}
 
-              {loading && results.length === 0 && <p className="py-8 text-center text-sm text-zinc-500">Buscando…</p>}
+              {loading && results.length === 0 && <p className="py-8 text-center text-sm text-zinc-400">Buscando…</p>}
               {!loading && results.length === 0 && (
                 <div className="flex flex-col items-center gap-3 py-8 text-center">
-                  <p className="text-sm text-zinc-500">
+                  <p className="text-sm text-zinc-400">
                     {searchedQuery
                       ? `Nenhum resultado para '${searchedQuery}'`
                       : `Busque por nome ou cole um link do YouTube${config?.spotify.configured ? ' ou Spotify' : ''}.`}
@@ -1051,9 +1093,10 @@ export const Remote = ({
                   <button
                     type="button"
                     onClick={() => setSource('local')}
-                    className="rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
                   >
-                    📚 Explorar Acervo por Categorias, Álbuns e Artistas
+                    <LibraryIcon className="h-4 w-4" />
+                    <span>Explorar Acervo por Categorias, Álbuns e Artistas</span>
                   </button>
                 </div>
               )}
@@ -1064,6 +1107,7 @@ export const Remote = ({
                   const busy = adding === key || addingNext === key;
                   const editable = canEditMetadata ? editableFromResult(result) : null;
                   const playlistTrack = canEditMetadata && result.cached !== false ? playlistTrackFromResult(result) : null;
+                  const display = splitDisplayTrackTitle(result.title, result.artist);
                   return (
                     <li
                       key={key}
@@ -1074,11 +1118,11 @@ export const Remote = ({
                       }
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <Cover src={result.thumbnail} alt={result.title} className="h-14 w-14 shrink-0 rounded-lg" />
+                        <Cover src={result.thumbnail} alt={display.title} className="h-14 w-14 shrink-0 rounded-lg" />
                         <div className="min-w-0 flex-1">
-                          <p className="truncate font-medium">{result.title}</p>
+                          <p className="line-clamp-2 font-medium leading-snug">{display.title}</p>
                           <p className="truncate text-xs text-zinc-400">
-                            {result.artist || '—'} · {formatTime(result.durationSec)}
+                            {display.artist || '—'} · {formatTime(result.durationSec)}
                           </p>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <SourceBadge
@@ -1096,20 +1140,20 @@ export const Remote = ({
                           <button
                             type="button"
                             onClick={() => setEditingTrack(editable)}
-                            aria-label={`Editar metadados de ${result.title}`}
+                            aria-label={`Editar metadados de ${display.title}`}
                             title="Editar categoria, álbum ou metadados"
-                            className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-300 transition hover:bg-white/15 hover:text-white"
+                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
                           >
-                            ✎
+                            <EditIcon className="h-4 w-4" />
                           </button>
                         )}
                         {playlistTrack && (
                           <button
                             type="button"
                             onClick={() => setPlaylistPickerTrack(playlistTrack)}
-                            aria-label={`Adicionar ${result.title} à playlist`}
+                            aria-label={`Adicionar ${display.title} à playlist`}
                             title="Adicionar à playlist"
-                            className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
                           >
                             <span className="sm:hidden">+ PL</span>
                             <span className="hidden sm:inline">+ Playlist</span>
@@ -1121,17 +1165,15 @@ export const Remote = ({
                             onClick={() => void addPlayNext(result)}
                             disabled={busy}
                             title="Tocar a seguir"
-                            aria-label={`Tocar a seguir ${result.title}`}
-                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-2.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
+                            aria-label={`Tocar a seguir ${display.title}`}
+                            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
                           >
                             {addingNext === key ? (
                               '…'
                             ) : (
                               <>
-                                <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3 w-3">
-                                  <path d="M2.5 3.4a.6.6 0 0 1 .9-.5l6.4 4.6a.6.6 0 0 1 0 1l-6.4 4.6a.6.6 0 0 1-.9-.5V3.4Zm9.5-.2a.7.7 0 0 1 .7.7v8.2a.7.7 0 1 1-1.4 0V3.9a.7.7 0 0 1 .7-.7Z" />
-                                </svg>
-                                A seguir
+                                <SkipIcon className="h-3.5 w-3.5" />
+                                <span>A seguir</span>
                               </>
                             )}
                           </button>
@@ -1140,7 +1182,7 @@ export const Remote = ({
                           type="button"
                           onClick={() => void add(result)}
                           disabled={busy}
-                          className="shrink-0 whitespace-nowrap rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50"
+                          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50"
                         >
                           {adding === key ? '…' : '+ Fila'}
                         </button>
@@ -1201,12 +1243,12 @@ export const Remote = ({
                       {((lyrics?.offsetMs ?? 0) / 1000).toFixed(1)}s
                     </code>
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       disabled={lyricsSyncBusy}
                       onClick={() => void adjustLyricsOffset((lyrics?.offsetMs ?? 0) - 500)}
-                      className="rounded-lg bg-white/10 px-2.5 py-1.5 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
                     >
                       -0.5s
                     </button>
@@ -1214,7 +1256,7 @@ export const Remote = ({
                       type="button"
                       disabled={lyricsSyncBusy || (lyrics?.offsetMs ?? 0) === 0}
                       onClick={() => void adjustLyricsOffset(0)}
-                      className="rounded-lg bg-white/10 px-2.5 py-1.5 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
                     >
                       Zerar
                     </button>
@@ -1222,7 +1264,7 @@ export const Remote = ({
                       type="button"
                       disabled={lyricsSyncBusy}
                       onClick={() => void adjustLyricsOffset((lyrics?.offsetMs ?? 0) + 500)}
-                      className="rounded-lg bg-white/10 px-2.5 py-1.5 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
                     >
                       +0.5s
                     </button>
@@ -1230,7 +1272,7 @@ export const Remote = ({
                       type="button"
                       disabled={lyricsSyncBusy}
                       onClick={() => void refreshTrackLyrics()}
-                      className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 font-semibold text-zinc-200 hover:bg-white/15 disabled:opacity-50"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-white/10 bg-white/5 px-3 py-2 font-semibold text-zinc-200 hover:bg-white/15 disabled:opacity-50"
                     >
                       Rebuscar
                     </button>
@@ -1249,40 +1291,44 @@ export const Remote = ({
             </>
           ) : (
             <div className="glass flex flex-col items-center gap-3 px-6 py-12 text-center">
-              <span className="text-4xl">🎤</span>
+              <MicIcon className="h-10 w-10 text-purple-300" />
               <p className="font-semibold">Nenhuma música tocando agora</p>
               <p className="text-sm text-zinc-400">Peça uma música para acompanhar a letra sincronizada em tempo real.</p>
               <button
                 type="button"
                 onClick={() => setView('search')}
-                className="mt-1 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white"
+                className="mt-1 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white"
               >
-                🔎 Buscar música
+                <SearchIcon className="h-4 w-4" />
+                <span>Buscar música</span>
               </button>
             </div>
           )}
         </section>
       ) : (
         <section className="flex flex-col gap-3 px-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">Já tocou</h2>
             <button
               type="button"
               onClick={() => void loadHistory()}
               disabled={historyLoading}
-              className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-white/20 disabled:opacity-50"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/20 disabled:opacity-50"
             >
-              {historyLoading ? 'Atualizando…' : 'Atualizar'}
+              <RefreshIcon className={`h-3.5 w-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
+              <span>{historyLoading ? 'Atualizando…' : 'Atualizar'}</span>
             </button>
           </div>
           {historyError && (
-            <p className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300">{historyError}</p>
+            <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              {historyError}
+            </p>
           )}
           {historyLoading && history.length === 0 ? (
-            <p className="py-8 text-center text-sm text-zinc-500">Carregando histórico…</p>
+            <p className="py-8 text-center text-sm text-zinc-400">Carregando histórico…</p>
           ) : history.length === 0 ? (
             <div className="glass flex flex-col items-center gap-3 px-6 py-12 text-center">
-              <span className="text-4xl">🕘</span>
+              <HistoryIcon className="h-10 w-10 text-purple-300" />
               <p className="font-semibold">Nenhuma música tocou ainda</p>
               <p className="text-sm text-zinc-400">As músicas finalizadas aparecem aqui para você pedir de novo com 1 toque.</p>
             </div>
@@ -1292,6 +1338,7 @@ export const Remote = ({
                 const key = `${entry.track.source}:${entry.track.sourceId}`;
                 const busy = adding === key || addingNext === key;
                 const playedAt = formatPlayedAt(entry.finishedAt);
+                const display = splitDisplayTrackTitle(entry.track.title, entry.track.artist);
                 return (
                   <li
                     key={entry.id}
@@ -1302,11 +1349,11 @@ export const Remote = ({
                     }
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <Cover src={entry.track.thumbnail} alt={entry.track.title} className="h-12 w-12 shrink-0 rounded-lg" />
+                      <Cover src={entry.track.thumbnail} alt={display.title} className="h-12 w-12 shrink-0 rounded-lg" />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium">{entry.track.title}</p>
+                        <p className="line-clamp-2 font-medium leading-snug">{display.title}</p>
                         <p className="truncate text-xs text-zinc-400">
-                          {entry.track.artist || '—'} · {formatTime(entry.track.durationSec)} · por {entry.requesterName}
+                          {display.artist || '—'} · {formatTime(entry.track.durationSec)} · por {entry.requesterName}
                           {playedAt ? ` · ${playedAt}` : ''}
                         </p>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -1321,18 +1368,18 @@ export const Remote = ({
                           <button
                             type="button"
                             onClick={() => setEditingTrack(editableFromTrack(entry.track))}
-                            aria-label={`Editar metadados de ${entry.track.title}`}
+                            aria-label={`Editar metadados de ${display.title}`}
                             title="Editar categoria, álbum ou metadados"
-                            className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-300 transition hover:bg-white/15 hover:text-white"
+                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
                           >
-                            ✎
+                            <EditIcon className="h-4 w-4" />
                           </button>
                           <button
                             type="button"
                             onClick={() => setPlaylistPickerTrack(playlistTrackFromTrack(entry.track))}
-                            aria-label={`Adicionar ${entry.track.title} à playlist`}
+                            aria-label={`Adicionar ${display.title} à playlist`}
                             title="Adicionar à playlist"
-                            className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
                           >
                             <span className="sm:hidden">+ PL</span>
                             <span className="hidden sm:inline">+ Playlist</span>
@@ -1345,17 +1392,15 @@ export const Remote = ({
                           onClick={() => void addPlayNext(trackToSearchResult(entry.track))}
                           disabled={busy}
                           title="Tocar a seguir"
-                          aria-label={`Tocar a seguir ${entry.track.title}`}
-                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-2.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
+                          aria-label={`Tocar a seguir ${display.title}`}
+                          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
                         >
                           {addingNext === key ? (
                             '…'
                           ) : (
                             <>
-                              <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3 w-3">
-                                <path d="M2.5 3.4a.6.6 0 0 1 .9-.5l6.4 4.6a.6.6 0 0 1 0 1l-6.4 4.6a.6.6 0 0 1-.9-.5V3.4Zm9.5-.2a.7.7 0 0 1 .7.7v8.2a.7.7 0 1 1-1.4 0V3.9a.7.7 0 0 1 .7-.7Z" />
-                              </svg>
-                              A seguir
+                              <SkipIcon className="h-3.5 w-3.5" />
+                              <span>A seguir</span>
                             </>
                           )}
                         </button>
@@ -1364,7 +1409,7 @@ export const Remote = ({
                         type="button"
                         onClick={() => void add(trackToSearchResult(entry.track))}
                         disabled={busy}
-                        className="shrink-0 whitespace-nowrap rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50"
+                        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50"
                       >
                         {adding === key ? '…' : '+ Fila'}
                       </button>
@@ -1528,7 +1573,7 @@ function UnavailableConfirmDialog({ title, canEditMetadata, onClose, onConfirm }
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-semibold text-zinc-200 hover:bg-white/15"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm font-semibold text-zinc-200 hover:bg-white/15"
           >
             {canEditMetadata ? 'Cancelar' : 'Entendi'}
           </button>
@@ -1536,7 +1581,7 @@ function UnavailableConfirmDialog({ title, canEditMetadata, onClose, onConfirm }
             <button
               type="button"
               onClick={onConfirm}
-              className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-white px-4 py-2 text-sm font-semibold text-zinc-900"
             >
               Adicionar mesmo assim
             </button>
@@ -1587,7 +1632,7 @@ function HostPinDialog({
         onClick={(e) => e.stopPropagation()}
         className="flex w-full max-w-sm flex-col gap-3 rounded-3xl border border-white/15 bg-panel p-5 shadow-2xl outline-none"
       >
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 id="host-pin-title" className="text-base font-bold">
             Controlador Principal
           </h2>
@@ -1596,13 +1641,13 @@ function HostPinDialog({
             onClick={onClose}
             disabled={pinBusy}
             aria-label="Fechar"
-            className="rounded-lg px-2 py-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
           >
-            ✕
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
         <p className="text-xs text-zinc-400">
-          Informe o PIN do Controlador Principal (exibido no painel ⚙︎ Host da TV) para liberar Player &amp; TV, Auto-DJ,
+          Informe o PIN do Controlador Principal (exibido no painel Host da TV) para liberar Player &amp; TV, Auto-DJ,
           Spotify e Acervo.
         </p>
         <form onSubmit={onSubmit} className="flex flex-col gap-3">
@@ -1613,7 +1658,7 @@ function HostPinDialog({
             inputMode="numeric"
             autoFocus
             placeholder="PIN do host"
-            className="rounded-xl bg-white/10 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-accent"
+            className="min-h-11 rounded-xl bg-white/10 px-3 py-2 text-base text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent sm:text-sm"
           />
           {pinError && <p className="rounded-lg bg-red-500/15 px-3 py-1.5 text-xs text-red-200">{pinError}</p>}
           <div className="flex justify-end gap-2">
@@ -1621,14 +1666,14 @@ function HostPinDialog({
               type="button"
               onClick={onClose}
               disabled={pinBusy}
-              className="rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold hover:bg-white/20"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-white/10 px-4 py-2 text-xs font-semibold hover:bg-white/20"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={pinBusy}
-              className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
             >
               {pinBusy ? 'Verificando…' : 'Desbloquear'}
             </button>

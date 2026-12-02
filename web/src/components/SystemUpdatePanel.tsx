@@ -256,7 +256,7 @@ export function SystemUpdatePanel({
             type="button"
             disabled={checking || updating}
             onClick={() => void loadStatus(true, true)}
-            className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-zinc-100 transition hover:bg-white/20 disabled:opacity-50"
+            className="min-h-11 rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-zinc-100 transition hover:bg-white/20 disabled:opacity-50"
           >
             {checking ? 'Procurando atualizações…' : 'Procurar atualizações'}
           </button>
@@ -294,7 +294,7 @@ export function SystemUpdatePanel({
                   type="button"
                   disabled={applying}
                   onClick={() => void handleApply()}
-                  className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+                  className="min-h-11 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
                 >
                   {applying ? 'Iniciando atualização…' : 'Atualizar agora'}
                 </button>
@@ -323,7 +323,7 @@ export function SystemUpdatePanel({
                   type="button"
                   disabled={applying}
                   onClick={() => void handleApply()}
-                  className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+                  className="min-h-11 rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
                 >
                   {applying ? 'Iniciando atualização…' : 'Tentar atualizar agora'}
                 </button>
@@ -363,7 +363,7 @@ function DockerUpdateHint({
               onToast(copied ? 'Comando copiado' : command),
             )
           }
-          className="shrink-0 rounded bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-white/20"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded bg-white/10 px-3 text-xs font-semibold text-white hover:bg-white/20"
         >
           Copiar
         </button>

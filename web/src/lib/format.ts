@@ -9,6 +9,56 @@ export function formatTime(totalSec: number | null | undefined): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
+function foldArtistCompare(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Separates `"Artist - Title"` into `{ title, artist }` when the artist is missing or
+ * redundantly repeated at the start of the title, keeping song names visible on 2-line cards.
+ */
+export function splitDisplayTrackTitle(
+  rawTitle: string,
+  rawArtist?: string | null,
+): { title: string; artist: string } {
+  const title = rawTitle.trim();
+  const artist = rawArtist?.trim() ?? '';
+  const match = title.match(/^(.+?)\s+[–—-]\s+(.+)$/);
+  if (!match) {
+    return { title: title || rawTitle, artist };
+  }
+
+  const left = match[1].trim();
+  const right = match[2].trim();
+  if (!left || !right) {
+    return { title: title || rawTitle, artist };
+  }
+
+  if (!artist || artist === '—') {
+    // Avoid splitting numbered tracks like "01 - Intro".
+    if (/^\d{1,3}$/.test(left)) {
+      return { title: title || rawTitle, artist };
+    }
+    return { title: right, artist: left };
+  }
+
+  const foldedArtist = foldArtistCompare(artist);
+  const foldedLeft = foldArtistCompare(left);
+  if (
+    foldedLeft === foldedArtist ||
+    (foldedLeft.length >= 3 && (foldedArtist.includes(foldedLeft) || foldedLeft.includes(foldedArtist)))
+  ) {
+    return { title: right, artist };
+  }
+
+  return { title: title || rawTitle, artist };
+}
+
 export type QrAddressMode = 'mdns' | 'ip';
 
 export type QrConfigInput = (Pick<AppConfig, 'publicUrl'> & { lanUrl?: string | null }) | null | undefined;

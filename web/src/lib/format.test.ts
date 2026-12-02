@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { QrAccessCard } from '../components/QrAccessCard';
-import { formatTime, isLoopback, remoteUrl, resolveRemoteAccessUrls, resolveRemoteQrUrl } from './format';
+import { formatTime, isLoopback, remoteUrl, resolveRemoteAccessUrls, resolveRemoteQrUrl, splitDisplayTrackTitle } from './format';
 
 describe('format helpers', () => {
   it('formats durations', () => {
@@ -143,5 +143,24 @@ describe('format helpers', () => {
     expect(isLoopback('http://localhost:3000/remote')).toBe(true);
     expect(isLoopback('http://127.0.0.1:3000/remote')).toBe(true);
     expect(isLoopback('http://192.168.0.10:3000/remote')).toBe(false);
+  });
+
+  it('splits redundant artist prefixes and empty-artist "Artist - Title" strings (#99)', () => {
+    expect(splitDisplayTrackTitle('Chitãozinho & Xororó - Evidências', 'Chitãozinho & Xororó')).toEqual({
+      title: 'Evidências',
+      artist: 'Chitãozinho & Xororó',
+    });
+    expect(splitDisplayTrackTitle('Chitãozinho & Xororó - Sinônimos', '')).toEqual({
+      title: 'Sinônimos',
+      artist: 'Chitãozinho & Xororó',
+    });
+    expect(splitDisplayTrackTitle('01 - Abertura', '')).toEqual({
+      title: '01 - Abertura',
+      artist: '',
+    });
+    expect(splitDisplayTrackTitle('Evidências', 'Chitãozinho & Xororó')).toEqual({
+      title: 'Evidências',
+      artist: 'Chitãozinho & Xororó',
+    });
   });
 });

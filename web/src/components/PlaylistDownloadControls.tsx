@@ -86,7 +86,7 @@ export function PlaylistDownloadControls({ playlist, onChanged, onToast }: Contr
               type="button"
               disabled={busy}
               onClick={() => void apply(current ?? 'normal', true)}
-              className="min-h-11 rounded-full border border-red-400/30 bg-red-500/15 px-3 text-xs font-semibold text-red-100 transition hover:bg-red-500/25 disabled:opacity-50 sm:min-h-8"
+              className="min-h-11 rounded-full border border-red-400/30 bg-red-500/15 px-3 text-xs font-semibold text-red-100 transition hover:bg-red-500/25 disabled:opacity-50"
             >
               Tentar {failed === 1 ? 'a falha' : `${failed} falhas`} de novo
             </button>

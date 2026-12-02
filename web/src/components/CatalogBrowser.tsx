@@ -14,7 +14,8 @@ import {
   playlistTrackFromResult,
   splitUncategorizedTracks,
 } from '../lib/catalog';
-import { formatTime } from '../lib/format';
+import { formatUserError } from '../lib/errors';
+import { formatTime, splitDisplayTrackTitle } from '../lib/format';
 import { applyKaraokeFilter } from '../lib/karaoke';
 import type {
   CatalogAlbum,
@@ -28,6 +29,22 @@ import type {
 } from '../lib/types';
 import { formatPlaylistOfflineProgress } from '../lib/playlistImport';
 import { Cover } from './Cover';
+import {
+  ArrowLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  DiscIcon,
+  DownloadIcon,
+  EditIcon,
+  LibraryIcon,
+  MicIcon,
+  MusicNoteIcon,
+  PlayIcon,
+  ShuffleIcon,
+  SkipIcon,
+  SparkleIcon,
+  TrashIcon,
+} from './Icons';
 import { PlaylistDownloadControls, PlaylistOfflineProgress } from './PlaylistDownloadControls';
 import { type ImportPlaylistHandler, PlaylistImportForm } from './PlaylistImportForm';
 import { SourceBadge } from './SourceBadge';
@@ -211,7 +228,7 @@ export function CatalogBrowser({
         }
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
-          setError((err as Error).message);
+          setError(formatUserError(err, 'Não foi possível carregar o acervo.'));
         }
       } finally {
         if (!signal.aborted) setLoading(false);
@@ -241,7 +258,7 @@ export function CatalogBrowser({
         }
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
-          setError((err as Error).message);
+          setError(formatUserError(err, 'Não foi possível carregar o acervo.'));
         }
       } finally {
         if (!signal.aborted) setLoading(false);
@@ -380,6 +397,7 @@ export function CatalogBrowser({
       : null;
 
     const busy = addingKey === key || addingNextKey === key;
+    const display = splitDisplayTrackTitle(result.title, result.artist);
 
     return (
       <li
@@ -392,16 +410,16 @@ export function CatalogBrowser({
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
           {showTrackNumber ? (
-            <span className="w-6 shrink-0 text-right text-xs font-semibold tabular-nums text-zinc-500">
+            <span className="w-6 shrink-0 text-right text-xs font-semibold tabular-nums text-zinc-400">
               {orderNum ?? '—'}
             </span>
           ) : (
-            <Cover src={result.thumbnail} alt={result.title} className="h-12 w-12 shrink-0 rounded-lg" />
+            <Cover src={result.thumbnail} alt={display.title} className="h-12 w-12 shrink-0 rounded-lg" />
           )}
           <div className="min-w-0 flex-1">
-            <p className="truncate font-medium">{result.title}</p>
+            <p className="line-clamp-2 font-medium leading-snug">{display.title}</p>
             <p className="truncate text-xs text-zinc-400">
-              {result.artist || '—'}
+              {display.artist || '—'}
               {!showTrackNumber && result.album ? ` · ${result.album}` : ''}
               {' · '}
               {formatTime(result.durationSec)}
@@ -426,20 +444,20 @@ export function CatalogBrowser({
             <button
               type="button"
               onClick={() => onEditTrack(editable)}
-              aria-label={`Editar metadados de ${result.title}`}
+              aria-label={`Editar metadados de ${display.title}`}
               title="Editar categoria, álbum ou metadados"
-              className="rounded-xl border border-white/10 bg-white/5 px-2 py-2 text-xs font-semibold text-zinc-300 transition hover:bg-white/15 hover:text-white"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
             >
-              ✎
+              <EditIcon className="h-4 w-4" />
             </button>
           )}
           {playlistTrack && !removePlaylistId && (
             <button
               type="button"
               onClick={() => onAddToPlaylist?.(playlistTrack)}
-              aria-label={`Adicionar ${result.title} à playlist`}
+              aria-label={`Adicionar ${display.title} à playlist`}
               title="Adicionar à playlist"
-              className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
             >
               <span className="sm:hidden">+ PL</span>
               <span className="hidden sm:inline">+ Playlist</span>
@@ -450,11 +468,11 @@ export function CatalogBrowser({
               type="button"
               disabled={removingTrackId === result.trackId}
               onClick={() => void handleRemoveFromPlaylist(removePlaylistId, result)}
-              aria-label={`Remover ${result.title} da playlist`}
+              aria-label={`Remover ${display.title} da playlist`}
               title="Remover desta playlist"
-              className="rounded-xl border border-red-400/25 bg-red-500/10 px-2.5 py-2 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 disabled:opacity-50"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-red-400/25 bg-red-500/10 px-2.5 py-2 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 disabled:opacity-50"
             >
-              {removingTrackId === result.trackId ? '…' : '✕'}
+              {removingTrackId === result.trackId ? '…' : <CloseIcon className="h-4 w-4" />}
             </button>
           )}
           {canEditMetadata && onPlayNext && (
@@ -463,17 +481,15 @@ export function CatalogBrowser({
               onClick={() => onPlayNext(result)}
               disabled={busy}
               title="Tocar a seguir"
-              aria-label={`Tocar a seguir ${result.title}`}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-2.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
+              aria-label={`Tocar a seguir ${display.title}`}
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
             >
               {addingNextKey === key ? (
                 '…'
               ) : (
                 <>
-                  <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3 w-3">
-                    <path d="M2.5 3.4a.6.6 0 0 1 .9-.5l6.4 4.6a.6.6 0 0 1 0 1l-6.4 4.6a.6.6 0 0 1-.9-.5V3.4Zm9.5-.2a.7.7 0 0 1 .7.7v8.2a.7.7 0 1 1-1.4 0V3.9a.7.7 0 0 1 .7-.7Z" />
-                  </svg>
-                  A seguir
+                  <SkipIcon className="h-3.5 w-3.5" />
+                  <span>A seguir</span>
                 </>
               )}
             </button>
@@ -482,7 +498,7 @@ export function CatalogBrowser({
             type="button"
             onClick={() => onAdd(result)}
             disabled={busy}
-            className="shrink-0 whitespace-nowrap rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-200 disabled:opacity-50"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-200 disabled:opacity-50"
           >
             {addingKey === key ? '…' : '+ Fila'}
           </button>
@@ -498,9 +514,10 @@ export function CatalogBrowser({
           type="button"
           data-kiosk-default={route.kind !== 'root' ? 'true' : undefined}
           onClick={goBack}
-          className="shrink-0 rounded-xl border border-white/10 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/10 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
         >
-          ← Voltar
+          <ArrowLeftIcon className="h-4 w-4" />
+          <span>Voltar</span>
         </button>
         <div className="min-w-0">
           <p className="truncate text-[11px] uppercase tracking-wider text-zinc-400">{trail}</p>
@@ -562,7 +579,7 @@ export function CatalogBrowser({
                 onTabChange(item.id);
                 onHistoryChange([{ kind: 'root' }]);
               }}
-              className={`truncate rounded-lg px-2 py-1.5 text-[11px] font-semibold transition sm:text-xs ${
+              className={`inline-flex min-h-11 items-center justify-center truncate rounded-lg px-2 py-2 text-xs font-semibold transition ${
                 active ? 'bg-accent text-white shadow' : 'text-zinc-300 hover:bg-white/10 hover:text-white'
               }`}
             >
@@ -581,15 +598,16 @@ export function CatalogBrowser({
             <button
               type="button"
               onClick={onClearFilter}
-              className="shrink-0 rounded-lg bg-white/10 px-2 py-0.5 text-[11px] font-semibold hover:bg-white/20"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold hover:bg-white/20"
             >
-              Limpar ✕
+              <span>Limpar</span>
+              <CloseIcon className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
       )}
 
-      {error && <p className="rounded-xl bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</p>}
+      {error && <p role="alert" className="rounded-xl bg-red-500/10 px-3 py-2 text-xs text-red-200">{error}</p>}
 
       {route.kind === 'category' ? (
         <div className="flex flex-col gap-3">
@@ -609,9 +627,10 @@ export function CatalogBrowser({
                     label: route.subgenre ? `${route.name} · ${route.subgenre}` : route.name,
                   })
                 }
-                className="shrink-0 rounded-xl border border-accent/40 bg-accent/20 px-3 py-1.5 text-xs font-semibold text-purple-100 transition hover:bg-accent/30"
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-purple-100 transition hover:bg-accent/30"
               >
-                ✨ Popular semelhantes
+                <SparkleIcon className="h-3.5 w-3.5 text-purple-300" />
+                <span>Popular semelhantes</span>
               </button>
             )}
           </div>
@@ -621,10 +640,10 @@ export function CatalogBrowser({
                 type="button"
                 aria-pressed={!route.subgenre}
                 onClick={() => replaceTopRoute({ kind: 'category', name: route.name, subgenre: null })}
-                className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border px-3.5 py-2 text-xs font-semibold transition ${
                   !route.subgenre
                     ? 'border-accent bg-accent text-white shadow-sm'
-                    : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15 hover:text-white'
+                    : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
                 }`}
               >
                 Todas
@@ -643,10 +662,10 @@ export function CatalogBrowser({
                         subgenre: active ? null : sub.name,
                       })
                     }
-                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                    className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border px-3.5 py-2 text-xs font-semibold transition ${
                       active
                         ? 'border-accent bg-accent text-white shadow-sm'
-                        : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15 hover:text-white'
+                        : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
                     }`}
                   >
                     {sub.name} ({sub.trackCount})
@@ -656,7 +675,7 @@ export function CatalogBrowser({
             </div>
           )}
           {loading ? (
-            <p className="py-8 text-center text-sm text-zinc-500">Carregando músicas…</p>
+            <p className="py-8 text-center text-sm text-zinc-400">Carregando músicas…</p>
           ) : (
             (() => {
               const filtered = filterTracksLocally(detailTracks);
@@ -667,9 +686,10 @@ export function CatalogBrowser({
                     <button
                       type="button"
                       onClick={goBack}
-                      className="rounded-xl bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold hover:bg-white/20"
                     >
-                      ← Voltar às categorias
+                      <ArrowLeftIcon className="h-3.5 w-3.5" />
+                      <span>Voltar às categorias</span>
                     </button>
                   </div>
                 );
@@ -686,7 +706,7 @@ export function CatalogBrowser({
         <div className="flex flex-col gap-3">
           {renderBreadcrumb(route.name, 'Acervo · Álbum')}
           {loading ? (
-            <p className="py-8 text-center text-sm text-zinc-500">Carregando faixas do álbum…</p>
+            <p className="py-8 text-center text-sm text-zinc-400">Carregando faixas do álbum…</p>
           ) : (
             (() => {
               const first = detailTracks[0];
@@ -704,12 +724,12 @@ export function CatalogBrowser({
                     <div className="flex min-w-0 items-center gap-3">
                       <Cover src={albumCover} alt={route.name} className="h-20 w-20 shrink-0 rounded-2xl shadow-lg sm:h-24 sm:w-24" />
                       <div className="min-w-0 flex-1">
-                        <h4 className="truncate text-lg font-bold leading-tight">{route.name}</h4>
+                        <h4 className="line-clamp-2 text-lg font-bold leading-tight">{route.name}</h4>
                         {albumArtist ? (
                           <button
                             type="button"
                             onClick={() => pushRoute({ kind: 'artist', name: albumArtist })}
-                            className="mt-0.5 max-w-full truncate text-left text-sm font-medium text-accent-2 hover:underline"
+                            className="mt-0.5 inline-flex min-h-11 max-w-full items-center truncate text-left text-sm font-medium text-accent-2 hover:underline"
                           >
                             {albumArtist}
                           </button>
@@ -740,7 +760,7 @@ export function CatalogBrowser({
                             setAddingAlbum(false);
                           }
                         }}
-                        className="shrink-0 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50 sm:text-sm"
+                        className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50 sm:text-sm"
                       >
                         {addingAlbum ? 'Enfileirando…' : `+ Álbum na fila (${detailTracks.length})`}
                       </button>
@@ -748,7 +768,7 @@ export function CatalogBrowser({
                   </div>
 
                   {detailTracks.length === 0 ? (
-                    <p className="py-8 text-center text-sm text-zinc-500">Nenhuma faixa encontrada neste álbum.</p>
+                    <p className="py-8 text-center text-sm text-zinc-400">Nenhuma faixa encontrada neste álbum.</p>
                   ) : (
                     <ol className="flex flex-col gap-2">
                       {filterTracksLocally(detailTracks).map((item, idx) => renderTrackRow(item, idx, true))}
@@ -763,16 +783,17 @@ export function CatalogBrowser({
         <div className="flex flex-col gap-4">
           {renderBreadcrumb(route.name, 'Acervo · Artista')}
           {loading ? (
-            <p className="py-8 text-center text-sm text-zinc-500">Carregando artista…</p>
+            <p className="py-8 text-center text-sm text-zinc-400">Carregando artista…</p>
           ) : !artistDetail ? (
             <div className="glass flex flex-col items-center gap-2 px-5 py-8 text-center">
               <p className="font-semibold">Artista não encontrado</p>
               <button
                 type="button"
                 onClick={goBack}
-                className="rounded-xl bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold hover:bg-white/20"
               >
-                ← Voltar
+                <ArrowLeftIcon className="h-3.5 w-3.5" />
+                <span>Voltar</span>
               </button>
             </div>
           ) : (
@@ -828,16 +849,17 @@ export function CatalogBrowser({
         <div className="flex flex-col gap-3">
           {renderBreadcrumb(playlistDetail?.name ?? route.name ?? 'Playlist', 'Acervo · Playlists')}
           {loading ? (
-            <p className="py-8 text-center text-sm text-zinc-500">Carregando playlist…</p>
+            <p className="py-8 text-center text-sm text-zinc-400">Carregando playlist…</p>
           ) : !playlistDetail ? (
             <div className="glass flex flex-col items-center gap-2 px-5 py-8 text-center">
               <p className="font-semibold">Playlist não encontrada</p>
               <button
                 type="button"
                 onClick={goBack}
-                className="rounded-xl bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold hover:bg-white/20"
               >
-                ← Voltar às playlists
+                <ArrowLeftIcon className="h-3.5 w-3.5" />
+                <span>Voltar às playlists</span>
               </button>
             </div>
           ) : (
@@ -888,19 +910,23 @@ export function CatalogBrowser({
                               type="button"
                               disabled={addingPlaylistMode !== null}
                               onClick={() => void triggerPlaylistEnqueue(false)}
-                              className="rounded-xl bg-accent px-3 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+                              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
                             >
-                              {addingPlaylistMode === 'order'
-                                ? 'Enfileirando…'
-                                : `▶ Enfileirar (${playlistDetail.tracks.length})`}
+                              <PlayIcon className="h-3.5 w-3.5" />
+                              <span>
+                                {addingPlaylistMode === 'order'
+                                  ? 'Enfileirando…'
+                                  : `Enfileirar (${playlistDetail.tracks.length})`}
+                              </span>
                             </button>
                             <button
                               type="button"
                               disabled={addingPlaylistMode !== null}
                               onClick={() => void triggerPlaylistEnqueue(true)}
-                              className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
+                              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
                             >
-                              {addingPlaylistMode === 'shuffle' ? 'Embaralhando…' : '🔀 Embaralhar'}
+                              <ShuffleIcon className="h-3.5 w-3.5" />
+                              <span>{addingPlaylistMode === 'shuffle' ? 'Embaralhando…' : 'Embaralhar'}</span>
                             </button>
                           </>
                         )}
@@ -914,9 +940,10 @@ export function CatalogBrowser({
                                 label: playlistDetail.name,
                               })
                             }
-                            className="rounded-xl border border-accent/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-purple-100 transition hover:bg-accent/30"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/20 px-3.5 py-2 text-xs font-semibold text-purple-100 transition hover:bg-accent/30"
                           >
-                            ✨ Popular semelhantes
+                            <SparkleIcon className="h-3.5 w-3.5 text-purple-300" />
+                            <span>Popular semelhantes</span>
                           </button>
                         )}
                         {canEditMetadata && !editingPlaylistOpen && !confirmDeletePlaylist && (
@@ -929,17 +956,17 @@ export function CatalogBrowser({
                                 setEditingPlaylistOpen(true);
                               }}
                               aria-label="Editar playlist"
-                              className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/15"
+                              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/15"
                             >
-                              ✎
+                              <EditIcon className="h-4 w-4" />
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeletePlaylist(true)}
                               aria-label="Excluir playlist"
-                              className="rounded-xl border border-red-400/25 bg-red-500/10 px-2.5 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/25"
+                              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-red-400/25 bg-red-500/10 px-2.5 py-2 text-xs font-semibold text-red-200 hover:bg-red-500/25"
                             >
-                              🗑
+                              <TrashIcon className="h-4 w-4" />
                             </button>
                           </>
                         )}
@@ -957,14 +984,14 @@ export function CatalogBrowser({
                             onChange={(e) => setEditPlaylistName(e.target.value)}
                             maxLength={80}
                             placeholder="Nome da playlist"
-                            className="rounded-xl bg-white/10 px-3 py-2 text-xs text-white outline-none focus:ring-2 focus:ring-accent"
+                            className="min-h-11 rounded-xl bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
                           />
                           <input
                             value={editPlaylistDesc}
                             onChange={(e) => setEditPlaylistDesc(e.target.value)}
                             maxLength={300}
                             placeholder="Descrição (opcional)"
-                            className="rounded-xl bg-white/10 px-3 py-2 text-xs text-white outline-none focus:ring-2 focus:ring-accent"
+                            className="min-h-11 rounded-xl bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
                           />
                         </div>
                         <div className="flex justify-end gap-2">
@@ -972,14 +999,14 @@ export function CatalogBrowser({
                             type="button"
                             disabled={playlistBusy}
                             onClick={() => setEditingPlaylistOpen(false)}
-                            className="rounded-xl bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20"
+                            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold hover:bg-white/20"
                           >
                             Cancelar
                           </button>
                           <button
                             type="submit"
                             disabled={playlistBusy}
-                            className="rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
                           >
                             {playlistBusy ? 'Salvando…' : 'Salvar'}
                           </button>
@@ -1007,7 +1034,7 @@ export function CatalogBrowser({
                             type="button"
                             disabled={playlistBusy}
                             onClick={() => setConfirmDeletePlaylist(false)}
-                            className="rounded-xl bg-white/10 px-3 py-1.5 text-xs font-semibold hover:bg-white/20"
+                            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold hover:bg-white/20"
                           >
                             Cancelar
                           </button>
@@ -1015,7 +1042,7 @@ export function CatalogBrowser({
                             type="button"
                             disabled={playlistBusy}
                             onClick={() => void handleDeletePlaylist()}
-                            className="rounded-xl bg-red-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-400 disabled:opacity-50"
+                            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
                           >
                             {playlistBusy ? 'Excluindo…' : 'Confirmar exclusão'}
                           </button>
@@ -1057,7 +1084,7 @@ export function CatalogBrowser({
                 <p className="min-w-0 flex-1 text-xs text-zinc-400">
                   Misture músicas em listas temáticas ou importe playlists públicas do YouTube e Spotify.
                 </p>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
                   {onImportPlaylist && (
                     <button
                       type="button"
@@ -1065,9 +1092,10 @@ export function CatalogBrowser({
                         setCreatingPlaylistOpen(false);
                         setImportingPlaylistOpen((v) => !v);
                       }}
-                      className="rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/20"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
                     >
-                      {importingPlaylistOpen ? 'Cancelar' : '📥 Importar link'}
+                      {!importingPlaylistOpen && <DownloadIcon className="h-3.5 w-3.5" />}
+                      <span>{importingPlaylistOpen ? 'Cancelar' : 'Importar link'}</span>
                     </button>
                   )}
                   {canEditMetadata && (
@@ -1077,7 +1105,7 @@ export function CatalogBrowser({
                         setImportingPlaylistOpen(false);
                         setCreatingPlaylistOpen((v) => !v);
                       }}
-                      className="rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-110"
+                      className="inline-flex min-h-11 items-center rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white transition hover:brightness-110"
                     >
                       {creatingPlaylistOpen ? 'Cancelar' : '+ Nova playlist'}
                     </button>
@@ -1098,21 +1126,21 @@ export function CatalogBrowser({
                       onChange={(e) => setNewPlaylistName(e.target.value)}
                       maxLength={80}
                       placeholder="Nome (ex.: Churrasco, Festa)"
-                      className="rounded-xl bg-white/10 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-accent"
+                      className="min-h-11 rounded-xl bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
                     />
                     <input
                       value={newPlaylistDesc}
                       onChange={(e) => setNewPlaylistDesc(e.target.value)}
                       maxLength={300}
                       placeholder="Descrição opcional"
-                      className="rounded-xl bg-white/10 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-accent"
+                      className="min-h-11 rounded-xl bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
                     />
                   </div>
                   <div className="flex justify-end">
                     <button
                       type="submit"
                       disabled={playlistBusy}
-                      className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                      className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
                     >
                       {playlistBusy ? 'Criando…' : 'Criar playlist'}
                     </button>
@@ -1123,10 +1151,10 @@ export function CatalogBrowser({
           )}
 
           {loading && playlists.length === 0 ? (
-            <p className="py-8 text-center text-sm text-zinc-500">Carregando playlists…</p>
+            <p className="py-8 text-center text-sm text-zinc-400">Carregando playlists…</p>
           ) : visiblePlaylists.length === 0 ? (
             <div className="glass flex flex-col items-center gap-2 px-6 py-10 text-center">
-              <span className="text-3xl">🎧</span>
+              <MusicNoteIcon className="h-8 w-8 text-purple-300" />
               <p className="font-semibold">
                 {normalizedFilter ? 'Nenhuma playlist combina com a busca' : 'Nenhuma playlist interna criada ainda'}
               </p>
@@ -1187,10 +1215,10 @@ export function CatalogBrowser({
         </div>
       ) : tab === 'categories' ? (
         loading && categories.length === 0 ? (
-          <p className="py-8 text-center text-sm text-zinc-500">Carregando categorias…</p>
+          <p className="py-8 text-center text-sm text-zinc-400">Carregando categorias…</p>
         ) : visibleCategories.length === 0 && !showUncategorized ? (
           <div className="glass flex flex-col items-center gap-2 px-6 py-10 text-center">
-            <span className="text-3xl">🗂️</span>
+            <LibraryIcon className="h-8 w-8 text-purple-300" />
             <p className="font-semibold">
               {normalizedFilter ? 'Nenhuma categoria combina com a busca' : 'Nenhuma música no acervo ainda'}
             </p>
@@ -1270,10 +1298,10 @@ export function CatalogBrowser({
         )
       ) : tab === 'albums' ? (
         loading && albums.length === 0 ? (
-          <p className="py-8 text-center text-sm text-zinc-500">Carregando álbuns…</p>
+          <p className="py-8 text-center text-sm text-zinc-400">Carregando álbuns…</p>
         ) : albums.length === 0 ? (
           <div className="glass flex flex-col items-center gap-2 px-6 py-10 text-center">
-            <span className="text-3xl">💿</span>
+            <DiscIcon className="h-8 w-8 text-purple-300" />
             <p className="font-semibold">
               {normalizedFilter ? 'Nenhum álbum encontrado' : 'Nenhum álbum catalogado ainda'}
             </p>
@@ -1304,19 +1332,19 @@ export function CatalogBrowser({
                     </span>
                   )}
                 </div>
-                <p className="mt-2 truncate text-sm font-semibold text-white">{album.name}</p>
+                <p className="mt-2 line-clamp-2 text-sm font-semibold leading-snug text-white">{album.name}</p>
                 <p className="truncate text-xs text-zinc-400">{album.artist || 'Artista desconhecido'}</p>
-                <p className="mt-0.5 truncate text-[11px] text-zinc-500">{formatAlbumMeta(album)}</p>
+                <p className="mt-0.5 truncate text-[11px] text-zinc-400">{formatAlbumMeta(album)}</p>
               </button>
             ))}
           </div>
         )
       ) : tab === 'artists' ? (
         loading && artists.length === 0 ? (
-          <p className="py-8 text-center text-sm text-zinc-500">Carregando artistas…</p>
+          <p className="py-8 text-center text-sm text-zinc-400">Carregando artistas…</p>
         ) : visibleArtists.length === 0 ? (
           <div className="glass flex flex-col items-center gap-2 px-6 py-10 text-center">
-            <span className="text-3xl">🎙️</span>
+            <MicIcon className="h-8 w-8 text-purple-300" />
             <p className="font-semibold">
               {normalizedFilter ? 'Nenhum artista encontrado' : 'Nenhum artista no acervo ainda'}
             </p>
@@ -1331,7 +1359,7 @@ export function CatalogBrowser({
                 key={artist.name}
                 type="button"
                 onClick={() => pushRoute({ kind: 'artist', name: artist.name })}
-                className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-3 text-left transition hover:border-white/25 hover:bg-white/10"
+                className="flex min-h-14 items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-3 text-left transition hover:border-white/25 hover:bg-white/10"
               >
                 <Cover src={artist.cover} alt={artist.name} className="h-14 w-14 shrink-0 rounded-full" />
                 <div className="min-w-0 flex-1">
@@ -1341,16 +1369,16 @@ export function CatalogBrowser({
                     {formatTrackCount(artist.trackCount)}
                   </p>
                 </div>
-                <span className="shrink-0 text-sm text-zinc-500">›</span>
+                <ChevronRightIcon className="h-4 w-4 shrink-0 text-zinc-400" />
               </button>
             ))}
           </div>
         )
       ) : loading && allTracks.length === 0 ? (
-        <p className="py-8 text-center text-sm text-zinc-500">Carregando acervo…</p>
+        <p className="py-8 text-center text-sm text-zinc-400">Carregando acervo…</p>
       ) : allTracks.length === 0 ? (
         <div className="glass flex flex-col items-center gap-2 px-6 py-10 text-center">
-          <span className="text-3xl">🎵</span>
+          <MusicNoteIcon className="h-8 w-8 text-purple-300" />
           <p className="font-semibold">Nenhuma música encontrada no acervo</p>
           <p className="text-xs text-zinc-400">
             {normalizedFilter ? 'Tente buscar outro termo.' : 'As músicas baixadas ou locais aparecem aqui.'}
