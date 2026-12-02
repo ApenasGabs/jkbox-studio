@@ -206,6 +206,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       const advanced = queue.advanceIfIdle();
       if (!advanced && queue.isIdleWithoutPlayable()) {
         this.maybeEnqueueAutoDj();
+      } else if (!advanced && this.hasActiveTrack(new Set([track.id]))) {
+        this.scheduleUrgentPromotion();
       }
       void this.classifyTrackInBackground(track.id);
       this.prefetchLyricsInBackground(track);
@@ -223,6 +225,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         this.resetSpotifyActiveState();
         void this.playCurrentOnSpotify(entry);
         this.ensureCurrentVideoForSpotify(entry.trackId);
+      } else {
+        this.downloads.prioritizeVideo(entry.trackId, 'urgent', { front: true });
       }
       if (this._smartShuffleEnabled) {
         this.lastEmptyReplenishKey = null;
@@ -345,6 +349,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     if (current) {
       try {
         this.downloads.ensure(current.item.trackId);
+        this.downloads.prioritizeVideo(current.item.trackId, 'urgent', { front: true });
       } catch (err) {
         this.log(`[spotify-connect] falha ao garantir download local: ${errorMessage(err)}`);
       }
@@ -525,6 +530,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   /** Resumes Spotify Connect playback/polling or starts Auto-DJ after a server restart when idle. */
   syncStartupPlayback(): void {
     this.queue.advanceIfIdle();
+    this.promoteActiveQueueDownloads();
     if (this._smartShuffleEnabled) {
       void this.maybeReplenishSmartShuffle();
     }
@@ -1500,7 +1506,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     const track = this.tracks.get(trackId);
     if (!track) throw new QueueError('Faixa não encontrada', 404);
     const wasError = track.status === 'error';
-    const cached = this.downloads.ensure(trackId);
+    const cached = this.downloads.ensure(trackId, 'urgent', { forceVideo: true });
     if (cached) {
       this.queue.advanceIfIdle();
     }
@@ -1836,9 +1842,17 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     const lift = (trackId: string) => {
       if (this.downloads.promote(trackId, 'urgent')) promoted += 1;
     };
-    if (state.nowPlaying) lift(state.nowPlaying.item.trackId);
+    if (state.nowPlaying) {
+      lift(state.nowPlaying.item.trackId);
+      if (this._playbackOutput.type !== 'spotify') {
+        this.downloads.prioritizeVideo(state.nowPlaying.item.trackId, 'urgent', { front: true });
+      }
+    }
     state.queue.forEach((entry, index) => {
       if (index < URGENT_LOOKAHEAD || entry.requesterId !== SMART_SHUFFLE_REQUESTER_ID) lift(entry.trackId);
+      if (index < URGENT_LOOKAHEAD) {
+        this.downloads.prioritizeVideo(entry.trackId, 'urgent');
+      }
     });
     return promoted;
   }

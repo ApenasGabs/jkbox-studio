@@ -112,10 +112,16 @@ export class TrackRepository {
 
   /** Finds a ready track that already has the audio (and ideally video) for this YouTube video on disk. */
   findReadyByYoutubeId(youtubeId: string): Track | null {
-    const row = this.db
-      .prepare("SELECT * FROM tracks WHERE youtube_id = ? AND status = 'ready' ORDER BY (video_path IS NOT NULL) DESC LIMIT 1")
-      .get(youtubeId) as TrackRow | undefined;
-    return row ? toTrack(row) : null;
+    const rows = this.db
+      .prepare("SELECT * FROM tracks WHERE youtube_id = ? AND status = 'ready' ORDER BY (video_path IS NOT NULL) DESC")
+      .all(youtubeId) as unknown as TrackRow[];
+    if (rows.length === 0) return null;
+    const candidates = rows.map(toTrack);
+    return (
+      candidates.find((track) => this.isVideoCached(track)) ??
+      candidates.find((track) => this.isCached(track)) ??
+      candidates[0]
+    );
   }
 
   findByFilePath(filePath: string): Track | null {
@@ -268,6 +274,61 @@ export class TrackRepository {
       .prepare("SELECT * FROM tracks WHERE status IN ('pending', 'downloading') ORDER BY created_at")
       .all() as unknown as TrackRow[];
     return rows.map(toTrack);
+  }
+
+  /**
+   * Ready tracks with a `youtubeId` whose cached MP4 video is missing on disk (#104).
+   * Active queue tracks (`playing` / `queued`) are returned separately so startup backfill
+   * prioritizes what is currently playing or about to play before general library tracks.
+   */
+  listTracksMissingVideo(limit = 200): { queued: { track: Track; playing: boolean }[]; library: Track[] } {
+    const queuedRows = this.db
+      .prepare(
+        `SELECT t.*, (q.status = 'playing') AS is_playing
+           FROM queue q
+           JOIN tracks t ON t.id = q.track_id
+          WHERE q.status IN ('playing', 'queued')
+            AND t.status = 'ready'
+            AND t.youtube_id IS NOT NULL
+            AND TRIM(t.youtube_id) <> ''
+          ORDER BY is_playing DESC, q.pinned_by_host DESC, q.host_order ASC, q.added_at ASC`,
+      )
+      .all() as unknown as (TrackRow & { is_playing: number })[];
+
+    const queued: { track: Track; playing: boolean }[] = [];
+    const seen = new Set<string>();
+    for (const row of queuedRows) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      const track = toTrack(row);
+      if (!this.isVideoCached(track)) {
+        queued.push({ track, playing: row.is_playing === 1 });
+      }
+    }
+
+    const safeLimit = Math.max(0, Math.trunc(limit));
+    const library: Track[] = [];
+    if (safeLimit > 0) {
+      const libraryRows = this.db
+        .prepare(
+          `SELECT * FROM tracks
+            WHERE status = 'ready'
+              AND youtube_id IS NOT NULL
+              AND TRIM(youtube_id) <> ''
+            ORDER BY (video_path IS NULL) DESC, created_at DESC`,
+        )
+        .all() as unknown as TrackRow[];
+      for (const row of libraryRows) {
+        if (seen.has(row.id)) continue;
+        const track = toTrack(row);
+        if (!this.isVideoCached(track)) {
+          library.push(track);
+          if (library.length >= safeLimit) break;
+        }
+      }
+    }
+
+    return { queued, library };
   }
 
   allFilePaths(): Set<string> {

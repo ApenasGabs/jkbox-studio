@@ -20,6 +20,8 @@ export type { DownloadPriority } from '../types.js';
 
 /** Rank of each level: lower runs first. */
 const PRIORITY_RANK: Record<DownloadPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
+const DEFAULT_VIDEO_RETRY_COOLDOWN_MS = 5 * 60_000;
+const STARTUP_QUEUED_VIDEO_URGENT_COUNT = 3;
 
 export function isDownloadPriority(value: unknown): value is DownloadPriority {
   return typeof value === 'string' && (DOWNLOAD_PRIORITIES as readonly string[]).includes(value);
@@ -39,6 +41,8 @@ export interface DownloadManagerOptions {
   videoMaxHeight?: number;
   /** Minimum delay (ms) between consecutive YouTube download starts to avoid burst bot checks (#105). */
   minIntervalMs?: number;
+  /** Cooldown (ms) before automatically retrying a failed video download (#104). */
+  videoRetryCooldownMs?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (msg: string) => void;
@@ -56,15 +60,18 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
   private readonly pending: Record<DownloadPriority, string[]> = { urgent: [], high: [], normal: [], low: [] };
   /** Priority of every pending or running audio download. */
   private readonly priorities = new Map<string, DownloadPriority>();
-  private readonly pendingVideos = new Map<string, string>();
+  private readonly pendingVideos: Record<DownloadPriority, string[]> = { urgent: [], high: [], normal: [], low: [] };
+  private readonly videoPriorities = new Map<string, DownloadPriority>();
   private readonly active = new Set<string>();
   private readonly activeVideos = new Set<string>();
   private readonly videoPromises = new Map<string, Promise<string | null>>();
+  private readonly videoRetryAfterMs = new Map<string, number>();
   private readonly youtubeIdResolvers = new Map<string, Promise<string | null>>();
   private readonly lastEmit = new Map<string, number>();
   private readonly videoMode: VideoMode;
   private readonly videoMaxHeight: number;
   private readonly minIntervalMs: number;
+  private readonly videoRetryCooldownMs: number;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log: (msg: string) => void;
@@ -83,6 +90,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     this.videoMode = options.videoMode ?? 'cache';
     this.videoMaxHeight = options.videoMaxHeight ?? 720;
     this.minIntervalMs = Math.max(0, options.minIntervalMs ?? 0);
+    this.videoRetryCooldownMs = Math.max(0, options.videoRetryCooldownMs ?? DEFAULT_VIDEO_RETRY_COOLDOWN_MS);
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.log = options.log ?? console.warn;
@@ -106,11 +114,12 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
    * was served from cache. A track already waiting at a lower level is promoted, never demoted:
    * use `setPriority` to lower it explicitly.
    */
-  ensure(trackId: string, priority: DownloadPriority = 'urgent'): boolean {
+  ensure(trackId: string, priority: DownloadPriority = 'urgent', options: { forceVideo?: boolean } = {}): boolean {
     const track = this.tracks.get(trackId);
     if (!track) throw new Error(`Faixa ${trackId} não encontrada`);
+    const videoPriority = this.videoPriorityForAudio(priority);
     if (this.tracks.isCached(track)) {
-      this.ensureVideoBackfill(track);
+      this.ensureVideoBackfill(track, true, videoPriority, { force: options.forceVideo });
       return true;
     }
 
@@ -122,10 +131,12 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
         this.tracks.update(track.id, { status: 'ready', progress: 1, error: null, filePath: twin.filePath, videoPath });
         const ready = this.tracks.get(track.id)!;
         this.emit('ready', ready);
-        if (!videoPath) this.ensureVideoBackfill(ready);
+        if (!videoPath) this.ensureVideoBackfill(ready, true, videoPriority, { force: options.forceVideo });
         return true;
       }
     }
+
+    if (options.forceVideo) this.videoRetryAfterMs.delete(trackId);
 
     if (this.active.has(trackId)) {
       this.raiseActivePriority(trackId, priority);
@@ -144,6 +155,21 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     this.emit('queue');
     this.pump();
     return false;
+  }
+
+  /**
+   * Queues or promotes the cached `.video.mp4` backfill for a `ready` track that already has `youtubeId` (#104).
+   * Respects error cooldown unless `force: true` is passed.
+   */
+  prioritizeVideo(
+    trackId: string,
+    priority: DownloadPriority = 'urgent',
+    options: { front?: boolean; force?: boolean } = {},
+  ): boolean {
+    if (this.videoMode !== 'cache' || !this.media.downloadVideo) return false;
+    const track = this.tracks.get(trackId);
+    if (!track || track.status !== 'ready' || !track.youtubeId) return false;
+    return this.ensureVideoBackfill(track, true, priority, options);
   }
 
   /** Raises a pending download to `priority` when it is currently waiting at a lower level. No-op otherwise. */
@@ -181,7 +207,15 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
       this.moveTo(trackId, level, priority);
       return 'moved';
     }
-    if (this.tracks.isCached(track)) return 'ready';
+    if (this.tracks.isCached(track)) {
+      this.ensureVideoBackfill(
+        track,
+        true,
+        priority === 'urgent' ? 'urgent' : this.videoPriorityForAudio(priority),
+        { force: options.retryFailed },
+      );
+      return 'ready';
+    }
     if (track.status === 'error') {
       if (!options.retryFailed) {
         this.tracks.setDownloadPriority(trackId, priority);
@@ -213,7 +247,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     return slots;
   }
 
-  /** Re-queues downloads interrupted by a restart, restoring each track's persisted priority. */
+  /** Re-queues downloads and missing cached video backfills interrupted by a restart (#101, #104). */
   resumeInterrupted(): void {
     const interrupted = this.tracks.listActiveDownloads().map((track) => {
       const stored = this.tracks.getDownloadPriority(track.id);
@@ -221,6 +255,18 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     });
     interrupted.sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
     for (const { track, priority } of interrupted) this.ensure(track.id, priority);
+
+    if (this.videoMode === 'cache' && this.media.downloadVideo) {
+      const { queued, library } = this.tracks.listTracksMissingVideo();
+      queued.forEach(({ track, playing }, index) => {
+        const priority: DownloadPriority = playing || index < STARTUP_QUEUED_VIDEO_URGENT_COUNT ? 'urgent' : 'high';
+        this.ensureVideoBackfill(track, false, priority, { front: playing });
+      });
+      for (const track of library) {
+        this.ensureVideoBackfill(track, false, 'low');
+      }
+      this.pump();
+    }
   }
 
   private pendingLevel(trackId: string): DownloadPriority | null {
@@ -251,12 +297,99 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     return DOWNLOAD_PRIORITIES.reduce((sum, level) => sum + this.pending[level].length, 0);
   }
 
-  private nextPending(): string | null {
-    for (const level of DOWNLOAD_PRIORITIES) {
+  private get pendingVideoCount(): number {
+    return DOWNLOAD_PRIORITIES.reduce((sum, level) => sum + this.pendingVideos[level].length, 0);
+  }
+
+  private nextPending(levels: readonly DownloadPriority[] = DOWNLOAD_PRIORITIES): string | null {
+    for (const level of levels) {
       const id = this.pending[level].shift();
       if (id !== undefined) return id;
     }
     return null;
+  }
+
+  private nextPendingVideo(levels: readonly DownloadPriority[] = DOWNLOAD_PRIORITIES): string | null {
+    for (const level of levels) {
+      const id = this.pendingVideos[level].shift();
+      if (id !== undefined) {
+        this.videoPriorities.delete(id);
+        return id;
+      }
+    }
+    return null;
+  }
+
+  private videoPriorityForAudio(priority: DownloadPriority): DownloadPriority {
+    // Active-queue audio gets `urgent`, while background video backfill defaults to `normal`
+    // unless `prioritizeVideo` explicitly promotes `nowPlaying` / top-of-queue entries (#104).
+    return priority === 'urgent' ? 'normal' : priority;
+  }
+
+  private pendingVideoLevel(trackId: string): DownloadPriority | null {
+    const level = this.videoPriorities.get(trackId);
+    if (level && this.pendingVideos[level].includes(trackId)) return level;
+    return null;
+  }
+
+  private removePendingVideo(trackId: string): void {
+    const level = this.pendingVideoLevel(trackId);
+    if (level) {
+      const idx = this.pendingVideos[level].indexOf(trackId);
+      if (idx !== -1) this.pendingVideos[level].splice(idx, 1);
+    }
+    this.videoPriorities.delete(trackId);
+  }
+
+  private enqueuePendingVideo(trackId: string, priority: DownloadPriority, front = false): boolean {
+    if (this.videoPromises.has(trackId) || this.activeVideos.has(trackId)) return false;
+    const current = this.pendingVideoLevel(trackId);
+    if (current) {
+      if (PRIORITY_RANK[priority] < PRIORITY_RANK[current]) {
+        const idx = this.pendingVideos[current].indexOf(trackId);
+        if (idx !== -1) this.pendingVideos[current].splice(idx, 1);
+        if (front) this.pendingVideos[priority].unshift(trackId);
+        else this.pendingVideos[priority].push(trackId);
+        this.videoPriorities.set(trackId, priority);
+        return true;
+      }
+      if (front && priority === current) {
+        const idx = this.pendingVideos[current].indexOf(trackId);
+        if (idx > 0) {
+          this.pendingVideos[current].splice(idx, 1);
+          this.pendingVideos[current].unshift(trackId);
+          return true;
+        }
+      }
+      return false;
+    }
+    if (front) this.pendingVideos[priority].unshift(trackId);
+    else this.pendingVideos[priority].push(trackId);
+    this.videoPriorities.set(trackId, priority);
+    return true;
+  }
+
+  private isVideoInCooldown(trackId: string): boolean {
+    const retryAt = this.videoRetryAfterMs.get(trackId);
+    if (retryAt === undefined) return false;
+    if (this.now() >= retryAt) {
+      this.videoRetryAfterMs.delete(trackId);
+      return false;
+    }
+    return true;
+  }
+
+  private markVideoCooldown(trackId: string): void {
+    if (this.videoRetryCooldownMs <= 0) return;
+    this.videoRetryAfterMs.set(trackId, this.now() + this.videoRetryCooldownMs);
+  }
+
+  private clearStaleVideoPath(track: Track): Track {
+    if (track.videoPath && !fs.existsSync(track.videoPath)) {
+      this.tracks.update(track.id, { videoPath: null });
+      return { ...track, videoPath: null };
+    }
+    return track;
   }
 
   get activeCount(): number {
@@ -267,7 +400,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
   async idle(): Promise<void> {
     while (
       this.activeCount > 0 ||
-      this.pendingVideos.size > 0 ||
+      this.pendingVideoCount > 0 ||
       this.activeVideos.size > 0 ||
       this.videoPromises.size > 0 ||
       this.youtubeIdResolvers.size > 0
@@ -281,7 +414,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
    * is fetched in background (when `VIDEO_MODE === 'cache'`), without downloading audio or
    * altering `track.status`. Used while Spotify Connect handles audio playback.
    */
-  async ensureVideo(trackId: string): Promise<Track | null> {
+  async ensureVideo(trackId: string, options: { force?: boolean } = {}): Promise<Track | null> {
     if (this.videoMode === 'off') return null;
     const track = this.tracks.get(trackId);
     if (!track) return null;
@@ -300,10 +433,14 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
       if (withYt) this.emit('video', withYt);
     }
 
-    const latest = this.tracks.get(trackId);
-    if (!latest || this.videoMode !== 'cache' || this.hasVideoFile(latest)) {
-      return latest;
+    const rawLatest = this.tracks.get(trackId);
+    if (!rawLatest || this.videoMode !== 'cache' || this.hasVideoFile(rawLatest)) {
+      return rawLatest;
     }
+    const latest = this.clearStaleVideoPath(rawLatest);
+
+    if (options.force) this.videoRetryAfterMs.delete(latest.id);
+    else if (this.isVideoInCooldown(latest.id)) return latest;
 
     const twin = this.tracks.findReadyByYoutubeId(youtubeId);
     if (twin && twin.id !== latest.id && this.hasVideoFile(twin)) {
@@ -317,43 +454,90 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     return this.tracks.get(latest.id);
   }
 
-  private pump(): void {
-    while (
-      this.active.size + this.activeVideos.size < this.concurrency &&
-      this.pendingCount > 0
-    ) {
-      const id = this.nextPending()!;
-      this.active.add(id);
+  private startNextAudio(levels: readonly DownloadPriority[] = DOWNLOAD_PRIORITIES): boolean {
+    const id = this.nextPending(levels);
+    if (!id) return false;
+    this.active.add(id);
+    this.emit('queue');
+    this.run(id).finally(() => {
+      this.active.delete(id);
+      this.priorities.delete(id);
       this.emit('queue');
-      this.run(id).finally(() => {
-        this.active.delete(id);
-        this.priorities.delete(id);
-        this.emit('queue');
-        this.lastEmit.delete(id);
-        this.pump();
-      });
-    }
+      this.lastEmit.delete(id);
+      this.pump();
+    });
+    return true;
+  }
 
-    // Background video backfills yield to pending audio and leave at least 1 audio slot free when concurrency > 1.
-    const maxVideoSlots = this.concurrency > 1 ? this.concurrency - 1 : 1;
-    while (
-      this.pendingCount === 0 &&
-      this.active.size + this.activeVideos.size < this.concurrency &&
-      this.activeVideos.size < maxVideoSlots &&
-      this.pendingVideos.size > 0
-    ) {
-      const next = this.pendingVideos.entries().next();
-      if (next.done) break;
-      const [trackId, youtubeId] = next.value;
-      this.pendingVideos.delete(trackId);
-      const current = this.tracks.get(trackId);
-      if (!current || this.hasVideoFile(current)) continue;
+  private drainOneVideo(levels: readonly DownloadPriority[]): boolean {
+    while (true) {
+      const trackId = this.nextPendingVideo(levels);
+      if (!trackId) return false;
+      const rawCurrent = this.tracks.get(trackId);
+      if (!rawCurrent || this.videoMode !== 'cache' || !this.media.downloadVideo || !rawCurrent.youtubeId) {
+        continue;
+      }
+      const youtubeId = rawCurrent.youtubeId;
+      if (this.hasVideoFile(rawCurrent)) continue;
+      this.clearStaleVideoPath(rawCurrent);
+      if (this.isVideoInCooldown(trackId)) continue;
+      if (this.videoPromises.has(trackId) || this.activeVideos.has(trackId)) continue;
       if (this.linkTwinVideo(trackId, youtubeId)) continue;
       this.activeVideos.add(trackId);
       void this.startVideoDownload(trackId, youtubeId).finally(() => {
         this.activeVideos.delete(trackId);
         this.pump();
       });
+      return true;
+    }
+  }
+
+  private pump(): void {
+    const maxVideoSlots = this.concurrency > 1 ? this.concurrency - 1 : 1;
+
+    // When concurrency > 1, let an urgent video (`nowPlaying` / top of queue) claim 1 slot
+    // without waiting for an entire queued playlist's audio backlog to drain (#104).
+    if (
+      this.concurrency > 1 &&
+      this.activeVideos.size === 0 &&
+      this.active.size + this.activeVideos.size < this.concurrency &&
+      this.pendingVideos.urgent.length > 0
+    ) {
+      this.drainOneVideo(['urgent']);
+    }
+
+    while (
+      this.active.size + this.activeVideos.size < this.concurrency &&
+      this.pending.urgent.length > 0
+    ) {
+      if (!this.startNextAudio(['urgent'])) break;
+    }
+
+    // Urgent videos run ahead of background library audio (`high` / `normal` / `low`).
+    while (
+      this.pending.urgent.length === 0 &&
+      this.active.size + this.activeVideos.size < this.concurrency &&
+      this.activeVideos.size < maxVideoSlots &&
+      this.pendingVideos.urgent.length > 0
+    ) {
+      if (!this.drainOneVideo(['urgent'])) break;
+    }
+
+    while (
+      this.active.size + this.activeVideos.size < this.concurrency &&
+      this.pendingCount > 0
+    ) {
+      if (!this.startNextAudio(DOWNLOAD_PRIORITIES)) break;
+    }
+
+    // Background video backfills yield to pending audio and leave at least 1 audio slot free when concurrency > 1.
+    while (
+      this.pendingCount === 0 &&
+      this.active.size + this.activeVideos.size < this.concurrency &&
+      this.activeVideos.size < maxVideoSlots &&
+      this.pendingVideoCount > 0
+    ) {
+      if (!this.drainOneVideo(DOWNLOAD_PRIORITIES)) break;
     }
   }
 
@@ -405,7 +589,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     options: { onProgress?: (fraction: number) => void; emitEvent?: boolean } = {},
   ): Promise<string | null> {
     if (this.videoMode !== 'cache' || !this.media.downloadVideo) return Promise.resolve(null);
-    this.pendingVideos.delete(trackId);
+    this.removePendingVideo(trackId);
     const existing = this.videoPromises.get(trackId);
     if (existing) return existing;
 
@@ -413,6 +597,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     const promise = this.downloadVideoSafe(trackId, youtubeId, options.onProgress)
       .then((videoPath) => {
         if (videoPath) {
+          this.videoRetryAfterMs.delete(trackId);
           this.tracks.update(trackId, { videoPath });
           if (emitEvent) {
             const updated = this.tracks.get(trackId);
@@ -428,12 +613,22 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     return promise;
   }
 
-  private ensureVideoBackfill(track: Track, shouldPump = true): void {
-    if (this.videoMode !== 'cache' || !this.media.downloadVideo || !track.youtubeId || this.hasVideoFile(track)) return;
-    if (this.videoPromises.has(track.id) || this.pendingVideos.has(track.id)) return;
-    if (this.linkTwinVideo(track.id, track.youtubeId)) return;
-    this.pendingVideos.set(track.id, track.youtubeId);
-    if (shouldPump) this.pump();
+  private ensureVideoBackfill(
+    track: Track,
+    shouldPump = true,
+    priority: DownloadPriority = 'normal',
+    options: { front?: boolean; force?: boolean } = {},
+  ): boolean {
+    if (this.videoMode !== 'cache' || !this.media.downloadVideo || !track.youtubeId) return false;
+    if (this.hasVideoFile(track)) return false;
+    const clean = this.clearStaleVideoPath(track);
+    if (options.force) this.videoRetryAfterMs.delete(clean.id);
+    else if (this.isVideoInCooldown(clean.id)) return false;
+    if (this.videoPromises.has(clean.id) || this.activeVideos.has(clean.id)) return false;
+    if (this.linkTwinVideo(clean.id, track.youtubeId)) return false;
+    const changed = this.enqueuePendingVideo(clean.id, priority, options.front === true);
+    if (shouldPump && changed) this.pump();
+    return changed;
   }
 
   private async downloadVideoSafe(
@@ -452,10 +647,13 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
       );
       if (!fs.existsSync(filePath)) {
         this.log(`[video] arquivo de vídeo não encontrado após download: ${filePath}`);
+        this.markVideoCooldown(trackId);
         return null;
       }
+      this.videoRetryAfterMs.delete(trackId);
       return filePath;
     } catch (err) {
+      this.markVideoCooldown(trackId);
       const message = err instanceof Error ? err.message : String(err);
       this.log(`[video] falha ao baixar clipe (${youtubeId}), mantendo apenas áudio: ${message}`);
       return null;
@@ -465,6 +663,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
   private async run(trackId: string): Promise<void> {
     const track = this.tracks.get(trackId);
     if (!track) return;
+    const videoPriority = this.videoPriorityForAudio(this.priorities.get(trackId) ?? 'normal');
     try {
       this.tracks.update(trackId, { status: 'downloading', progress: 0 });
       this.emit('progress', this.tracks.get(trackId)!);
@@ -479,7 +678,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
           this.tracks.update(trackId, { status: 'ready', progress: 1, filePath: twin.filePath, videoPath, error: null });
           const ready = this.tracks.get(trackId)!;
           this.emit('ready', ready);
-          if (!videoPath) this.ensureVideoBackfill(ready, false);
+          if (!videoPath) this.ensureVideoBackfill(ready, false, videoPriority);
           return;
         }
       }
@@ -502,7 +701,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
       this.tracks.update(trackId, { status: 'ready', progress: 1, filePath, videoPath, error: null });
       const ready = this.tracks.get(trackId)!;
       this.emit('ready', ready);
-      if (!videoPath) this.ensureVideoBackfill(ready, false);
+      if (!videoPath) this.ensureVideoBackfill(ready, false, videoPriority);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof YtdlpError) this.log(`[download] falha (${err.kind}) em ${trackId}: ${err.detail}`);
