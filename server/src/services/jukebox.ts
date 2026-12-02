@@ -43,7 +43,12 @@ import { isDownloadPriority, type DownloadManager } from './downloads.js';
 import type { LyricsPrefetchSummary, LyricsService } from './lyrics.js';
 import { PlaylistError, type PlaylistRepository } from './playlists.js';
 import { QueueError, type QueueService } from './queue.js';
-import { findSpotifyMatch, scoreSpotifyCandidate } from '../lib/trackMatch.js';
+import {
+  findSpotifyMatch,
+  groupAndRankSearchResults,
+  isSpotifyResultRelevant,
+  scoreSpotifyCandidate,
+} from '../lib/trackMatch.js';
 import {
   pickYoutubeVideoCandidate,
   youtubeQueryFor,
@@ -1426,7 +1431,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     }
 
     const settled = await Promise.allSettled(tasks);
-    const results: SearchResult[] = [];
+    const rawResults: SearchResult[] = [];
     const seen = new Set<string>();
     settled.forEach((outcome, i) => {
       if (outcome.status === 'rejected') {
@@ -1435,13 +1440,18 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         return;
       }
       for (const r of outcome.value) {
+        if (r.source === 'spotify' && !isSpotifyResultRelevant(r, query)) continue;
         const key = `${r.source}:${r.sourceId}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        results.push(r);
+        rawResults.push(r);
       }
     });
-    return { results: await this.withPlayable(this.annotate(results)), errors };
+    const annotated = this.annotate(rawResults);
+    const grouped = groupAndRankSearchResults(annotated, query, {
+      activeOutput: this._playbackOutput.type,
+    });
+    return { results: await this.withPlayable(grouped), errors };
   }
 
   private async resolveLink(parsed: Exclude<ReturnType<typeof parseInput>, { kind: 'query' }>): Promise<SearchResult[]> {
@@ -1491,8 +1501,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       if (result.source === 'local') throw new QueueError('Faixa local não encontrada', 404);
       track = this.tracks.upsertFromResult(result);
     }
-    // Reuse the validated match from the availability check so playback doesn't search Spotify again.
-    const matchedUri = this.spotifyMatchCache.get(`${result.source}:${result.sourceId}`);
+    // Reuse the validated match from the availability check or grouped search so playback doesn't search Spotify again.
+    const matchedUri = this.spotifyMatchCache.get(`${result.source}:${result.sourceId}`) ?? result.spotifyUri ?? null;
     if (!track.spotifyUri && matchedUri) this.tracks.update(track.id, { spotifyUri: matchedUri });
     const cached = this.downloads.ensure(track.id);
     void this.classifyTrackInBackground(track.id);

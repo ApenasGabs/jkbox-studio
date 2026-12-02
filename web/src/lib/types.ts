@@ -41,6 +41,8 @@ export interface SearchResult {
   cached?: boolean;
   /** False when the active output (Spotify Connect) has no validated match for this result (#94). */
   playable?: boolean;
+  /** All available sources for this song when grouped in unified search (#95). */
+  availableSources?: TrackSource[];
 }
 
 export interface TrackMetadataPatch {

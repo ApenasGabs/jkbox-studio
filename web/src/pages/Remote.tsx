@@ -116,6 +116,7 @@ export interface RemoteProps {
   initialHostVerified?: boolean;
   initialHostPanelOpen?: boolean;
   initialResults?: SearchResult[];
+  initialSearchedQuery?: string | null;
   initialHistory?: QueueEntry[];
   clientId?: string;
 }
@@ -138,6 +139,7 @@ export const Remote = ({
   initialHostVerified = false,
   initialHostPanelOpen = false,
   initialResults = [],
+  initialSearchedQuery = null,
   initialHistory = [],
   clientId: clientIdOverride,
 }: RemoteProps = {}) => {
@@ -171,6 +173,7 @@ export const Remote = ({
   const [source, setSource] = useState<SearchSource>('all');
   const [karaoke, setKaraoke] = useState(false);
   const [results, setResults] = useState<SearchResult[]>(initialResults);
+  const [searchedQuery, setSearchedQuery] = useState<string | null>(initialSearchedQuery);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
@@ -414,7 +417,7 @@ export const Remote = ({
     reactionTimerRef.current = setTimeout(() => setLastReactionEmoji(null), 220);
   };
 
-  const runSearch = async (q: string, src: SearchSource) => {
+  const runSearch = async (q: string, src: SearchSource, displayQuery = q.trim()) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -423,6 +426,7 @@ export const Remote = ({
       const res = src === 'local' && !q.trim() ? { ...(await api.library()), errors: {} } : await api.search(q, src, controller.signal);
       setResults(res.results);
       setErrors(res.errors);
+      setSearchedQuery(displayQuery || null);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') toast.show((err as Error).message, true);
     } finally {
@@ -443,7 +447,7 @@ export const Remote = ({
       setCatalogFilter(query);
       return;
     }
-    if (query.trim()) void runSearch(applyKaraokeFilter(query, karaoke), source);
+    if (query.trim()) void runSearch(applyKaraokeFilter(query, karaoke), source, query.trim());
   };
 
   const toggleKaraoke = () => {
@@ -452,7 +456,7 @@ export const Remote = ({
     setKaraoke(nextKaraoke);
     if (nextSource !== source) setSource(nextSource);
     if (nextSource !== 'local' && query.trim() && !detectPlaylistLink(query)) {
-      void runSearch(applyKaraokeFilter(query, nextKaraoke), nextSource);
+      void runSearch(applyKaraokeFilter(query, nextKaraoke), nextSource, query.trim());
     }
   };
 
@@ -927,7 +931,11 @@ export const Remote = ({
           <form onSubmit={submit} className="flex gap-2">
             <input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                const nextValue = e.target.value;
+                setQuery(nextValue);
+                if (!nextValue.trim()) setSearchedQuery(null);
+              }}
               placeholder={
                 source === 'local'
                   ? 'Filtrar categorias, álbuns, artistas ou músicas…'
@@ -954,7 +962,12 @@ export const Remote = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setSource(tab.id)}
+                onClick={() => {
+                  setSource(tab.id);
+                  if (tab.id !== 'local' && query.trim() && !detectPlaylistLink(query)) {
+                    void runSearch(applyKaraokeFilter(query, karaoke), tab.id, query.trim());
+                  }
+                }}
                 className={`rounded-full px-3 py-1 text-sm ${source === tab.id ? 'bg-accent text-white' : 'bg-white/10 text-zinc-300'}`}
               >
                 {tab.label}
@@ -1025,7 +1038,9 @@ export const Remote = ({
               {!loading && results.length === 0 && (
                 <div className="flex flex-col items-center gap-3 py-8 text-center">
                   <p className="text-sm text-zinc-500">
-                    Busque por nome ou cole um link do YouTube{config?.spotify.configured ? ' ou Spotify' : ''}.
+                    {searchedQuery
+                      ? `Nenhum resultado para '${searchedQuery}'`
+                      : `Busque por nome ou cole um link do YouTube${config?.spotify.configured ? ' ou Spotify' : ''}.`}
                   </p>
                   <button
                     type="button"
@@ -1062,6 +1077,7 @@ export const Remote = ({
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <SourceBadge
                               source={result.source}
+                              sources={result.availableSources}
                               cached={result.cached}
                               unavailable={result.playable === false}
                             />
