@@ -1,10 +1,13 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
 import { RemoteHostPanel, type RemoteHostPanelProps } from '../components/RemoteHostPanel';
 import { Remote } from '../pages/Remote';
+import { api } from './api';
 import { activateHostPin, buildHostControllerUrl, takePinFromUrl } from './hostPin';
 import { REMOTE_HOST_TABS, resolveRemoteRole } from './remoteRole';
 import type { AppConfig, JukeboxState } from './types';
+import { handleModalKeyDown, resolveModalTabTarget } from './useModalDialog';
 
 function fakeEnv(href: string) {
   const replaceState = vi.fn();
@@ -103,11 +106,36 @@ describe('Host vs Convidado no /remote', () => {
   it('organiza o painel do Controlador Principal em abas Player & TV, Auto-DJ, Spotify e Acervo & Rede', () => {
     const html = renderToStaticMarkup(<RemoteHostPanel {...baseProps} />);
     for (const tab of REMOTE_HOST_TABS) expect(html).toContain(tab.label.replace('&', '&amp;'));
-    expect(html).toContain('Play / Pause na TV');
+    expect(html).toContain('Pausar (TV · Player local)');
+    expect(html).not.toContain('Play / Pause na TV');
     expect(html).toContain('Volume do player local da TV');
     for (const view of ['Capa', 'Letra', 'Clipe', 'Cinema']) expect(html).toContain(`>${view}<`);
     expect(html).toContain('Reações ao vivo na TV');
     expect(html).toContain('Pular faixa');
+  });
+
+  it('exibe um único botão play/pause rotulado pela saída ativa (Spotify Connect ou TV local)', () => {
+    const spotifyPlaying = renderToStaticMarkup(
+      <RemoteHostPanel
+        {...baseProps}
+        playbackOutput={{ type: 'spotify', deviceId: 'dev-1', deviceName: 'Home Theater 2' }}
+        paused={false}
+      />,
+    );
+    expect(spotifyPlaying).toContain('Pausar (Spotify · Home Theater 2)');
+    expect(spotifyPlaying).not.toContain('Play / Pause na TV');
+    expect(spotifyPlaying).not.toContain('Pausar Spotify');
+    expect(spotifyPlaying.match(/data-testid="host-panel-play-pause"/g)).toHaveLength(1);
+
+    const spotifyPaused = renderToStaticMarkup(
+      <RemoteHostPanel
+        {...baseProps}
+        playbackOutput={{ type: 'spotify', deviceId: 'dev-1', deviceName: 'Home Theater 2' }}
+        paused={true}
+      />,
+    );
+    expect(spotifyPaused).toContain('Tocar (Spotify · Home Theater 2)');
+    expect(spotifyPaused.match(/data-testid="host-panel-play-pause"/g)).toHaveLength(1);
   });
 
   it('expõe Auto-DJ completo, gestão do Spotify e acervo nas demais abas', () => {
@@ -221,5 +249,79 @@ describe('Host vs Convidado no /remote', () => {
       />,
     );
     expect(guestLyrics).not.toContain('Sincronia da letra:');
+    expect(guestLyrics).not.toContain('data-testid="remote-card-play-pause"');
+    expect(guestLyrics).not.toContain('data-testid="remote-card-skip"');
+
+    expect(hostLyrics).toContain('data-testid="remote-card-play-pause"');
+    expect(hostLyrics).toContain('data-testid="remote-card-skip"');
+    expect(hostLyrics).toContain('min-h-[44px] min-w-[44px]');
+  });
+
+  it('atua na saída ativa ao pausar/retomar (Spotify Connect vs TV local)', async () => {
+    const pauseSpy = vi.spyOn(api, 'spotifyPause').mockResolvedValue({ ok: true, paused: true });
+    const resumeSpy = vi.spyOn(api, 'spotifyResume').mockResolvedValue({ ok: true, paused: false });
+    const kioskSpy = vi.fn().mockResolvedValue({ ok: true });
+
+    const spotifyOutput = { type: 'spotify' as const, deviceId: 'dev-1', deviceName: 'Home Theater 2' };
+    expect(formatPlaybackToggleLabel(spotifyOutput, false)).toBe('❚❚ Pausar (Spotify · Home Theater 2)');
+    expect(formatPlaybackToggleLabel({ type: 'local' }, true)).toBe('▶ Tocar (TV · Player local)');
+
+    await toggleActivePlayback(spotifyOutput, false, kioskSpy);
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+    await toggleActivePlayback(spotifyOutput, true, kioskSpy);
+    expect(resumeSpy).toHaveBeenCalledTimes(1);
+
+    await toggleActivePlayback({ type: 'local' }, false, kioskSpy);
+    expect(kioskSpy).toHaveBeenCalledWith({ action: 'pause' });
+    await toggleActivePlayback({ type: 'local' }, true, kioskSpy);
+    expect(kioskSpy).toHaveBeenCalledWith({ action: 'play' });
+
+    pauseSpy.mockRestore();
+    resumeSpy.mockRestore();
+  });
+
+  it('fecha modais com Esc e prende Tab/Shift+Tab dentro do diálogo', () => {
+    const makeBtn = () => ({ focus: vi.fn(), hasAttribute: () => false, getAttribute: () => null, closest: () => null }) as unknown as HTMLElement;
+    const first = makeBtn();
+    const middle = makeBtn();
+    const last = makeBtn();
+    const dialog = {
+      contains: (el: unknown) => el === first || el === middle || el === last || el === dialog,
+      querySelectorAll: () => [first, middle, last],
+      focus: vi.fn(),
+    } as unknown as HTMLElement;
+
+    expect(resolveModalTabTarget(dialog, [first, middle, last], last, false)).toBe(first);
+    expect(resolveModalTabTarget(dialog, [first, middle, last], middle, false)).toBeNull();
+    expect(resolveModalTabTarget(dialog, [first, middle, last], first, true)).toBe(last);
+    expect(resolveModalTabTarget(dialog, [first, middle, last], dialog, true)).toBe(last);
+
+    const onClose = vi.fn();
+    const escBlocked = {
+      key: 'Escape',
+      shiftKey: false,
+      defaultPrevented: false,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    };
+    expect(handleModalKeyDown(escBlocked, { dialog, activeElement: first, closeDisabled: true, onClose })).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+
+    const escAllowed = { ...escBlocked, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    expect(handleModalKeyDown(escAllowed, { dialog, activeElement: first, closeDisabled: false, onClose })).toBe(true);
+    expect(escAllowed.preventDefault).toHaveBeenCalledTimes(1);
+    expect(escAllowed.stopPropagation).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const tabAtEnd = {
+      key: 'Tab',
+      shiftKey: false,
+      defaultPrevented: false,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    };
+    expect(handleModalKeyDown(tabAtEnd, { dialog, activeElement: last, onClose })).toBe(true);
+    expect(tabAtEnd.preventDefault).toHaveBeenCalledTimes(1);
+    expect((first as unknown as { focus: ReturnType<typeof vi.fn> }).focus).toHaveBeenCalledTimes(1);
   });
 });

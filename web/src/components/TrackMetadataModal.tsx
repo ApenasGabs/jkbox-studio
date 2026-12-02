@@ -7,6 +7,7 @@ import {
   getSubcategorySuggestions,
 } from '../lib/catalog';
 import type { Track } from '../lib/types';
+import { useModalDialog } from '../lib/useModalDialog';
 import { Cover } from './Cover';
 
 interface Props {
@@ -40,14 +41,11 @@ export function TrackMetadataModal({ track, categorySuggestions, onClose, onSave
     setSaving(false);
   }, [track]);
 
-  useEffect(() => {
-    if (!track) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [track, saving, onClose]);
+  const dialogRef = useModalDialog({
+    open: Boolean(track),
+    onClose,
+    closeDisabled: saving,
+  });
 
   if (!track) return null;
 
@@ -80,12 +78,14 @@ export function TrackMetadataModal({ track, categorySuggestions, onClose, onSave
       onClick={() => !saving && onClose()}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="metadata-modal-title"
         data-kiosk-scope="metadata"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90dvh] w-full max-w-lg flex-col gap-4 overflow-y-auto rounded-t-3xl border border-white/15 bg-panel p-5 shadow-2xl sm:rounded-3xl sm:p-6"
+        className="flex max-h-[90dvh] w-full max-w-lg flex-col gap-4 overflow-y-auto rounded-t-3xl border border-white/15 bg-panel p-5 shadow-2xl outline-none sm:rounded-3xl sm:p-6"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">

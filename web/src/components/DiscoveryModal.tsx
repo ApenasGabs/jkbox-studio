@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import type { DiscoveryRequestContext } from '../lib/catalog';
 import { formatTime } from '../lib/format';
+import { useModalDialog } from '../lib/useModalDialog';
 import type {
   DiscoveryPopulateResponse,
   DiscoverySeedSummary,
@@ -142,13 +143,11 @@ function DiscoveryModalContent({
     };
   }, [context, limit, loadSuggestions]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [submitting, onClose]);
+  const dialogRef = useModalDialog({
+    open: true,
+    onClose,
+    closeDisabled: submitting,
+  });
 
   const selectedTracks = suggestions.filter((item) => selectedKeys.has(trackKey(item)));
   const allSelected = suggestions.length > 0 && selectedTracks.length === suggestions.length;
@@ -218,12 +217,14 @@ function DiscoveryModalContent({
       onClick={() => !submitting && onClose()}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="discovery-modal-title"
         data-kiosk-scope="discovery"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90dvh] w-full max-w-lg flex-col gap-3.5 overflow-hidden rounded-t-3xl border border-white/15 bg-panel p-4 shadow-2xl sm:rounded-3xl sm:p-6"
+        className="flex max-h-[90dvh] w-full max-w-lg flex-col gap-3.5 overflow-hidden rounded-t-3xl border border-white/15 bg-panel p-4 shadow-2xl outline-none sm:rounded-3xl sm:p-6"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">

@@ -4,6 +4,7 @@ import { CatalogBrowser, type DiscoverSimilarRequest } from '../components/Catal
 import { Cover } from '../components/Cover';
 import { DiscoveryModal, type DiscoveryRequestContext } from '../components/DiscoveryModal';
 import { GenreBadges } from '../components/GenreBadges';
+import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
 import { LyricsView } from '../components/LyricsView';
 import { PlaylistImportDetectedCard, PlaylistImportFeedback } from '../components/PlaylistImportBanner';
 import type { PlaylistImportOptions } from '../components/PlaylistImportForm';
@@ -45,7 +46,8 @@ import {
 } from '../lib/kioskGuestMode';
 import { usePwaAccessSync } from '../lib/pwa';
 import type { RemoteHostTab } from '../lib/remoteRole';
-import { formatSpotifyOutputBadge } from '../lib/spotifyConnect';
+import { describeSpotifyConnectError, formatSpotifyOutputBadge } from '../lib/spotifyConnect';
+import { useModalDialog } from '../lib/useModalDialog';
 import { useQueueReorder } from '../lib/queueReorder';
 import { useQueueRetryActions } from '../lib/queueRetry';
 import {
@@ -201,9 +203,12 @@ export const Remote = ({
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
   const [lyricsSyncBusy, setLyricsSyncBusy] = useState(false);
+  const [cardPlaybackBusy, setCardPlaybackBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const importsInFlightRef = useRef(new Set<string>());
+  const hostPanelTriggerRef = useRef<HTMLElement | null>(null);
+  const hostPinTriggerRef = useRef<HTMLElement | null>(null);
   const toast = useToast();
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
@@ -282,6 +287,18 @@ export const Remote = ({
   }, [canEditMetadata]);
   usePwaAccessSync({ hasHostAccess: canEditMetadata, embedded });
   const spotifyBadge = formatSpotifyOutputBadge(playbackOutput);
+  const cardToggleLabel = formatPlaybackToggleLabel(playbackOutput, position.paused);
+  const runCardPlayback = async (action: () => Promise<unknown>) => {
+    if (cardPlaybackBusy) return;
+    setCardPlaybackBusy(true);
+    try {
+      await action();
+    } catch (err) {
+      toast.show(describeSpotifyConnectError(err).message, true);
+    } finally {
+      setCardPlaybackBusy(false);
+    }
+  };
   const detectedPlaylist = detectPlaylistLink(query);
 
   const reloadConfig = useCallback(() => {
@@ -715,7 +732,8 @@ export const Remote = ({
               <button
                 type="button"
                 data-testid="remote-downloads-badge"
-                onClick={() => {
+                onClick={(e) => {
+                  hostPanelTriggerRef.current = e.currentTarget;
                   setHostPanelTab('library');
                   setHostPanelOpen(true);
                 }}
@@ -731,7 +749,8 @@ export const Remote = ({
                 type="button"
                 data-remote-settings-btn="true"
                 aria-label="Abrir configurações do Controlador Principal"
-                onClick={() => {
+                onClick={(e) => {
+                  hostPanelTriggerRef.current = e.currentTarget;
                   setHostPanelTab('player');
                   setHostPanelOpen(true);
                 }}
@@ -748,13 +767,14 @@ export const Remote = ({
             {!embedded && config?.hostPinRequired && (
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
                   if (hostVerified) {
                     setHostPin('');
                     setHostVerified(false);
                     setHostPanelOpen(false);
                     toast.show('Modo Controlador Principal bloqueado — você está como convidado');
                   } else {
+                    hostPinTriggerRef.current = e.currentTarget;
                     setPinInput('');
                     setPinError(null);
                     setHostPinOpen(true);
@@ -776,7 +796,7 @@ export const Remote = ({
 
         {current && (
           <div className="glass flex flex-col gap-2 p-2">
-            <div className="flex items-center gap-2">
+            <div className={canEditMetadata ? 'flex flex-col gap-2 sm:flex-row sm:items-center' : 'flex items-center gap-2'}>
               <button
                 type="button"
                 onClick={() => setView('lyrics')}
@@ -799,16 +819,46 @@ export const Remote = ({
                 <span className="shrink-0 text-xs text-zinc-400">{formatTime(livePositionSec)}</span>
               </button>
               {canEditMetadata && (
-                <button
-                  type="button"
-                  onClick={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
-                  aria-label={`Adicionar ${current.track.title} à playlist`}
-                  title="Adicionar faixa tocando agora a uma playlist"
-                  className="shrink-0 rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                <div
+                  className="flex shrink-0 items-center justify-end gap-1.5"
+                  role="group"
+                  aria-label="Controles do Host na faixa atual"
                 >
-                  <span className="sm:hidden">+ PL</span>
-                  <span className="hidden sm:inline">+ Playlist</span>
-                </button>
+                  <button
+                    type="button"
+                    data-testid="remote-card-play-pause"
+                    disabled={cardPlaybackBusy}
+                    onClick={() => void runCardPlayback(() => toggleActivePlayback(playbackOutput, position.paused))}
+                    aria-label={cardToggleLabel}
+                    title={cardToggleLabel}
+                    className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-50 sm:flex-initial"
+                  >
+                    <span aria-hidden="true">{position.paused ? '▶' : '❚❚'}</span>
+                    <span className="sm:hidden">{position.paused ? 'Tocar' : 'Pausar'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="remote-card-skip"
+                    disabled={cardPlaybackBusy}
+                    onClick={() => void runCardPlayback(api.skip)}
+                    aria-label="Pular faixa atual"
+                    title="Pular faixa atual"
+                    className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50 sm:flex-initial"
+                  >
+                    <span aria-hidden="true">⏭</span>
+                    <span className="sm:hidden">Pular</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
+                    aria-label={`Adicionar ${current.track.title} à playlist`}
+                    title="Adicionar faixa tocando agora a uma playlist"
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                  >
+                    <span className="sm:hidden">+ PL</span>
+                    <span className="hidden sm:inline">+ Playlist</span>
+                  </button>
+                </div>
               )}
             </div>
             <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-1.5">
@@ -1305,113 +1355,27 @@ export const Remote = ({
         </section>
       )}
       {unavailableConfirm && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setUnavailableConfirm(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="unavailable-confirm-title"
-            onClick={(e) => e.stopPropagation()}
-            className="flex w-full max-w-sm flex-col gap-3 rounded-3xl border border-white/15 bg-panel p-5 shadow-2xl"
-          >
-            <h2 id="unavailable-confirm-title" className="text-base font-bold">
-              Indisponível no Spotify
-            </h2>
-            <p className="text-sm text-zinc-300">
-              “{unavailableConfirm.result.title}” não foi encontrada no Spotify. Com a saída Spotify Connect ativa, ela
-              seria pulada quando chegasse a vez dela.
-            </p>
-            {!canEditMetadata && (
-              <p className="text-xs text-zinc-400">
-                Tente outra versão da música — só o host pode adicionar mesmo assim.
-              </p>
-            )}
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setUnavailableConfirm(null)}
-                className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-semibold text-zinc-200 hover:bg-white/15"
-              >
-                {canEditMetadata ? 'Cancelar' : 'Entendi'}
-              </button>
-              {canEditMetadata && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const { result, playNext } = unavailableConfirm;
-                    setUnavailableConfirm(null);
-                    void (playNext ? addPlayNext(result, true) : add(result, true));
-                  }}
-                  className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900"
-                >
-                  Adicionar mesmo assim
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+        <UnavailableConfirmDialog
+          title={unavailableConfirm.result.title}
+          canEditMetadata={canEditMetadata}
+          onClose={() => setUnavailableConfirm(null)}
+          onConfirm={() => {
+            const { result, playNext } = unavailableConfirm;
+            setUnavailableConfirm(null);
+            void (playNext ? addPlayNext(result, true) : add(result, true));
+          }}
+        />
       )}
       {hostPinOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => !pinBusy && setHostPinOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="host-pin-title"
-            onClick={(e) => e.stopPropagation()}
-            className="flex w-full max-w-sm flex-col gap-3 rounded-3xl border border-white/15 bg-panel p-5 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <h2 id="host-pin-title" className="text-base font-bold">
-                Controlador Principal
-              </h2>
-              <button
-                type="button"
-                onClick={() => setHostPinOpen(false)}
-                disabled={pinBusy}
-                className="rounded-lg px-2 py-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="text-xs text-zinc-400">
-              Informe o PIN do Controlador Principal (exibido no painel ⚙︎ Host da TV) para liberar Player &amp; TV, Auto-DJ, Spotify e Acervo.
-            </p>
-            <form onSubmit={submitHostPin} className="flex flex-col gap-3">
-              <input
-                value={pinInput}
-                onChange={(e) => setPinInput(e.target.value)}
-                type="password"
-                inputMode="numeric"
-                autoFocus
-                placeholder="PIN do host"
-                className="rounded-xl bg-white/10 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-accent"
-              />
-              {pinError && <p className="rounded-lg bg-red-500/15 px-3 py-1.5 text-xs text-red-200">{pinError}</p>}
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setHostPinOpen(false)}
-                  disabled={pinBusy}
-                  className="rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold hover:bg-white/20"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={pinBusy}
-                  className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
-                >
-                  {pinBusy ? 'Verificando…' : 'Desbloquear'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <HostPinDialog
+          pinInput={pinInput}
+          pinBusy={pinBusy}
+          pinError={pinError}
+          returnFocusTo={hostPinTriggerRef.current}
+          onPinChange={setPinInput}
+          onClose={() => setHostPinOpen(false)}
+          onSubmit={submitHostPin}
+        />
       )}
       {hostPanelOpen && canEditMetadata && (
         <RemoteHostPanel
@@ -1428,6 +1392,7 @@ export const Remote = ({
           onUpdateKioskSettings={updateKioskSettings}
           network={network}
           downloadsActive={hostDownloadsActive}
+          returnFocusTo={hostPanelTriggerRef.current}
           initialTab={hostPanelTab}
           downloadQueueVersion={downloadQueue.version}
           liveDownloads={liveDownloads}
@@ -1500,6 +1465,154 @@ export const Remote = ({
         onToast={toast.show}
       />
       {toast.node}
+    </div>
+  );
+}
+
+interface UnavailableConfirmDialogProps {
+  title: string;
+  canEditMetadata: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}
+
+function UnavailableConfirmDialog({ title, canEditMetadata, onClose, onConfirm }: UnavailableConfirmDialogProps) {
+  const dialogRef = useModalDialog({ open: true, onClose });
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="unavailable-confirm-title"
+        onClick={(e) => e.stopPropagation()}
+        className="flex w-full max-w-sm flex-col gap-3 rounded-3xl border border-white/15 bg-panel p-5 shadow-2xl outline-none"
+      >
+        <h2 id="unavailable-confirm-title" className="text-base font-bold">
+          Indisponível no Spotify
+        </h2>
+        <p className="text-sm text-zinc-300">
+          “{title}” não foi encontrada no Spotify. Com a saída Spotify Connect ativa, ela seria pulada quando chegasse a
+          vez dela.
+        </p>
+        {!canEditMetadata && (
+          <p className="text-xs text-zinc-400">Tente outra versão da música — só o host pode adicionar mesmo assim.</p>
+        )}
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-semibold text-zinc-200 hover:bg-white/15"
+          >
+            {canEditMetadata ? 'Cancelar' : 'Entendi'}
+          </button>
+          {canEditMetadata && (
+            <button
+              type="button"
+              onClick={onConfirm}
+              className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-zinc-900"
+            >
+              Adicionar mesmo assim
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface HostPinDialogProps {
+  pinInput: string;
+  pinBusy: boolean;
+  pinError: string | null;
+  returnFocusTo: HTMLElement | null;
+  onPinChange: (value: string) => void;
+  onClose: () => void;
+  onSubmit: (e: FormEvent) => void;
+}
+
+function HostPinDialog({
+  pinInput,
+  pinBusy,
+  pinError,
+  returnFocusTo,
+  onPinChange,
+  onClose,
+  onSubmit,
+}: HostPinDialogProps) {
+  const dialogRef = useModalDialog({
+    open: true,
+    onClose,
+    closeDisabled: pinBusy,
+    returnFocusTo,
+  });
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      onClick={() => !pinBusy && onClose()}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="host-pin-title"
+        onClick={(e) => e.stopPropagation()}
+        className="flex w-full max-w-sm flex-col gap-3 rounded-3xl border border-white/15 bg-panel p-5 shadow-2xl outline-none"
+      >
+        <div className="flex items-center justify-between">
+          <h2 id="host-pin-title" className="text-base font-bold">
+            Controlador Principal
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={pinBusy}
+            aria-label="Fechar"
+            className="rounded-lg px-2 py-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+          >
+            ✕
+          </button>
+        </div>
+        <p className="text-xs text-zinc-400">
+          Informe o PIN do Controlador Principal (exibido no painel ⚙︎ Host da TV) para liberar Player &amp; TV, Auto-DJ,
+          Spotify e Acervo.
+        </p>
+        <form onSubmit={onSubmit} className="flex flex-col gap-3">
+          <input
+            value={pinInput}
+            onChange={(e) => onPinChange(e.target.value)}
+            type="password"
+            inputMode="numeric"
+            autoFocus
+            placeholder="PIN do host"
+            className="rounded-xl bg-white/10 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-accent"
+          />
+          {pinError && <p className="rounded-lg bg-red-500/15 px-3 py-1.5 text-xs text-red-200">{pinError}</p>}
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={pinBusy}
+              className="rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold hover:bg-white/20"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={pinBusy}
+              className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+            >
+              {pinBusy ? 'Verificando…' : 'Desbloquear'}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

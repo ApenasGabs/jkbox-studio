@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api';
 import { formatTrackCount, type PlaylistPickerTrack } from '../lib/catalog';
 import type { PlaylistSummary } from '../lib/types';
+import { useModalDialog } from '../lib/useModalDialog';
 import { Cover } from './Cover';
 
 interface Props {
@@ -64,14 +65,11 @@ export function AddToPlaylistModal({ track, onClose, onChanged, onToast }: Props
     };
   }, [track, load]);
 
-  useEffect(() => {
-    if (!track) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !creating && !busyId) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [track, creating, busyId, onClose]);
+  const dialogRef = useModalDialog({
+    open: Boolean(track),
+    onClose,
+    closeDisabled: creating || Boolean(busyId),
+  });
 
   if (!track) return null;
 
@@ -132,12 +130,14 @@ export function AddToPlaylistModal({ track, onClose, onChanged, onToast }: Props
       onClick={() => !creating && !busyId && onClose()}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="playlist-picker-title"
         data-kiosk-scope="playlist-picker"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88dvh] w-full max-w-md flex-col gap-4 overflow-y-auto rounded-t-3xl border border-white/15 bg-panel p-5 shadow-2xl sm:rounded-3xl sm:p-6"
+        className="flex max-h-[88dvh] w-full max-w-md flex-col gap-4 overflow-y-auto rounded-t-3xl border border-white/15 bg-panel p-5 shadow-2xl outline-none sm:rounded-3xl sm:p-6"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">

@@ -87,14 +87,6 @@ export function KioskRemoteControls({
         <h3 className="text-sm font-semibold">Player &amp; TV</h3>
         <p className="text-xs text-zinc-400">Controla o player local e o palco da tela Kiosk em tempo real.</p>
       </div>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void dispatch({ action: 'toggle' })}
-        className="rounded-xl bg-white px-3 py-2 text-xs font-semibold text-zinc-900 disabled:opacity-50"
-      >
-        ⏯ Play / Pause na TV
-      </button>
       <label className="flex items-center gap-2 text-xs text-zinc-300">
         <span className="shrink-0">🔊 Volume da TV</span>
         <input
