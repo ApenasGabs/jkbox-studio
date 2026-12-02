@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueueList } from '../components/QueueList';
 import { Remote } from '../pages/Remote';
 import { api } from './api';
-import { createQueueRetryController } from './queueRetry';
+import { canRetryQueueEntry, createQueueRetryController, resolveVisibleQueue } from './queueRetry';
+import { resolvePlaybackOutput } from './useJukebox';
 import type { AppConfig, JukeboxState, QueueEntry } from './types';
 import type { DownloadInfo } from './useJukebox';
 
@@ -344,5 +345,191 @@ describe('/remote QueueList — tentar de novo e ações em lote (Host e Convida
     expect(html).toContain('shrink-0');
     expect(html).toContain('flex-wrap');
     expect(html).toContain('min-w-0 flex-1');
+  });
+});
+
+describe('/remote estados da fila por saída ativa e consistência da contagem (#98)', () => {
+  const spotifyConfig: AppConfig = {
+    ...HOST_REQUIRED_CONFIG,
+    playbackOutput: { type: 'spotify', deviceId: 'spk-1', deviceName: 'Home Theater 2' },
+    spotify: {
+      configured: true,
+      connected: true,
+      playbackAuthorized: true,
+      playlistId: null,
+      playlistUrl: null,
+      redirectUri: null,
+    },
+  };
+
+  const evidenciasPlaying = makeEntry({
+    id: 10,
+    trackId: 'track-evidencias',
+    requesterId: 'guest-me',
+    requesterName: 'Eu',
+    status: 'playing',
+    track: {
+      id: 'track-evidencias',
+      source: 'spotify',
+      sourceId: 'sp-evidencias',
+      title: 'Evidências',
+      artist: 'Chitãozinho & Xororó',
+      album: null,
+      durationSec: 279,
+      thumbnail: null,
+      status: 'error',
+      progress: 0,
+      error: 'Sign in to confirm you are not a bot',
+    },
+  });
+
+  const queuedFailedMine = makeEntry({
+    id: 11,
+    trackId: 'track-q1',
+    requesterId: 'guest-me',
+    requesterName: 'Eu',
+    track: {
+      id: 'track-q1',
+      source: 'youtube',
+      sourceId: 'yt-q1',
+      title: 'Sinfonia da Fila',
+      artist: 'Banda X',
+      album: null,
+      durationSec: 200,
+      thumbnail: null,
+      status: 'error',
+      progress: 0,
+      error: 'bot check',
+    },
+  });
+
+  const queuedReadyOther = makeEntry({
+    id: 12,
+    trackId: 'track-q2',
+    requesterId: 'guest-other',
+    requesterName: 'Outro',
+    track: {
+      id: 'track-q2',
+      source: 'spotify',
+      sourceId: 'sp-q2',
+      title: 'Próxima Música',
+      artist: 'Artista Y',
+      album: null,
+      durationSec: 180,
+      thumbnail: null,
+      status: 'ready',
+      progress: 1,
+      error: null,
+    },
+  });
+
+  it('com saída Spotify Connect, falha de download vira aviso discreto sem erro e oculta "tentar de novo" do convidado', () => {
+    const html = renderToStaticMarkup(
+      <Remote
+        initialView="queue"
+        initialState={{
+          nowPlaying: { item: evidenciasPlaying, startedAt: 1_700_000_000_000, positionSec: 45, paused: false },
+          queue: [queuedFailedMine],
+        }}
+        initialConfig={spotifyConfig}
+        initialHostVerified={false}
+        clientId="guest-me"
+        locationHref="http://192.168.31.50:3000/remote"
+      />,
+    );
+
+    expect(html).toContain('Evidências');
+    expect(html).toContain('Home Theater 2 · Spotify Connect');
+    expect(html).toContain('<span class="text-xs text-zinc-400">áudio via Spotify Connect (sem vídeo/offline)</span>');
+    expect(html).not.toContain('falha no download');
+    expect(html).not.toContain('class="text-xs text-red-300"');
+    expect(html).not.toContain('tentar de novo');
+    expect(html).not.toContain('Tentar novamente todas com falha');
+    expect(html).not.toContain('Limpar falhas da fila');
+  });
+
+  it('com saída Spotify Connect, mantém "tentar de novo" apenas para o Host sem exibir erro vermelho nem ações em lote', () => {
+    const html = renderToStaticMarkup(
+      <Remote
+        initialView="queue"
+        initialState={{
+          nowPlaying: { item: evidenciasPlaying, startedAt: 1_700_000_000_000, positionSec: 45, paused: false },
+          queue: [queuedFailedMine],
+        }}
+        initialConfig={spotifyConfig}
+        initialHostVerified={true}
+        clientId="host-client"
+        locationHref="http://192.168.31.50:3000/remote"
+      />,
+    );
+
+    expect(html).toContain('<span class="text-xs text-zinc-400">áudio via Spotify Connect (sem vídeo/offline)</span>');
+    expect(html).not.toContain('falha no download');
+    expect(html).not.toContain('class="text-xs text-red-300"');
+    expect(html).toContain('aria-label="Tentar baixar novamente Sinfonia da Fila"');
+    expect(html).toContain('tentar de novo');
+    expect(html).not.toContain('data-testid="queue-failed-actions"');
+  });
+
+  it('faixa Spotify tocando sem arquivo local não aparece como erro e contagem da aba coincide com os itens listados', () => {
+    const htmlEmpty = renderToStaticMarkup(
+      <Remote
+        initialView="queue"
+        initialState={{
+          nowPlaying: { item: evidenciasPlaying, startedAt: 1_700_000_000_000, positionSec: 30, paused: false },
+          queue: [evidenciasPlaying],
+        }}
+        initialConfig={spotifyConfig}
+        initialHostVerified={false}
+        clientId="guest-me"
+      />,
+    );
+
+    expect(htmlEmpty).toContain('🎶 Fila (0)');
+    expect(htmlEmpty).toContain('A fila está vazia. Peça uma música! 🎤');
+    expect(htmlEmpty).not.toContain('falha no download');
+    expect(htmlEmpty).not.toContain('tentar de novo');
+
+    const htmlWithItems = renderToStaticMarkup(
+      <Remote
+        initialView="queue"
+        initialState={{
+          nowPlaying: { item: evidenciasPlaying, startedAt: 1_700_000_000_000, positionSec: 30, paused: false },
+          queue: [evidenciasPlaying, queuedFailedMine, queuedReadyOther],
+        }}
+        initialConfig={spotifyConfig}
+        initialHostVerified={false}
+        clientId="guest-me"
+      />,
+    );
+
+    expect(htmlWithItems).toContain('🎶 Fila (2)');
+    expect(htmlWithItems).not.toContain('A fila está vazia');
+    expect(htmlWithItems).toContain('Sinfonia da Fila');
+    expect(htmlWithItems).toContain('Próxima Música');
+  });
+
+  it('resolve helpers puros de elegibilidade de retry, fila visível e saída ativa', () => {
+    expect(canRetryQueueEntry({ requesterId: 'guest-me' }, { clientId: 'guest-me', isHost: false, isSpotifyOutput: true })).toBe(
+      false,
+    );
+    expect(canRetryQueueEntry({ requesterId: 'guest-other' }, { clientId: 'guest-me', isHost: true, isSpotifyOutput: true })).toBe(
+      true,
+    );
+    expect(canRetryQueueEntry({ requesterId: 'guest-me' }, { clientId: 'guest-me', isHost: false, isSpotifyOutput: false })).toBe(
+      true,
+    );
+    expect(canRetryQueueEntry({ requesterId: 'guest-other' }, { clientId: 'guest-me', isHost: false, isSpotifyOutput: false })).toBe(
+      false,
+    );
+
+    expect(
+      resolveVisibleQueue([evidenciasPlaying, queuedFailedMine, queuedFailedMine, queuedReadyOther], {
+        item: evidenciasPlaying,
+      }).map((e) => e.id),
+    ).toEqual([11, 12]);
+
+    expect(resolvePlaybackOutput(null, spotifyConfig)).toEqual(spotifyConfig.playbackOutput);
+    expect(resolvePlaybackOutput({ type: 'local' }, spotifyConfig)).toEqual({ type: 'local' });
   });
 });

@@ -59,7 +59,7 @@ function DownloadStatus({
     if (isSpotifyOutput) {
       return (
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-xs text-zinc-400">áudio via Spotify Connect (sem clipe do YouTube)</span>
+          <span className="text-xs text-zinc-400">áudio via Spotify Connect (sem vídeo/offline)</span>
           {retryControl}
         </div>
       );
@@ -173,7 +173,8 @@ export function QueueList({
           const isAdoptedSmartShuffle = isSmartShuffle && (entry.votes > 0 || entry.pinnedByHost);
           const failed = (downloads[entry.trackId]?.status ?? entry.track.status) === 'error';
           const retrying = Boolean(retryingTrackIds?.[entry.trackId]);
-          const allowRetry = failed && Boolean(onRetry) && (canRetry?.(entry) ?? true);
+          const allowRetry =
+            failed && Boolean(onRetry) && (canRetry ? canRetry(entry) : !isSpotifyOutput || canManageFailed);
           const etaLabel = etas ? formatEta(etas[index]) : null;
           const isDragging = activeDrag?.draggingId === entry.id;
           const boostChance = entry.boostChance ?? 0;

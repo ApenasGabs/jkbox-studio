@@ -49,7 +49,7 @@ import type { RemoteHostTab } from '../lib/remoteRole';
 import { describeSpotifyConnectError, formatSpotifyOutputBadge } from '../lib/spotifyConnect';
 import { useModalDialog } from '../lib/useModalDialog';
 import { useQueueReorder } from '../lib/queueReorder';
-import { useQueueRetryActions } from '../lib/queueRetry';
+import { canRetryQueueEntry, resolveVisibleQueue, useQueueRetryActions } from '../lib/queueRetry';
 import {
   type AppConfig,
   type JukeboxState,
@@ -67,6 +67,7 @@ import {
   type DownloadInfo,
   mergeAutoDjIntoConfig,
   mergeSmartShuffleIntoConfig,
+  resolvePlaybackOutput,
   resolveSmartShuffleEnabled,
   useJukebox,
 } from '../lib/useJukebox';
@@ -145,7 +146,8 @@ export const Remote = ({
 }: RemoteProps = {}) => {
   const {
     state: liveState,
-    playbackOutput,
+    playbackOutput: wsPlaybackOutput,
+    livePlaybackOutput,
     autoDj,
     smartShuffle,
     setSmartShuffle,
@@ -216,7 +218,11 @@ export const Remote = ({
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
   );
-  const queueReorder = useQueueReorder(state.queue, toast.show);
+  const playbackOutput = resolvePlaybackOutput(livePlaybackOutput, config, wsPlaybackOutput);
+  const isSpotifyOutput = playbackOutput.type === 'spotify';
+  const visibleQueue = resolveVisibleQueue(state.queue, state.nowPlaying);
+  const queueReorder = useQueueReorder(visibleQueue, toast.show);
+  const listedQueue = queueReorder.orderedQueue;
   const me = clientIdOverride ?? readSafeClientId();
   const runtimeHref = locationHref ?? (typeof window !== 'undefined' ? window.location.href : '');
   const [latchedReturnToKiosk] = useState(() => !embedded && shouldShowReturnToKiosk(runtimeHref));
@@ -905,7 +911,7 @@ export const Remote = ({
           {(
             [
               { id: 'search', label: '🔎 Buscar' },
-              { id: 'queue', label: `🎶 Fila (${state.queue.length})` },
+              { id: 'queue', label: `🎶 Fila (${listedQueue.length})` },
               { id: 'lyrics', label: '🎤 Letra' },
               { id: 'history', label: '🕘 Histórico' },
             ] as const
@@ -1155,7 +1161,7 @@ export const Remote = ({
             onToggle={toggleSmartShuffle}
           />
           <QueueList
-            queue={queueReorder.orderedQueue}
+            queue={listedQueue}
             downloads={downloads}
             currentRemainingSec={queueRemainingSec}
             clientId={me}
@@ -1163,7 +1169,7 @@ export const Remote = ({
             onRemove={remove}
             onRetry={retryEntry}
             canRemove={(e) => canEditMetadata || e.requesterId === me}
-            canRetry={(e) => canEditMetadata || e.requesterId === me}
+            canRetry={(e) => canRetryQueueEntry(e, { clientId: me, isHost: canEditMetadata, isSpotifyOutput })}
             retryingTrackIds={retryingIds}
             canManageFailed={canEditMetadata}
             onRetryAllFailed={retryAllFailed}
@@ -1176,7 +1182,7 @@ export const Remote = ({
             onReorder={canEditMetadata ? queueReorder.reorderEntries : undefined}
             onMoveItem={canEditMetadata ? queueReorder.moveEntry : undefined}
             drag={canEditMetadata ? queueReorder.dragProps : undefined}
-            isSpotifyOutput={playbackOutput.type === 'spotify'}
+            isSpotifyOutput={isSpotifyOutput}
           />
         </section>
       ) : view === 'lyrics' ? (
