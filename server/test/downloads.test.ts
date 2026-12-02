@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { openDb } from '../src/db.js';
 import { DownloadManager } from '../src/services/downloads.js';
+import { QueueService } from '../src/services/queue.js';
 import { TrackRepository } from '../src/services/tracks.js';
 import type { MediaProvider } from '../src/services/ytdlp.js';
 import type { SearchResult } from '../src/types.js';
@@ -252,5 +253,195 @@ describe('DownloadManager audio-first & prioritized backfill', () => {
 
     expect(media.audioCalls).toEqual(['paceTrack01', 'paceTrack02', 'paceTrack03']);
     expect(sleepCalls).toEqual([1500, 1500]);
+  });
+
+  it('runs urgent videos ahead of low/normal/high background audio without starving urgent audio (#104)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jkbox-dl-vidprio-'));
+    const db = openDb(path.join(dir, 'test.db'));
+    const tracks = new TrackRepository(db);
+    const media = new ControllableMedia();
+    const musicDir = path.join(dir, 'music');
+    const manager = new DownloadManager(tracks, media, musicDir, 1, async () => null, {
+      videoMode: 'cache',
+      videoMaxHeight: 720,
+      log: () => {},
+    });
+
+    const urgentAudioGate = deferred();
+    const lowAudioGate = deferred();
+    media.audioGates.set('urgAud00001', urgentAudioGate);
+    media.audioGates.set('lowAud00001', lowAudioGate);
+
+    const tLow1 = tracks.upsertFromResult(ytResult('lowAud00001', 'Low 1'));
+    const tLow2 = tracks.upsertFromResult(ytResult('lowAud00002', 'Low 2'));
+    const tUrgent = tracks.upsertFromResult(ytResult('urgAud00001', 'Urgent Audio'));
+    const tPlaying = tracks.upsertFromResult(ytResult('playVid0001', 'Playing Video'));
+    const playingAudio = path.join(musicDir, `${tPlaying.id}.m4a`);
+    fs.writeFileSync(playingAudio, Buffer.alloc(64, 1));
+    tracks.update(tPlaying.id, { status: 'ready', progress: 1, filePath: playingAudio });
+
+    // Start low audio first, then queue more low audio, urgent audio, and urgent video.
+    manager.ensure(tLow1.id, 'low');
+    manager.ensure(tLow2.id, 'low');
+    manager.ensure(tUrgent.id, 'urgent');
+    manager.prioritizeVideo(tPlaying.id, 'urgent', { front: true });
+
+    lowAudioGate.resolve();
+    await new Promise((r) => setTimeout(r, 20));
+    // With concurrency=1, urgent audio runs first while urgent video waits.
+    expect(media.audioCalls).toEqual(['lowAud00001', 'urgAud00001']);
+    expect(media.videoCalls).toEqual([]);
+
+    urgentAudioGate.resolve();
+    await manager.idle();
+
+    // Once urgent audio finishes, urgent video runs BEFORE low audio (`lowAud00002`),
+    // and normal-priority video backfills run ahead of low-priority video backfills!
+    expect(media.callLog).toEqual([
+      'audio:lowAud00001',
+      'audio:urgAud00001',
+      'video:playVid0001',
+      'audio:lowAud00002',
+      'video:urgAud00001',
+      'video:lowAud00001',
+      'video:lowAud00002',
+    ]);
+  });
+
+  it('starts urgent nowPlaying video in parallel with urgent playlist audio when concurrency > 1 (#104)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jkbox-dl-parallel-'));
+    const db = openDb(path.join(dir, 'test.db'));
+    const tracks = new TrackRepository(db);
+    const media = new ControllableMedia();
+    const musicDir = path.join(dir, 'music');
+    const manager = new DownloadManager(tracks, media, musicDir, 2, async () => null, {
+      videoMode: 'cache',
+      videoMaxHeight: 720,
+      log: () => {},
+    });
+
+    const a2Gate = deferred();
+    const a3Gate = deferred();
+    const v1Gate = deferred();
+    media.audioGates.set('parAud00002', a2Gate);
+    media.audioGates.set('parAud00003', a3Gate);
+    media.videoGates.set('parVid00001', v1Gate);
+
+    const tPlaying = tracks.upsertFromResult(ytResult('parVid00001', 'Playing'));
+    const playingAudio = path.join(musicDir, `${tPlaying.id}.m4a`);
+    fs.writeFileSync(playingAudio, Buffer.alloc(64, 1));
+    tracks.update(tPlaying.id, { status: 'ready', progress: 1, filePath: playingAudio });
+
+    const t2 = tracks.upsertFromResult(ytResult('parAud00002', 'Queue 2'));
+    const t3 = tracks.upsertFromResult(ytResult('parAud00003', 'Queue 3'));
+
+    // Slot 1 runs t2 urgent audio; tPlaying urgent video claims slot 2 while t3 waits in urgent audio queue.
+    manager.ensure(t2.id, 'urgent');
+    manager.prioritizeVideo(tPlaying.id, 'urgent', { front: true });
+    manager.ensure(t3.id, 'urgent');
+
+    await vi.waitFor(() => expect(media.videoCalls).toContain('parVid00001'));
+    expect(media.audioCalls).toEqual(['parAud00002']);
+
+    v1Gate.resolve();
+    await vi.waitFor(() => expect(tracks.get(tPlaying.id)!.videoPath).toBeTruthy());
+    // Once video finishes, slot 2 immediately picks up t3 urgent audio even while t2 is still running.
+    await vi.waitFor(() => expect(media.audioCalls).toEqual(['parAud00002', 'parAud00003']));
+
+    a2Gate.resolve();
+    a3Gate.resolve();
+    await manager.idle();
+  });
+
+  it('enforces cooldown after failed video download and allows explicit force retry (#104)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jkbox-dl-cooldown-'));
+    const db = openDb(path.join(dir, 'test.db'));
+    const tracks = new TrackRepository(db);
+    const media = new ControllableMedia();
+    const musicDir = path.join(dir, 'music');
+    let currentNow = 1_000;
+    const manager = new DownloadManager(tracks, media, musicDir, 2, async () => null, {
+      videoMode: 'cache',
+      videoRetryCooldownMs: 60_000,
+      now: () => currentNow,
+      log: () => {},
+    });
+
+    const track = tracks.upsertFromResult(ytResult('coolVid0001', 'Failing Clip'));
+    const audioPath = path.join(musicDir, `${track.id}.m4a`);
+    fs.writeFileSync(audioPath, Buffer.alloc(64, 1));
+    tracks.update(track.id, { status: 'ready', progress: 1, filePath: audioPath });
+    media.failVideos.add('coolVid0001');
+
+    expect(manager.prioritizeVideo(track.id, 'urgent', { front: true })).toBe(true);
+    await manager.idle();
+    expect(media.videoCalls).toEqual(['coolVid0001']);
+
+    // Repeated automatic calls within cooldown must be ignored (no YouTube spam).
+    expect(manager.prioritizeVideo(track.id, 'urgent', { front: true })).toBe(false);
+    expect(manager.ensure(track.id, 'urgent')).toBe(true);
+    await manager.idle();
+    expect(media.videoCalls).toEqual(['coolVid0001']);
+
+    // Explicit force retry bypasses cooldown.
+    media.failVideos.delete('coolVid0001');
+    expect(manager.ensure(track.id, 'urgent', { forceVideo: true })).toBe(true);
+    await manager.idle();
+    expect(media.videoCalls).toEqual(['coolVid0001', 'coolVid0001']);
+    expect(tracks.get(track.id)!.videoPath).toBeTruthy();
+
+    // Verify expiry path as well on another failure.
+    fs.unlinkSync(tracks.get(track.id)!.videoPath!);
+    media.failVideos.add('coolVid0001');
+    manager.prioritizeVideo(track.id, 'urgent');
+    await manager.idle();
+    expect(manager.prioritizeVideo(track.id, 'urgent')).toBe(false);
+    currentNow += 60_000;
+    media.failVideos.delete('coolVid0001');
+    expect(manager.prioritizeVideo(track.id, 'urgent')).toBe(true);
+    await manager.idle();
+    expect(media.videoCalls).toHaveLength(4);
+  });
+
+  it('resumes missing videos for active queue ahead of library tracks in resumeInterrupted (#104)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jkbox-dl-resume-vid-'));
+    const db = openDb(path.join(dir, 'test.db'));
+    const tracks = new TrackRepository(db);
+    const queue = new QueueService(db, tracks);
+    const musicDir = path.join(dir, 'music');
+    fs.mkdirSync(musicDir, { recursive: true });
+
+    const mkReady = (ytId: string, title: string) => {
+      const t = tracks.upsertFromResult(ytResult(ytId, title));
+      const audioPath = path.join(musicDir, `${t.id}.m4a`);
+      fs.writeFileSync(audioPath, Buffer.alloc(64, 1));
+      tracks.update(t.id, { status: 'ready', progress: 1, filePath: audioPath });
+      return tracks.get(t.id)!;
+    };
+
+    const tPlaying = mkReady('resPlay0001', 'Playing Missing Video');
+    const tQueued = mkReady('resQue00002', 'Queued Missing Video');
+    const tLibrary = mkReady('resLib00003', 'Library Missing Video');
+    const tLocal = tracks.insertLocal(path.join(musicDir, 'local.mp3'), { title: 'Local MP3', artist: 'Local' });
+    fs.writeFileSync(tLocal.filePath!, Buffer.alloc(64, 1));
+
+    // Enqueue playing + queued tracks; tPlaying starts automatically as 'playing'.
+    queue.enqueue(tPlaying.id, 'u1', 'Ana');
+    queue.enqueue(tQueued.id, 'u2', 'Beto');
+
+    const media = new ControllableMedia();
+    const manager = new DownloadManager(tracks, media, musicDir, 1, async () => null, {
+      videoMode: 'cache',
+      log: () => {},
+    });
+
+    manager.resumeInterrupted();
+    await manager.idle();
+
+    expect(media.videoCalls).toEqual(['resPlay0001', 'resQue00002', 'resLib00003']);
+    expect(tracks.get(tPlaying.id)!.videoPath).toBeTruthy();
+    expect(tracks.get(tQueued.id)!.videoPath).toBeTruthy();
+    expect(tracks.get(tLibrary.id)!.videoPath).toBeTruthy();
+    expect(tracks.get(tLocal.id)!.videoPath).toBeNull();
   });
 });
