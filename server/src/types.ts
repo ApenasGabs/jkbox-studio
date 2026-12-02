@@ -73,6 +73,8 @@ export interface SearchResult {
    * with Spotify Connect, true only when a validated Spotify match exists. Absent = not checked yet.
    */
   playable?: boolean;
+  /** All available sources for this song when grouped in unified search (#95). */
+  availableSources?: TrackSource[];
 }
 
 /** Editable catalog metadata of a track (PATCH /api/tracks/:id/metadata). */
