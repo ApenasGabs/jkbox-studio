@@ -192,7 +192,7 @@ describe('/remote QueueList — tentar de novo e ações em lote (Host e Convida
 
     expect(html).toContain('aria-label="Tentar baixar novamente Minha Música com Erro"');
     expect(html).toContain('aria-label="Tentar baixar novamente Música de Outro com Erro"');
-    expect(html).toContain('↻ Tentar novamente todas com falha');
+    expect(html).toContain('Tentar novamente todas com falha');
     expect(html).toContain('Limpar falhas da fila');
     expect(html).toContain('2 faixas com falha no download');
   });
@@ -485,8 +485,8 @@ describe('/remote estados da fila por saída ativa e consistência da contagem (
       />,
     );
 
-    expect(htmlEmpty).toContain('🎶 Fila (0)');
-    expect(htmlEmpty).toContain('A fila está vazia. Peça uma música! 🎤');
+    expect(htmlEmpty).toContain('Fila (0)');
+    expect(htmlEmpty).toContain('A fila está vazia. Peça uma música!');
     expect(htmlEmpty).not.toContain('falha no download');
     expect(htmlEmpty).not.toContain('tentar de novo');
 
@@ -503,7 +503,7 @@ describe('/remote estados da fila por saída ativa e consistência da contagem (
       />,
     );
 
-    expect(htmlWithItems).toContain('🎶 Fila (2)');
+    expect(htmlWithItems).toContain('Fila (2)');
     expect(htmlWithItems).not.toContain('A fila está vazia');
     expect(htmlWithItems).toContain('Sinfonia da Fila');
     expect(htmlWithItems).toContain('Próxima Música');

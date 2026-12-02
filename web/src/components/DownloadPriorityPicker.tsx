@@ -35,7 +35,7 @@ export function DownloadPriorityPicker({ value, onChange, disabled = false, labe
             disabled={disabled}
             title={HINT[option]}
             onClick={() => onChange(option)}
-            className={`min-h-11 rounded-full border px-3 text-xs font-semibold transition sm:min-h-8 ${
+            className={`min-h-11 min-w-11 rounded-full border px-3 text-xs font-semibold transition ${
               active
                 ? 'border-accent bg-accent text-white shadow-sm'
                 : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15 hover:text-white'

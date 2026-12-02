@@ -3,8 +3,15 @@
 @theme {
   --color-ink: #0b0b12;
   --color-panel: #151522;
-  --color-accent: #a855f7;
+  --color-accent: #9333ea;
   --color-accent-2: #22d3ee;
+}
+
+@layer base {
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-accent-2);
+    outline-offset: 2px;
+  }
 }
 
 html,

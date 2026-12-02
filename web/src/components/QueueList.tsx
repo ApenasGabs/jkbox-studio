@@ -1,10 +1,11 @@
 import { getClientId } from '../lib/api';
 import { computeQueueEtas, formatEta } from '../lib/eta';
-import { formatTime } from '../lib/format';
+import { formatTime, splitDisplayTrackTitle } from '../lib/format';
 import { moveQueueItem, type QueueListDragProps } from '../lib/queueReorder';
 import { SMART_SHUFFLE_REQUESTER_ID, type QueueEntry } from '../lib/types';
 import type { DownloadInfo } from '../lib/useJukebox';
 import { Cover } from './Cover';
+import { ChevronDownIcon, ChevronUpIcon, CloseIcon, GripIcon, RefreshIcon, SkipIcon } from './Icons';
 
 interface Props {
   queue: QueueEntry[];
@@ -111,7 +112,7 @@ export function QueueList({
 }: Props) {
   const me = readSafeClientId(clientId);
   if (queue.length === 0) {
-    return <p className="py-6 text-center text-sm text-zinc-500">A fila está vazia. Peça uma música! 🎤</p>;
+    return <p className="py-6 text-center text-sm text-zinc-400">A fila está vazia. Peça uma música!</p>;
   }
 
   const activeDrag = drag?.dragState ?? null;
@@ -148,9 +149,10 @@ export function QueueList({
                 type="button"
                 onClick={() => void onRetryAllFailed()}
                 disabled={batchRetryBusy || batchClearBusy}
-                className="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border border-amber-300/30 bg-amber-400/15 px-2.5 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-300/30 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {batchRetryBusy ? '↻ Tentando…' : '↻ Tentar novamente todas com falha'}
+                <RefreshIcon className={`h-3.5 w-3.5 ${batchRetryBusy ? 'animate-spin' : ''}`} />
+                <span>{batchRetryBusy ? 'Tentando…' : 'Tentar novamente todas com falha'}</span>
               </button>
             )}
             {onClearFailed && (
@@ -158,7 +160,7 @@ export function QueueList({
                 type="button"
                 onClick={() => void onClearFailed()}
                 disabled={batchClearBusy || batchRetryBusy}
-                className="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border border-red-300/30 bg-red-500/15 px-2.5 py-1.5 text-xs font-semibold text-red-100 transition hover:bg-red-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-lg border border-red-300/30 bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-100 transition hover:bg-red-500/25 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {batchClearBusy ? 'Limpando…' : 'Limpar falhas da fila'}
               </button>
@@ -179,13 +181,14 @@ export function QueueList({
           const isDragging = activeDrag?.draggingId === entry.id;
           const boostChance = entry.boostChance ?? 0;
           const showBoostBadge = !entry.pinnedByHost && boostChance > 0 && index > 0;
+          const displayTrack = splitDisplayTrackTitle(entry.track.title, entry.track.artist);
           const retryControl = allowRetry ? (
             <button
               type="button"
               onClick={() => void onRetry!(entry)}
               disabled={retrying || batchRetryBusy}
-              aria-label={`Tentar baixar novamente ${entry.track.title}`}
-              className="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border border-amber-300/25 bg-amber-400/10 px-2 py-0.5 text-xs font-medium text-amber-200 transition hover:bg-amber-400/20 disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label={`Tentar baixar novamente ${displayTrack.title}`}
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-amber-300/25 bg-amber-400/10 px-3 py-2 text-xs font-medium text-amber-200 transition hover:bg-amber-400/20 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {retrying ? 'tentando…' : 'tentar de novo'}
             </button>
@@ -218,31 +221,31 @@ export function QueueList({
                     type="button"
                     data-testid={`queue-drag-handle-${entry.id}`}
                     disabled={displayQueue.length <= 1 || reorderBusy}
-                    aria-label={`Arrastar ${entry.track.title} para reordenar`}
+                    aria-label={`Arrastar ${displayTrack.title} para reordenar`}
                     title="Segure e arraste para reordenar"
                     style={{ touchAction: 'none' }}
                     onPointerDown={(e) => drag?.onDragHandlePointerDown?.(entry, index, e)}
                     onPointerMove={(e) => drag?.onDragHandlePointerMove?.(e)}
                     onPointerUp={(e) => drag?.onDragHandlePointerUp?.(e)}
                     onPointerCancel={(e) => drag?.onDragHandlePointerCancel?.(e)}
-                    className={`flex h-9 w-7 shrink-0 touch-none select-none items-center justify-center rounded-lg text-base leading-none transition disabled:cursor-not-allowed disabled:opacity-35 ${
+                    className={`flex h-11 w-11 shrink-0 touch-none select-none items-center justify-center rounded-lg transition disabled:cursor-not-allowed disabled:opacity-35 ${
                       isDragging
                         ? 'cursor-grabbing bg-accent text-white'
                         : 'cursor-grab bg-white/5 text-zinc-400 hover:bg-white/15 hover:text-white active:cursor-grabbing'
                     }`}
                   >
-                    ⠿
+                    <GripIcon className="h-4 w-4" />
                   </button>
                 )}
-                <span className="w-5 shrink-0 text-center text-sm tabular-nums text-zinc-500">{index + 1}</span>
+                <span className="w-5 shrink-0 text-center text-sm tabular-nums text-zinc-400">{index + 1}</span>
                 <Cover
                   src={entry.track.thumbnail}
-                  alt={entry.track.title}
+                  alt={displayTrack.title}
                   className={`${compact ? 'h-10 w-10' : 'h-11 w-11 sm:h-12 sm:w-12'} shrink-0 rounded-lg`}
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 sm:gap-2">
-                    <p className="min-w-0 flex-1 truncate font-medium">{entry.track.title}</p>
+                  <div className="flex items-start gap-1.5 sm:gap-2">
+                    <p className="min-w-0 flex-1 line-clamp-2 font-medium leading-snug">{displayTrack.title}</p>
                     {isSmartShuffle && (
                       <span
                         data-testid="smart-shuffle-badge"
@@ -264,7 +267,7 @@ export function QueueList({
                     )}
                   </div>
                   <p className="truncate text-xs text-zinc-400">
-                    {entry.track.artist || '—'} · {formatTime(entry.track.durationSec)} ·{' '}
+                    {displayTrack.artist || '—'} · {formatTime(entry.track.durationSec)} ·{' '}
                     {isSmartShuffle
                       ? isAdoptedSmartShuffle
                         ? 'adotada pela galera'
@@ -331,12 +334,10 @@ export function QueueList({
                       else if (onReorder) void onReorder(moveQueueItem(displayQueue, index, 0).map((x) => x.id));
                     }}
                     title="Tocar a seguir"
-                    aria-label={`Tocar a seguir ${entry.track.title}`}
-                    className="inline-flex h-8 min-w-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-amber-300/30 bg-amber-400/15 px-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-40"
+                    aria-label={`Tocar a seguir ${displayTrack.title}`}
+                    className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-amber-300/30 bg-amber-400/15 px-2.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">
-                      <path d="M2.5 3.4a.6.6 0 0 1 .9-.5l6.4 4.6a.6.6 0 0 1 0 1l-6.4 4.6a.6.6 0 0 1-.9-.5V3.4Zm9.5-.2a.7.7 0 0 1 .7.7v8.2a.7.7 0 1 1-1.4 0V3.9a.7.7 0 0 1 .7-.7Z" />
-                    </svg>
+                    <SkipIcon className="h-4 w-4" />
                   </button>
                 )}
                 {canReorder && hasPositionHandlers && (
@@ -349,10 +350,10 @@ export function QueueList({
                         else if (onReorder) void onReorder(moveQueueItem(displayQueue, index, index - 1).map((x) => x.id));
                       }}
                       title="Mover para cima"
-                      aria-label={`Mover ${entry.track.title} para cima`}
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-bold text-zinc-200 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35"
+                      aria-label={`Mover ${displayTrack.title} para cima`}
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-white/10 text-zinc-200 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35"
                     >
-                      ↑
+                      <ChevronUpIcon className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
@@ -362,10 +363,10 @@ export function QueueList({
                         else if (onReorder) void onReorder(moveQueueItem(displayQueue, index, index + 1).map((x) => x.id));
                       }}
                       title="Mover para baixo"
-                      aria-label={`Mover ${entry.track.title} para baixo`}
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-bold text-zinc-200 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35"
+                      aria-label={`Mover ${displayTrack.title} para baixo`}
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-white/10 text-zinc-200 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35"
                     >
-                      ↓
+                      <ChevronDownIcon className="h-4 w-4" />
                     </button>
                   </>
                 )}
@@ -375,24 +376,25 @@ export function QueueList({
                     onClick={() => onVote(entry)}
                     disabled={entry.requesterId === me}
                     aria-pressed={voted}
-                    className={`flex min-w-11 shrink-0 flex-col items-center rounded-lg px-2 py-1 text-xs transition disabled:opacity-40 sm:min-w-12 ${
+                    aria-label={`Votar em ${displayTrack.title} (${entry.votes})`}
+                    className={`flex min-h-11 min-w-11 shrink-0 flex-col items-center justify-center rounded-lg px-2.5 py-1 text-xs transition disabled:opacity-40 sm:min-w-12 ${
                       voted ? 'bg-accent text-white' : 'bg-white/10 hover:bg-white/20'
                     }`}
                   >
-                    <span>▲</span>
-                    <span className="font-semibold">{entry.votes}</span>
+                    <ChevronUpIcon className="h-3.5 w-3.5" />
+                    <span className="font-semibold tabular-nums">{entry.votes}</span>
                   </button>
                 ) : (
-                  entry.votes > 0 && <span className="shrink-0 text-xs text-accent">▲ {entry.votes}</span>
+                  entry.votes > 0 && <span className="shrink-0 text-xs font-semibold text-purple-300">▲ {entry.votes}</span>
                 )}
                 {onRemove && (canRemove?.(entry) ?? true) && (
                   <button
                     type="button"
                     onClick={() => onRemove(entry)}
                     aria-label="Remover da fila"
-                    className="shrink-0 rounded-lg px-2 py-1 text-zinc-400 hover:bg-white/10 hover:text-red-300"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-red-300"
                   >
-                    ✕
+                    <CloseIcon className="h-4 w-4" />
                   </button>
                 )}
               </div>

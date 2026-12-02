@@ -76,7 +76,7 @@ export const QrAccessCard = ({
                   data-testid={`qr-mode-mdns-${variant}`}
                   aria-pressed={activeMode === 'mdns'}
                   onClick={() => onSelectMode('mdns')}
-                  className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                  className={`min-h-11 rounded-md px-3 font-semibold transition ${
                     activeMode === 'mdns' ? 'bg-accent text-white' : 'text-zinc-300 hover:bg-white/10 hover:text-white'
                   }`}
                 >
@@ -87,7 +87,7 @@ export const QrAccessCard = ({
                   data-testid={`qr-mode-ip-${variant}`}
                   aria-pressed={activeMode === 'ip'}
                   onClick={() => onSelectMode('ip')}
-                  className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                  className={`min-h-11 rounded-md px-3 font-semibold transition ${
                     activeMode === 'ip' ? 'bg-accent text-white' : 'text-zinc-300 hover:bg-white/10 hover:text-white'
                   }`}
                 >
@@ -110,7 +110,7 @@ export const QrAccessCard = ({
               data-testid={`qr-alt-url-${variant}`}
               onClick={onToggleMode}
               title={`Usar ${alternateUrl} no QR Code`}
-              className="self-start text-left text-[11px] text-zinc-400 transition hover:text-zinc-200 [overflow-wrap:anywhere]"
+              className="inline-flex min-h-11 items-center self-start text-left text-xs text-zinc-400 transition hover:text-zinc-200 [overflow-wrap:anywhere]"
             >
               <span className="font-medium text-zinc-300">{alternatePrefix}</span>{' '}
               <span className="font-mono underline decoration-white/25 underline-offset-2">{alternateUrl}</span>

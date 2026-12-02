@@ -112,7 +112,7 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
         <button
           type="button"
           onClick={() => void load()}
-          className="min-h-11 shrink-0 rounded-lg bg-white/10 px-3 text-xs font-semibold text-zinc-200 hover:bg-white/20 sm:min-h-8"
+          className="min-h-11 shrink-0 rounded-lg bg-white/10 px-3 text-xs font-semibold text-zinc-200 hover:bg-white/20"
         >
           Atualizar
         </button>
@@ -133,7 +133,7 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
                   setPlaylistFilter(e.target.value);
                   setLimit(PAGE);
                 }}
-                className="min-h-11 max-w-48 rounded-lg bg-white/10 px-2 text-xs text-white outline-none focus:ring-2 focus:ring-accent sm:min-h-8"
+                className="min-h-11 max-w-48 rounded-lg bg-white/10 px-2 text-xs text-white outline-none focus:ring-2 focus:ring-accent"
               >
                 <option value="">Todas</option>
                 {playlists.map(([id, name]) => (
@@ -204,7 +204,7 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
                       disabled={busy}
                       onClick={() => void change(entry, entry.priority)}
                       aria-label={`Tentar baixar de novo: ${entry.title}`}
-                      className="min-h-11 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50 sm:min-h-8"
+                      className="min-h-11 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50"
                     >
                       Tentar de novo
                     </button>
@@ -216,7 +216,7 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
                           disabled={busy}
                           onClick={() => void change(entry, 'urgent')}
                           aria-label={`Baixar agora: ${entry.title}`}
-                          className="min-h-11 rounded-lg bg-accent px-3 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50 sm:min-h-8"
+                          className="min-h-11 rounded-lg bg-accent px-3 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
                         >
                           Baixar agora
                         </button>
@@ -227,7 +227,7 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
                           disabled={busy}
                           onClick={() => void change(entry, 'high')}
                           aria-label={`Subir prioridade: ${entry.title}`}
-                          className="min-h-11 rounded-lg bg-white/10 px-3 text-xs font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50 sm:min-h-8"
+                          className="min-h-11 rounded-lg bg-white/10 px-3 text-xs font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
                         >
                           Subir
                         </button>
@@ -238,7 +238,7 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
                           disabled={busy}
                           onClick={() => void change(entry, 'low')}
                           aria-label={`Deixar por último: ${entry.title}`}
-                          className="min-h-11 rounded-lg bg-white/10 px-3 text-xs font-semibold text-zinc-300 hover:bg-white/20 disabled:opacity-50 sm:min-h-8"
+                          className="min-h-11 rounded-lg bg-white/10 px-3 text-xs font-semibold text-zinc-200 hover:bg-white/20 disabled:opacity-50"
                         >
                           Deixar por último
                         </button>

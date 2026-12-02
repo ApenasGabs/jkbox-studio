@@ -8,6 +8,7 @@ import type {
   KioskStageView,
   VideoMode,
 } from '../lib/types';
+import { VolumeIcon } from './Icons';
 
 const STAGE_VIEWS: { id: KioskStageView; label: string }[] = [
   { id: 'cover', label: 'Capa' },
@@ -88,7 +89,10 @@ export function KioskRemoteControls({
         <p className="text-xs text-zinc-400">Controla o player local e o palco da tela Kiosk em tempo real.</p>
       </div>
       <label className="flex items-center gap-2 text-xs text-zinc-300">
-        <span className="shrink-0">🔊 Volume da TV</span>
+        <span className="inline-flex shrink-0 items-center gap-1.5">
+          <VolumeIcon className="h-4 w-4 text-zinc-300" />
+          <span>Volume da TV</span>
+        </span>
         <input
           type="range"
           min={0}
@@ -99,7 +103,7 @@ export function KioskRemoteControls({
           onChange={(e) => setVolume(Number(e.target.value))}
           onPointerUp={() => void dispatch({ action: 'volume', value: volume })}
           onKeyUp={() => void dispatch({ action: 'volume', value: volume })}
-          className="min-w-0 flex-1 accent-[var(--color-accent,#a855f7)]"
+          className="min-h-11 min-w-0 flex-1 accent-[var(--color-accent,#9333ea)]"
         />
         <span className="w-8 shrink-0 text-right tabular-nums">{volume}</span>
       </label>
@@ -110,7 +114,7 @@ export function KioskRemoteControls({
             type="button"
             disabled={busy}
             onClick={() => void dispatch({ action: 'stage', value: view.id }, `TV: ${view.label}`)}
-            className="rounded-lg bg-white/10 px-2 py-2 text-xs font-semibold hover:bg-white/20 disabled:opacity-50"
+            className="min-h-11 rounded-lg bg-white/10 px-2 py-2 text-xs font-semibold hover:bg-white/20 disabled:opacity-50"
           >
             {view.label}
           </button>
@@ -136,7 +140,7 @@ export function KioskRemoteControls({
                   `Padrão do palco: ${option.label}`,
                 );
               }}
-              className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+              className={`min-h-11 rounded-lg px-2.5 py-2 text-xs font-semibold transition disabled:opacity-50 ${
                 defaultView === option.id
                   ? 'bg-accent text-white'
                   : 'bg-white/10 text-zinc-200 hover:bg-white/20'
@@ -166,10 +170,10 @@ export function KioskRemoteControls({
             next ? 'Legenda sobre o clipe ativada na TV' : 'Legenda sobre o clipe desativada na TV',
           );
         }}
-        className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/15"
+        className="flex min-h-11 items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/15"
       >
         <span>Legenda sobre o clipe</span>
-        <span className={videoLyricsOverlay ? 'text-emerald-300' : 'text-zinc-500'}>
+        <span className={videoLyricsOverlay ? 'text-emerald-300' : 'text-zinc-400'}>
           {videoLyricsOverlay ? 'Ligada' : 'Desligada'}
         </span>
       </button>
@@ -187,10 +191,10 @@ export function KioskRemoteControls({
             next ? 'Reações ao vivo ligadas na TV' : 'Reações ao vivo desligadas na TV',
           );
         }}
-        className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/15"
+        className="flex min-h-11 items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/15"
       >
         <span>Reações ao vivo na TV</span>
-        <span className={reactions ? 'text-emerald-300' : 'text-zinc-500'}>{reactions ? 'Ligadas' : 'Desligadas'}</span>
+        <span className={reactions ? 'text-emerald-300' : 'text-zinc-400'}>{reactions ? 'Ligadas' : 'Desligadas'}</span>
       </button>
     </section>
   );

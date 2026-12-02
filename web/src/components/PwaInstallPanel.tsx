@@ -87,7 +87,7 @@ export function PwaInstallPanel({
                 strokeWidth={2}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                className="h-4 w-4 shrink-0 text-accent"
+                className="h-4 w-4 shrink-0 text-purple-400"
               >
                 <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
                 <path d="M12 18h.01" />
@@ -113,7 +113,7 @@ export function PwaInstallPanel({
             disabled={busy}
             data-pwa-install-btn="true"
             onClick={() => void handleInstallClick()}
-            className="shrink-0 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white shadow-md shadow-accent/25 transition hover:brightness-110 active:scale-95 disabled:opacity-50 sm:text-sm"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white shadow-md shadow-accent/25 transition hover:brightness-110 active:scale-95 disabled:opacity-50 sm:text-sm"
           >
             {busy ? 'Instalando…' : 'Instalar'}
           </button>
@@ -132,7 +132,7 @@ export function PwaInstallPanel({
             onClick={() => {
               if (!triggerUpdate()) window.location.reload();
             }}
-            className="shrink-0 rounded-lg bg-accent-2 px-2.5 py-1 text-xs font-bold text-zinc-950 transition hover:brightness-110"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-accent-2 px-3 py-2 text-xs font-bold text-zinc-950 transition hover:brightness-110"
           >
             Atualizar app
           </button>

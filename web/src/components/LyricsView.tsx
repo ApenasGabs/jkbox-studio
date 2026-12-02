@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { findActiveLineIndex, formatOffsetMs, parseLrc } from '../lib/lrc';
 import type { TrackLyrics } from '../lib/types';
+import { AlertIcon, MusicNoteIcon, RefreshIcon } from './Icons';
 
 interface LyricsViewProps {
   lyrics: TrackLyrics | null;
@@ -119,14 +120,14 @@ export function LyricsView({
         data-kiosk-stage={isImmersiveKiosk ? 'lyrics' : undefined}
         className={`${containerSurfaceClass} flex flex-col items-center justify-center gap-3 p-6 text-center ${className}`}
       >
-        <span className="text-3xl">⚠️</span>
+        <AlertIcon className="h-8 w-8 text-amber-300" />
         <p className="font-semibold text-red-300">Não foi possível carregar a letra</p>
         <p className="text-xs text-zinc-400">{error}</p>
         {onRetry && (
           <button
             type="button"
             onClick={onRetry}
-            className="rounded-xl bg-white/10 px-4 py-2 text-sm font-semibold hover:bg-white/20"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-white/10 px-4 py-2 text-sm font-semibold hover:bg-white/20"
           >
             Tentar novamente
           </button>
@@ -224,11 +225,12 @@ export function LyricsView({
             <button
               type="button"
               onClick={resumeAutoScroll}
-              className={`absolute left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-panel/90 px-3.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur hover:bg-panel ${
+              className={`absolute left-1/2 z-20 inline-flex min-h-11 -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-panel/90 px-4 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur hover:bg-panel ${
                 isImmersiveKiosk ? 'bottom-52' : 'bottom-3'
               }`}
             >
-              ↻ Acompanhar letra
+              <RefreshIcon className="h-3.5 w-3.5" />
+              <span>Acompanhar letra</span>
             </button>
           )}
         </div>
@@ -275,7 +277,7 @@ export function LyricsView({
         </div>
       ) : lyrics.instrumental ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-          <span className={isImmersiveKiosk ? 'text-6xl' : isKiosk ? 'text-5xl' : 'text-4xl'}>🎼</span>
+          <MusicNoteIcon className={isImmersiveKiosk ? 'h-14 w-14 text-purple-300' : isKiosk ? 'h-12 w-12 text-purple-300' : 'h-10 w-10 text-purple-300'} />
           <p className={isImmersiveKiosk ? 'text-3xl font-bold' : isKiosk ? 'text-2xl font-bold' : 'text-lg font-bold'}>
             Faixa instrumental
           </p>
@@ -283,7 +285,7 @@ export function LyricsView({
         </div>
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-          <span className={isImmersiveKiosk ? 'text-6xl' : isKiosk ? 'text-5xl' : 'text-4xl'}>🎵</span>
+          <MusicNoteIcon className={isImmersiveKiosk ? 'h-14 w-14 text-purple-300' : isKiosk ? 'h-12 w-12 text-purple-300' : 'h-10 w-10 text-purple-300'} />
           <p className={isImmersiveKiosk ? 'text-3xl font-bold' : isKiosk ? 'text-2xl font-bold' : 'text-lg font-bold'}>
             Letra não disponível
           </p>

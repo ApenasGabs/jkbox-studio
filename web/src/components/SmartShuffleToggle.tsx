@@ -60,7 +60,7 @@ export function SmartShuffleToggle({
             : 'Ativar Mistura IA — intercala recomendações na vibe atual estilo Smart Shuffle'
         }
         onClick={() => void onToggle?.(!enabled)}
-        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
+        className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
           enabled
             ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
             : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/15 hover:text-white'
@@ -112,15 +112,20 @@ export function SmartShuffleToggle({
         data-testid="smart-shuffle-toggle"
         disabled={busy}
         onClick={() => void onToggle?.(!enabled)}
-        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-60 ${
-          enabled ? 'bg-emerald-500' : 'bg-white/20 hover:bg-white/30'
-        }`}
+        className="inline-flex min-h-11 min-w-12 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-60"
       >
         <span
-          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
-            enabled ? 'translate-x-6' : 'translate-x-1'
+          aria-hidden="true"
+          className={`relative inline-flex h-7 w-12 items-center rounded-full transition ${
+            enabled ? 'bg-emerald-500' : 'bg-white/20 hover:bg-white/30'
           }`}
-        />
+        >
+          <span
+            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
+              enabled ? 'translate-x-6' : 'translate-x-1'
+            }`}
+          />
+        </span>
       </button>
     </div>
   );

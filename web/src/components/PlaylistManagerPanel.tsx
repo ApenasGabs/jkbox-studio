@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { formatTrackCount } from '../lib/catalog';
 import type { PlaylistSummary } from '../lib/types';
+import { EditIcon, TrashIcon } from './Icons';
 import { PlaylistDownloadControls } from './PlaylistDownloadControls';
 import { type ImportPlaylistHandler, PlaylistImportForm } from './PlaylistImportForm';
 import { SourceBadge } from './SourceBadge';
@@ -133,7 +134,7 @@ export function PlaylistManagerPanel({
               type="button"
               aria-expanded={importOpen}
               onClick={() => setImportOpen((v) => !v)}
-              className="min-h-11 rounded-lg bg-white/10 px-2.5 text-xs font-semibold text-zinc-200 hover:bg-white/20 sm:min-h-8"
+              className="min-h-11 rounded-lg bg-white/10 px-3 text-xs font-semibold text-zinc-200 hover:bg-white/20"
             >
               {importOpen ? 'Fechar importação' : 'Importar links'}
             </button>
@@ -142,7 +143,7 @@ export function PlaylistManagerPanel({
             <button
               type="button"
               onClick={onOpenPlaylistsTab}
-              className="min-h-11 rounded-lg bg-white/10 px-2.5 text-xs font-semibold text-zinc-200 hover:bg-white/20 sm:min-h-8"
+              className="min-h-11 rounded-lg bg-white/10 px-3 text-xs font-semibold text-zinc-200 hover:bg-white/20"
             >
               Explorar
             </button>
@@ -161,12 +162,12 @@ export function PlaylistManagerPanel({
             maxLength={80}
             placeholder="Nova playlist (ex.: Churrasco)"
             aria-label="Nome da nova playlist"
-            className="min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-accent"
+            className="min-h-11 min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
           />
           <button
             type="submit"
             disabled={creating}
-            className="shrink-0 rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
           >
             {creating ? '…' : '+ Criar'}
           </button>
@@ -178,7 +179,7 @@ export function PlaylistManagerPanel({
             maxLength={300}
             placeholder="Descrição opcional"
             aria-label="Descrição da nova playlist"
-            className="rounded-lg bg-white/10 px-3 py-1.5 text-xs text-white outline-none focus:ring-2 focus:ring-accent"
+            className="min-h-11 rounded-lg bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
           />
         )}
       </form>
@@ -202,7 +203,7 @@ export function PlaylistManagerPanel({
                       maxLength={80}
                       placeholder="Nome da playlist"
                       aria-label={`Renomear playlist ${pl.name}`}
-                      className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white outline-none focus:ring-2 focus:ring-accent"
+                      className="min-h-11 rounded-lg bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
                     />
                     <input
                       value={editDescription}
@@ -210,21 +211,21 @@ export function PlaylistManagerPanel({
                       maxLength={300}
                       placeholder="Descrição (opcional)"
                       aria-label={`Descrição da playlist ${pl.name}`}
-                      className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white outline-none focus:ring-2 focus:ring-accent"
+                      className="min-h-11 rounded-lg bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
                     />
                     <div className="flex justify-end gap-1.5">
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => setEditingId(null)}
-                        className="rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-semibold hover:bg-white/20"
+                        className="inline-flex min-h-11 items-center justify-center rounded-lg bg-white/10 px-3.5 py-2 text-xs font-semibold hover:bg-white/20"
                       >
                         Cancelar
                       </button>
                       <button
                         type="submit"
                         disabled={busy}
-                        className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                        className="inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
                       >
                         {busy ? 'Salvando…' : 'Salvar'}
                       </button>
@@ -248,12 +249,12 @@ export function PlaylistManagerPanel({
                   </p>
                 </div>
                 {isConfirmingDelete ? (
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleDelete(pl)}
-                      className="rounded-lg bg-red-500 px-2 py-1 text-[11px] font-semibold text-white hover:bg-red-400 disabled:opacity-50"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
                     >
                       {busy ? '…' : 'Excluir'}
                     </button>
@@ -261,21 +262,21 @@ export function PlaylistManagerPanel({
                       type="button"
                       disabled={busy}
                       onClick={() => setConfirmDeleteId(null)}
-                      className="rounded-lg bg-white/10 px-2 py-1 text-[11px] font-semibold hover:bg-white/20"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold hover:bg-white/20"
                     >
                       Não
                     </button>
                   </div>
                 ) : (
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => startEdit(pl)}
                       aria-label={`Renomear playlist ${pl.name}`}
                       title="Renomear ou editar descrição"
-                      className="rounded-lg bg-white/10 px-2 py-1 text-xs text-zinc-200 hover:bg-white/20"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 text-zinc-200 hover:bg-white/20"
                     >
-                      ✎
+                      <EditIcon className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
@@ -285,9 +286,9 @@ export function PlaylistManagerPanel({
                       }}
                       aria-label={`Excluir playlist ${pl.name}`}
                       title="Excluir playlist"
-                      className="rounded-lg bg-white/10 px-2 py-1 text-xs text-red-300 hover:bg-red-500/20"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 text-red-300 hover:bg-red-500/20"
                     >
-                      🗑
+                      <TrashIcon className="h-4 w-4" />
                     </button>
                   </div>
                 )}

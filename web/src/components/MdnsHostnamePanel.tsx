@@ -99,7 +99,7 @@ export const MdnsHostnamePanel = ({ mdns, onUpdated, onToast }: MdnsHostnamePane
             placeholder="jkbox"
             spellCheck={false}
             autoCapitalize="none"
-            className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+            className="min-h-11 min-w-0 flex-1 bg-transparent text-sm outline-none"
           />
           <span className="shrink-0 text-xs font-semibold text-zinc-400">.local</span>
         </div>
@@ -107,7 +107,7 @@ export const MdnsHostnamePanel = ({ mdns, onUpdated, onToast }: MdnsHostnamePane
           type="button"
           disabled={!isValid || !changed || saving}
           onClick={() => void handleSave()}
-          className="shrink-0 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
         >
           {saving ? '...' : 'Salvar'}
         </button>
@@ -124,7 +124,7 @@ export const MdnsHostnamePanel = ({ mdns, onUpdated, onToast }: MdnsHostnamePane
         <button
           type="button"
           onClick={handleCopy}
-          className="shrink-0 rounded-md bg-white/10 px-2 py-1 font-semibold hover:bg-white/20"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-md bg-white/10 px-3 font-semibold hover:bg-white/20"
         >
           Copiar
         </button>
@@ -139,15 +139,20 @@ export const MdnsHostnamePanel = ({ mdns, onUpdated, onToast }: MdnsHostnamePane
           aria-checked={mdns.useForQr}
           disabled={saving}
           onClick={() => void handleToggleQr()}
-          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
-            mdns.useForQr ? 'bg-accent' : 'bg-white/20'
-          } disabled:opacity-50`}
+          className="inline-flex min-h-11 min-w-12 shrink-0 items-center justify-center rounded-full disabled:opacity-50"
         >
           <span
-            className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
-              mdns.useForQr ? 'translate-x-6' : 'translate-x-1'
+            aria-hidden="true"
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
+              mdns.useForQr ? 'bg-accent' : 'bg-white/20'
             }`}
-          />
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                mdns.useForQr ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </span>
         </button>
       </div>
 
