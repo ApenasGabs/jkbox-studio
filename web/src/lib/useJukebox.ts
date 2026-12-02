@@ -99,10 +99,20 @@ export function resolveSmartShuffleEnabled(
   return Boolean(config?.smartShuffleEnabled);
 }
 
+/** Resolves effective playback output from live WebSocket state and loaded AppConfig. */
+export function resolvePlaybackOutput(
+  livePlaybackOutput: PlaybackOutput | null | undefined,
+  config: AppConfig | null | undefined,
+  fallback: PlaybackOutput = { type: 'local' },
+): PlaybackOutput {
+  return livePlaybackOutput ?? config?.playbackOutput ?? fallback;
+}
+
 /** Live jukebox state over WebSocket with automatic reconnection. */
 export function useJukebox() {
   const [state, setState] = useState<JukeboxState>({ nowPlaying: null, queue: [] });
   const [playbackOutput, setPlaybackOutput] = useState<PlaybackOutput>({ type: 'local' });
+  const [livePlaybackOutput, setLivePlaybackOutput] = useState<PlaybackOutput | null>(null);
   const [autoDj, setAutoDj] = useState<AutoDjConfig | null>(null);
   const [smartShuffle, setSmartShuffle] = useState<SmartShuffleState | null>(null);
   const [kioskSettings, setKioskSettings] = useState<KioskSettings | null>(null);
@@ -162,7 +172,10 @@ export function useJukebox() {
         }
         if (msg.type === 'state') {
           setState(msg.state);
-          if (msg.playbackOutput) setPlaybackOutput(msg.playbackOutput);
+          if (msg.playbackOutput) {
+            setPlaybackOutput(msg.playbackOutput);
+            setLivePlaybackOutput(msg.playbackOutput);
+          }
           if (msg.autoDj) setAutoDj(msg.autoDj);
           if (msg.smartShuffle) setSmartShuffle(msg.smartShuffle);
           if (msg.kioskSettings) setKioskSettings(msg.kioskSettings);
@@ -252,6 +265,7 @@ export function useJukebox() {
   return {
     state,
     playbackOutput,
+    livePlaybackOutput,
     autoDj,
     smartShuffle,
     setSmartShuffle,

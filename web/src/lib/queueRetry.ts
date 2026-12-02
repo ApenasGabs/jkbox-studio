@@ -1,8 +1,46 @@
 import { useCallback, useRef, useState } from 'react';
 import { api } from './api';
-import type { QueueEntry } from './types';
+import type { NowPlaying, QueueEntry } from './types';
 
 export type QueueRetryToastFn = (message: string, error?: boolean) => void;
+
+export interface QueueRetryEligibilityOptions {
+  clientId: string;
+  isHost: boolean;
+  isSpotifyOutput: boolean;
+}
+
+/**
+ * Determines whether a failed download entry in the queue can be retried by the current user.
+ * With Spotify Connect active, audio plays from Spotify regardless of YouTube download failure,
+ * so retrying the missing video/offline cache is restricted to the Host.
+ */
+export function canRetryQueueEntry(
+  entry: Pick<QueueEntry, 'requesterId'>,
+  { clientId, isHost, isSpotifyOutput }: QueueRetryEligibilityOptions,
+): boolean {
+  if (isHost) return true;
+  if (isSpotifyOutput) return false;
+  return entry.requesterId === clientId;
+}
+
+/**
+ * Excludes the currently playing entry (`nowPlaying` or `status === 'playing'`) and deduplicates
+ * by queue entry `id` so tab/header counts always match the items rendered in `QueueList`.
+ */
+export function resolveVisibleQueue(
+  queue: readonly QueueEntry[],
+  nowPlaying: Pick<NowPlaying, 'item'> | null | undefined,
+): QueueEntry[] {
+  const currentId = nowPlaying?.item?.id ?? null;
+  const seen = new Set<number>();
+  return queue.filter((entry) => {
+    if (entry.id === currentId || entry.status === 'playing') return false;
+    if (seen.has(entry.id)) return false;
+    seen.add(entry.id);
+    return true;
+  });
+}
 
 export interface QueueRetryApi {
   retry: (trackId: string) => Promise<{ cached: boolean }>;

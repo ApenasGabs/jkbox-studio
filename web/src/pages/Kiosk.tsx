@@ -80,6 +80,7 @@ import {
   type DownloadInfo,
   mergeAutoDjIntoConfig,
   mergeSmartShuffleIntoConfig,
+  resolvePlaybackOutput,
   resolveSmartShuffleEnabled,
   useJukebox,
 } from '../lib/useJukebox';
@@ -95,7 +96,7 @@ import { useWebcamKioskInput } from '../lib/useWebcamKioskInput';
 import { useSpotifyVolumeControl } from '../lib/useSpotifyVolume';
 import { useTrackLyrics } from '../lib/useTrackLyrics';
 import { type QueueListDragProps, useQueueReorder } from '../lib/queueReorder';
-import { useQueueRetryActions } from '../lib/queueRetry';
+import { resolveVisibleQueue, useQueueRetryActions } from '../lib/queueRetry';
 import { resolveGuestModeAfterCommand } from '../lib/kioskGuestMode';
 import { Remote } from './Remote';
 
@@ -162,7 +163,8 @@ function youtubeEmbedUrl(youtubeId: string, startSec: number, autoplay: boolean)
 export function Kiosk() {
   const {
     state,
-    playbackOutput,
+    playbackOutput: wsPlaybackOutput,
+    livePlaybackOutput,
     autoDj,
     smartShuffle,
     setSmartShuffle,
@@ -260,8 +262,11 @@ export function Kiosk() {
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
   );
-  const queueReorder = useQueueReorder(state.queue, toast.show);
+  const visibleQueue = resolveVisibleQueue(state.queue, state.nowPlaying);
+  const queueReorder = useQueueReorder(visibleQueue, toast.show);
+  const listedQueue = queueReorder.orderedQueue;
 
+  const playbackOutput = resolvePlaybackOutput(livePlaybackOutput, config, wsPlaybackOutput);
   const isSpotifyOutput = playbackOutput.type === 'spotify';
   const spotifyBadge = formatSpotifyOutputBadge(playbackOutput);
   const spotifyVideoBadge = formatSpotifyVideoSyncBadge(playbackOutput);
@@ -1575,7 +1580,7 @@ export function Kiosk() {
                   }`}
                   title="Abrir fila de músicas e QR Code"
                 >
-                  📋 Fila ({state.queue.length})
+                  📋 Fila ({listedQueue.length})
                 </button>
               )}
               <button
@@ -1923,7 +1928,7 @@ export function Kiosk() {
             <p className="text-6xl">🎶</p>
             <h1 className="mt-4 text-4xl font-bold">Nada tocando ainda</h1>
             <p className="mt-2 text-lg text-zinc-400">
-              {state.queue.length > 0 ? 'Baixando a próxima música…' : 'Escaneie o QR Code ou escolha uma música no acervo local!'}
+              {listedQueue.length > 0 ? 'Baixando a próxima música…' : 'Escaneie o QR Code ou escolha uma música no acervo local!'}
             </p>
             <button
               type="button"
@@ -2045,7 +2050,7 @@ export function Kiosk() {
             className="flex h-full w-full max-w-md flex-col gap-4 border-l border-white/10 bg-panel p-5 shadow-2xl sm:p-6"
           >
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-xl font-bold">Fila ({state.queue.length})</h2>
+              <h2 className="text-xl font-bold">Fila ({listedQueue.length})</h2>
               <button
                 type="button"
                 data-kiosk-default="true"
