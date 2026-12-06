@@ -5,6 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AudioFormat } from '../config.js';
 import type { SearchResult } from '../types.js';
+import { normalizeYoutubeMetadata } from '../lib/metadata.js';
 import { YOUTUBE_ID_RE } from '../lib/validate.js';
 import { YtdlpError } from '../lib/ytdlpErrors.js';
 
@@ -79,11 +80,17 @@ function pickBestThumbnail(thumbnail?: string, thumbnails?: YtThumbnail[]): stri
 export function entryToResult(entry: YtEntry): SearchResult {
   const bestThumb =
     pickBestThumbnail(entry.thumbnail, entry.thumbnails) ?? `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`;
+  const { title, artist } = normalizeYoutubeMetadata({
+    title: entry.title ?? entry.id,
+    track: entry.track,
+    artist: entry.artist,
+    channel: entry.channel ?? entry.uploader,
+  });
   return {
     source: 'youtube',
     sourceId: entry.id,
-    title: entry.track ?? entry.title ?? entry.id,
-    artist: entry.artist ?? entry.channel ?? entry.uploader ?? '',
+    title: title || entry.id,
+    artist,
     album: entry.album ?? null,
     durationSec: typeof entry.duration === 'number' ? Math.round(entry.duration) : null,
     thumbnail: bestThumb,

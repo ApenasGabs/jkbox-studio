@@ -827,4 +827,151 @@ describe('ClassifierService cascade, cache and manual protection', () => {
     expect(forceCalls).toBe(1);
     expect(rForce1).toEqual(rForce2);
   });
+
+  it('prevents umbrella short-circuit, non-artist channel poisoning, and weighted Rap & Trap takeover (#96)', async () => {
+    const config = tempConfig();
+    const db = openDb(config.dbPath);
+    const tracks = new TrackRepository(db);
+
+    // Seed poisoned cache rows (null genre + non-artist channel) to verify purge.
+    db.prepare(
+      `INSERT INTO artist_genres (artist_key, artist_name, genre, subgenre, source, raw_genres, fetched_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run('lyrical lemonade', 'Lyrical Lemonade', 'Rap & Trap', null, 'deezer', JSON.stringify(['Rap']), Date.now());
+    db.prepare(
+      `INSERT INTO artist_genres (artist_key, artist_name, genre, subgenre, source, raw_genres, fetched_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run('barbatuques', 'Barbatuques', null, null, 'deezer', JSON.stringify(['Música brasileira']), Date.now());
+
+    const fetchFn: FetchFn = async (input) => {
+      const url = String(input);
+      if (url.includes('api.deezer.com/search')) {
+        if (url.includes('Afterclapp')) {
+          return jsonResponse({
+            data: [
+              {
+                id: 1,
+                title: 'Toca',
+                artist: { id: 10, name: 'Afterclapp' },
+                album: { id: 101, title: 'Toca', genres: { data: [{ name: 'Hip Hop' }, { name: 'Brazilian Bass' }] } },
+              },
+            ],
+          });
+        }
+        if (url.includes('Barbatuques')) {
+          return jsonResponse({
+            data: [
+              {
+                id: 2,
+                title: 'Baianá',
+                artist: { id: 20, name: 'Barbatuques' },
+                album: { id: 102, title: 'Corpo do Som', genres: { data: [{ name: 'Música brasileira' }] } },
+              },
+            ],
+          });
+        }
+        if (url.includes('Jorge') || url.includes('Mateus')) {
+          return jsonResponse({
+            data: [
+              {
+                id: 3,
+                title: 'Sosseguei',
+                artist: { id: 30, name: 'Jorge & Mateus' },
+                album: { id: 103, title: 'Como.Sempre Feito.Nunca', genres: { data: [{ name: 'Música brasileira' }, { name: 'Pop' }] } },
+              },
+            ],
+          });
+        }
+        return jsonResponse({ data: [] });
+      }
+      if (url.includes('itunes.apple.com/search')) {
+        if (url.includes('Barbatuques')) {
+          return jsonResponse({
+            results: [{ artistName: 'Barbatuques', trackName: 'Baianá', primaryGenreName: 'MPB', releaseDate: '2002-01-01T00:00:00Z' }],
+          });
+        }
+        if (url.includes('Jorge')) {
+          return jsonResponse({
+            results: [{ artistName: 'Jorge & Mateus', trackName: 'Sosseguei', primaryGenreName: 'Sertanejo', releaseDate: '2016-01-01T00:00:00Z' }],
+          });
+        }
+        if (url.includes('Juice')) {
+          return jsonResponse({
+            results: [{ artistName: 'Juice WRLD', trackName: 'Bandit', primaryGenreName: 'Hip-Hop/Rap', releaseDate: '2019-01-01T00:00:00Z' }],
+          });
+        }
+        return jsonResponse({ results: [] });
+      }
+      if (url.includes('musicbrainz.org/ws/2/recording')) {
+        return jsonResponse({ recordings: [] });
+      }
+      if (url.includes('musicbrainz.org/ws/2/artist')) {
+        return jsonResponse({ artists: [] });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const classifier = new ClassifierService(db, tracks, undefined, fetchFn, () => {}, true, {
+      musicBrainzMinIntervalMs: 0,
+    });
+
+    // 1. Afterclapp with a stray Hip Hop tag must still resolve to Eletrônica (Brazilian Bass).
+    const afterclapp = tracks.insertLocal('/music/afterclapp.mp3', { title: 'Toca', artist: 'Afterclapp' });
+    const resAfter = await classifier.classifyTrack(afterclapp);
+    expect(resAfter).toMatchObject({ updated: true, genre: 'Eletrônica', subgenre: 'Brazilian Bass' });
+
+    // 2. Barbatuques must NOT be stuck on poisoned null cache or Rap & Trap; Deezer umbrella continues to iTunes BR -> MPB.
+    const barbatuques = tracks.insertLocal('/music/barbatuques.mp3', { title: 'Baianá', artist: 'Barbatuques' });
+    const resBarba = await classifier.classifyTrack(barbatuques);
+    expect(resBarba).toMatchObject({ updated: true, genre: 'MPB' });
+
+    // 3. Deezer umbrella tags ("Música brasileira", "Pop") must continue to iTunes BR -> Sertanejo.
+    const sertanejo = tracks.insertLocal('/music/sosseguei.mp3', { title: 'Sosseguei', artist: 'Jorge & Mateus' });
+    const resSert = await classifier.classifyTrack(sertanejo);
+    expect(resSert).toMatchObject({ updated: true, genre: 'Sertanejo' });
+
+    // 4. YouTube track with label channel ("Lyrical Lemonade") + dirty title, plus a manual track that must stay untouched.
+    const ytDirty = tracks.upsertFromResult({
+      source: 'youtube',
+      sourceId: 'yt_juice_123',
+      title: 'Juice WRLD - Bandit (Directed by Cole Bennett) [Official Music Video]',
+      artist: 'Lyrical Lemonade',
+      album: null,
+      durationSec: 190,
+      thumbnail: null,
+    });
+    expect(ytDirty.artist).toBe('Juice WRLD');
+    expect(ytDirty.title).toBe('Bandit');
+
+    // Simulate an older dirty YouTube track already in DB + a genreManual=1 track.
+    const legacyDirty = tracks.insertLocal('/music/legacy_yt.mp3', {
+      title: 'bbno$ - bbno$ - nursery (prod. lentra) [Official Music Video]',
+      artist: 'bbno$',
+      genre: 'Pop',
+    });
+    db.prepare("UPDATE tracks SET source = 'youtube' WHERE id = ?").run(legacyDirty.id);
+
+    const manualLocked = tracks.insertLocal('/music/manual_yt.mp3', {
+      title: 'Canal KondZilla - Dirty Title',
+      artist: 'Canal KondZilla',
+      genre: 'Funk',
+      subgenre: 'Funk Paulista',
+      genreManual: true,
+    });
+    db.prepare("UPDATE tracks SET source = 'youtube' WHERE id = ?").run(manualLocked.id);
+
+    const summary = await classifier.autocategorizeAll({ force: true });
+    expect(summary.skippedManual).toBe(1);
+    expect(tracks.get(legacyDirty.id)).toMatchObject({ artist: 'bbno$', title: 'nursery' });
+    expect(tracks.get(manualLocked.id)).toMatchObject({
+      title: 'Canal KondZilla - Dirty Title',
+      artist: 'Canal KondZilla',
+      genre: 'Funk',
+      subgenre: 'Funk Paulista',
+      genreManual: true,
+    });
+    expect(db.prepare("SELECT * FROM artist_genres WHERE artist_key = 'lyrical lemonade'").get()).toBeUndefined();
+
+    db.close();
+  });
 });

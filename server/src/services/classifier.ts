@@ -1,5 +1,6 @@
 import type { Db } from '../db.js';
 import { artistsMatch, buildTokenRegex, fold, normalizeArtistForMatch } from '../lib/artistMatch.js';
+import { isNonArtistChannel } from '../lib/metadata.js';
 import type { Track, TrackSource } from '../types.js';
 import type { FetchFn, SpotifyService } from './spotify.js';
 import type { TrackRepository } from './tracks.js';
@@ -142,6 +143,15 @@ interface MusicBrainzArtistItem {
   genres?: MusicBrainzTag[];
 }
 
+interface MusicBrainzRecordingItem {
+  id?: string;
+  title?: string;
+  score?: number;
+  tags?: MusicBrainzTag[];
+  genres?: MusicBrainzTag[];
+  'artist-credit'?: Array<{ name?: string; artist?: { id?: string; name?: string } }>;
+}
+
 const ARTIST_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const EXTERNAL_TIMEOUT_MS = 5000;
 const MUSICBRAINZ_MIN_INTERVAL_MS = 1100;
@@ -149,17 +159,17 @@ const MUSICBRAINZ_USER_AGENT = 'jkbox-studio/0.1.0 (https://github.com/ApenasGab
 const VALID_CACHE_SOURCES = new Set(['spotify', 'deezer', 'itunes', 'musicbrainz']);
 
 const BRACKET_NOISE_BODY =
-  '(?:(?:feat\\.?|ft\\.?|featuring)\\b[^)\\]}]*|official(?:\\s+(?:music\\s+)?(?:video|audio|lyric\\s+video|lyrics?|visualizer|hd|4k|uhd))?|oficial(?:\\s+(?:clipe|áudio|audio|v[ií]deo|visualizer|lyric\\s+video))?|(?:clipe|v[ií]deo|video|áudio|audio|lyric)\\s+oficial|(?:official\\s+|oficial\\s+)?visualizer|music\\s+video|lyric\\s+video|lyrics?|audio|áudio|videoclipe(?:\\s+oficial)?|clipe\\s+oficial|hd|4k|uhd|hq|1080p|720p|explicit|clean|legendado|tradu[cç][aã]o(?:\\s+pt(?:-?br)?)?|full\\s+album|(?:\\d{4}\\s+)?remaster(?:ed)?(?:\\s+\\d{4})?|mtg)';
+  '(?:(?:feat\\.?|ft\\.?|featuring|part\\.?)\\b[^)\\]}]*|official(?:\\s+(?:music\\s+)?(?:video|audio|lyric\\s+video|lyrics?|visualizer|hd|4k|uhd))?|oficial(?:\\s+(?:clipe|áudio|audio|v[ií]deo|visualizer|lyric\\s+video))?|(?:clipe|v[ií]deo|video|áudio|audio|lyric)\\s+oficial|(?:official\\s+|oficial\\s+)?visualizer|music\\s+video|lyric\\s+video|lyrics?|audio|áudio|videoclipe(?:\\s+oficial)?|clipe\\s+oficial|hd|4k|uhd|hq|1080p|720p|explicit|clean|legendado|tradu[cç][aã]o(?:\\s+pt(?:-?br)?)?|full\\s+album|(?:\\d{4}\\s+)?remaster(?:ed)?(?:\\s+\\d{4})?|prod\\.?\\s[^)\\]}]*|produced\\s+by\\s[^)\\]}]*|dir\\.?\\s[^)\\]}]*|directed\\s+by\\s[^)\\]}]*|ao\\s+vivo\\b[^)\\]}]*|live\\b[^)\\]}]*|dvd\\b[^)\\]}]*|mtg)';
 const BRACKETED_CLASSIFICATION_NOISE_RE = new RegExp(
   `\\s*(?:\\(${BRACKET_NOISE_BODY}\\)|\\[${BRACKET_NOISE_BODY}\\]|\\{${BRACKET_NOISE_BODY}\\})`,
   'gi',
 );
-const PIPE_CLASSIFICATION_NOISE_RE =
-  /\s*\|\s*(?:official|oficial|music\s+video|lyric\s+video|lyrics?|audio|áudio|visualizer|hd|4k|full\s+album).*$/i;
+const PIPE_CLASSIFICATION_NOISE_RE = /\s*\|\s*.*$/;
 const TRAILING_DASH_CLASSIFICATION_NOISE_RE =
   /\s+[-–—]\s+(?:official(?:\s+(?:music\s+)?(?:video|audio|lyric\s+video|lyrics?|visualizer))?|oficial(?:\s+(?:clipe|áudio|audio|v[ií]deo))?|lyric\s+video|lyrics?|audio|áudio|clipe\s+oficial|visualizer)\s*$/i;
-const TRAILING_FEAT_RE = /\s+(?:feat\.?|ft\.?|featuring)\s+(.+)$/i;
-const BRACKETED_FEAT_RE = /(?:\(|\[|\{)\s*(?:feat\.?|ft\.?|featuring)\s+([^)\]}]+)(?:\)|\]|\})/gi;
+const SEARCH_ONLY_DASH_NOISE_RE = /\s+[-–—]\s+(?:ao\s+vivo(?:\s+.*)?|dvd\s+.*|prod\.?\s+.*)\s*$/i;
+const TRAILING_FEAT_RE = /\s+(?:feat\.?|ft\.?|featuring|part\.?)\s+(.+)$/i;
+const BRACKETED_FEAT_RE = /(?:\(|\[|\{)\s*(?:feat\.?|ft\.?|featuring|part\.?)\s+([^)\]}]+)(?:\)|\]|\})/gi;
 const LEADING_NUMERIC_PREFIX_RE = /^\d{1,3}(?:_\s*|\.\s+)/;
 const UNSAFE_SPLIT_RIGHT_RE =
   /^(?:part\.?\s*\d+|pt\.?\s*\d+|ao\s+vivo|live|remix|ac[uú]stico|acoustic|instrumental|karaoke|karaok[eê]|playback|vers[aã]o\b.*|remaster(?:ed)?(?:\s+\d{4})?|intro|outro)$/i;
@@ -268,8 +278,10 @@ export function cleanTrackMetadataForClassification(rawTitle: string, rawArtist:
     signals.push('mtg');
   }
 
-  const bracketedFeats = [...extractBracketedFeats(rawArtist), ...extractBracketedFeats(rawTitle)];
-  const initialArtist = cleanClassificationArtist(rawArtist);
+  // Label/curator channels (KondZilla, GR6, Lyrical Lemonade...) are never the artist: treat as unknown.
+  const artistInput = isNonArtistChannel(rawArtist) ? '' : rawArtist;
+  const bracketedFeats = [...extractBracketedFeats(artistInput), ...extractBracketedFeats(rawTitle)];
+  const initialArtist = cleanClassificationArtist(artistInput);
   const initialTitle = cleanClassificationTitle(rawTitle);
   let artist = initialArtist;
   let title = initialTitle;
@@ -284,6 +296,10 @@ export function cleanTrackMetadataForClassification(rawTitle: string, rawArtist:
         artist = left;
         title = right;
         extractedArtistFromTitle = true;
+        for (let dup = title.match(/^(.+?)\s+[-–—]\s+(.+)$/); dup; dup = title.match(/^(.+?)\s+[-–—]\s+(.+)$/)) {
+          if (normCompact(cleanClassificationArtist(dup[1])) !== normCompact(left)) break;
+          title = dup[2].trim();
+        }
       }
     } else {
       const compactLeft = normCompact(left.replace(TRAILING_FEAT_RE, ''));
@@ -295,13 +311,18 @@ export function cleanTrackMetadataForClassification(rawTitle: string, rawArtist:
       if (sameArtist && right) {
         artist = left;
         title = right;
+        for (let dup = title.match(/^(.+?)\s+[-–—]\s+(.+)$/); dup; dup = title.match(/^(.+?)\s+[-–—]\s+(.+)$/)) {
+          if (normCompact(cleanClassificationArtist(dup[1])) !== compactLeft) break;
+          title = dup[2].trim();
+          extractedArtistFromTitle = true;
+        }
       }
     }
   }
 
   if (!title) title = rawTitle.trim();
 
-  const searchTitle = title.replace(TRAILING_FEAT_RE, '').trim() || title;
+  const searchTitle = title.replace(SEARCH_ONLY_DASH_NOISE_RE, '').replace(TRAILING_FEAT_RE, '').trim() || title;
   const artistCandidates = extractArtistCandidates(artist, title, bracketedFeats);
 
   return {
@@ -537,7 +558,7 @@ const FORRO_ELETRONICO_ARTISTS = ['calcinha preta', 'avioes do forro', 'mastruz 
 const FORRO_TRADICIONAL_ARTISTS = ['luiz gonzaga', 'falamansa', 'dominguinhos', 'alceu valenca', 'rastape', 'elba ramalho', 'jackson do pandeiro'];
 
 const MPB_BOSSA_ARTISTS = ['tom jobim', 'antonio carlos jobim', 'joao gilberto', 'vinicius de moraes', 'toquinho', 'elis regina'];
-const MPB_NOVA_ARTISTS = ['anavitoria', 'rubel', 'lagum', 'melim', 'tiago iorc', 'silva', 'gilsons', 'liniker', 'bala desejo'];
+const MPB_NOVA_ARTISTS = ['anavitoria', 'rubel', 'lagum', 'melim', 'tiago iorc', 'silva', 'gilsons', 'liniker', 'bala desejo', 'barbatuques'];
 const MPB_CLASSICA_ARTISTS = ['djavan', 'caetano veloso', 'gilberto gil', 'chico buarque', 'tim maia', 'milton nascimento', 'marisa monte', 'gal costa', 'maria bethania', 'seu jorge', 'ney matogrosso', 'adriana calcanhotto', 'cazuza', 'tribalistas', 'nando reis', 'cassia eller', 'jorge ben jor'];
 
 const ROCK_NACIONAL_ARTISTS = [
@@ -624,6 +645,50 @@ const FLASHBACK_90_2000_ARTISTS = ['backstreet boys', 'spice girls', 'ace of bas
 
 const POP_NACIONAL_ARTISTS = ['iza', 'pabllo vittar', 'jao', 'gloria groove', 'luisa sonza', 'luan', 'sandy', 'sandy e junior', 'kelly key', 'rouge', 'melim', 'duda beat', 'marina sena'];
 const POP_INTL_ARTISTS = ['taylor swift', 'dua lipa', 'bruno mars', 'beyonce', 'rihanna', 'katy perry', 'lady gaga', 'the weeknd', 'ed sheeran', 'justin bieber', 'ariana grande', 'adele', 'billie eilish', 'coldplay', 'maroon 5', 'shawn mendes', 'harry styles', 'miley cyrus', 'shakira', 'sia'];
+
+/** Generic tags that must never decide a category on their own over specific genres. */
+const UMBRELLA_RAW_TAGS = ['musica brasileira', 'brazilian music', 'brazilian', 'latin', 'latino', 'alternativo', 'world', 'pop'];
+const UMBRELLA_CONTINUE_TAGS = ['musica brasileira', 'brazilian music', 'brazilian', 'latin', 'latino', 'alternativo', 'world', 'pop'];
+const BR_SPECIFIC_CATEGORIES = new Set<CanonicalCategory>(['Funk', 'Samba & Pagode', 'Sertanejo', 'Forró & Piseiro', 'MPB', 'Gospel']);
+
+const CURATED_ARTISTS: ReadonlyArray<readonly [CanonicalCategory, readonly string[]]> = [
+  ['Funk', [...FUNK_ARTISTS_2000, ...FUNK_ARTISTS_MELODY, ...FUNK_ARTISTS_OSTENTACAO, ...FUNK_ARTISTS_BRUXARIA, ...FUNK_ARTISTS_MANDELAO, ...FUNK_ARTISTS_POP]],
+  ['Samba & Pagode', [...PAGODE_90_ARTISTS, ...PAGODE_ATUAL_ARTISTS, ...SAMBA_RAIZ_ARTISTS]],
+  ['Sertanejo', [...SERTANEJO_RAIZ_ARTISTS, ...SERTANEJO_FEMINEJO_ARTISTS, ...SERTANEJO_AGRONEJO_ARTISTS, ...SERTANEJO_UNIV_ARTISTS]],
+  ['Forró & Piseiro', [...FORRO_PISEIRO_ARTISTS, ...FORRO_ELETRONICO_ARTISTS, ...FORRO_TRADICIONAL_ARTISTS]],
+  ['MPB', [...MPB_BOSSA_ARTISTS, ...MPB_NOVA_ARTISTS, ...MPB_CLASSICA_ARTISTS]],
+  ['Rock', [...ROCK_NACIONAL_ARTISTS, ...ROCK_METAL_ARTISTS, ...ROCK_CLASSICO_ARTISTS]],
+  ['Rap & Trap', [...RAP_NACIONAL_ARTISTS, ...TRAP_BR_ARTISTS, ...HIPHOP_INTL_ARTISTS]],
+  ['Eletrônica', [...ELETRONICA_BRAZILIAN_BASS, ...ELETRONICA_PSY_TECHNO, ...ELETRONICA_EDM]],
+  ['Reggae', [...REGGAE_NACIONAL_ARTISTS, ...REGGAE_ROOTS_ARTISTS]],
+  ['Flashback', [...FLASHBACK_70_80_ARTISTS, ...FLASHBACK_90_2000_ARTISTS]],
+  ['Pop', [...POP_NACIONAL_ARTISTS, ...POP_INTL_ARTISTS]],
+];
+
+/** Curated category for the artist; the longest matching name wins (`luan santana` beats `luan`). */
+function curatedArtistCategory(artistFolded: string): { category: CanonicalCategory; exact: boolean } | null {
+  if (!artistFolded) return null;
+  let best: { category: CanonicalCategory; exact: boolean; length: number } | null = null;
+  for (const [category, names] of CURATED_ARTISTS) {
+    for (const name of names) {
+      if (!matchesArtist(artistFolded, [name])) continue;
+      const exact = artistFolded === name;
+      if (!best || (exact && !best.exact) || (exact === best.exact && name.length > best.length)) {
+        best = { category, exact, length: name.length };
+      }
+    }
+  }
+  return best ? { category: best.category, exact: best.exact } : null;
+}
+
+function titlesLooselyMatch(a: string, b: string): boolean {
+  const ca = normCompact(cleanClassificationTitle(a).replace(TRAILING_FEAT_RE, ''));
+  const cb = normCompact(cleanClassificationTitle(b).replace(TRAILING_FEAT_RE, ''));
+  if (ca.length < 2 || cb.length < 2) return false;
+  if (ca === cb) return true;
+  const shorter = Math.min(ca.length, cb.length);
+  return shorter >= 4 && (ca.includes(cb) || cb.includes(ca));
+}
 
 function detectSubgenreForCategory(
   category: CanonicalCategory,
@@ -874,31 +939,34 @@ export function normalizeGenreAndSubgenre(
     };
   }
 
-  // 2b. Map raw external genres (Spotify / Deezer / iTunes / MusicBrainz / ID3).
+  // 2b. Weighted multi-source scoring of raw external genres (Spotify / Deezer / iTunes / MusicBrainz / ID3).
+  // Each tag maps on its own (no flattened waterfall), weighted by specificity and position, so one
+  // secondary `hip hop`/`trap` tag can't swallow Eletrônica, MPB, Rock or BR genres. Exact curated
+  // artists outweigh generic tags.
   if (rawFolded) {
-    const mapRaw = (): CanonicalCategory | null => {
+    const mapRawTag = (tagFolded: string): CanonicalCategory | null => {
       if (
-        !containsAny(rawFolded, ['soul & funk', 'soul/funk', 'funk/soul']) &&
-        containsAny(rawFolded, ['funk', 'baile funk', 'brega funk', 'mandelao', 'bruxaria', 'funk carioca', 'funk brasileiro'])
+        !containsAny(tagFolded, ['soul & funk', 'soul/funk', 'funk/soul']) &&
+        containsAny(tagFolded, ['funk', 'baile funk', 'brega funk', 'mandelao', 'bruxaria', 'funk carioca', 'funk brasileiro'])
       ) {
         return 'Funk';
       }
-      if (containsAny(rawFolded, ['pagode', 'samba'])) return 'Samba & Pagode';
-      if (containsAny(rawFolded, ['sertanejo', 'arrocha', 'agronejo', 'modao'])) return 'Sertanejo';
-      if (containsAny(rawFolded, ['forro', 'piseiro', 'pisadinha', 'xote', 'baiao'])) return 'Forró & Piseiro';
-      if (containsAny(rawFolded, ['mpb', 'bossa nova', 'tropicalia', 'musica popular brasileira'])) return 'MPB';
-      if (containsAny(rawFolded, ['hip hop', 'hip-hop', 'rap', 'trap', 'boom bap', 'drill'])) return 'Rap & Trap';
-      if (containsAny(rawFolded, ['rock', 'metal', 'punk', 'grunge', 'indie', 'alternative'])) {
+      if (containsAny(tagFolded, ['pagode', 'samba'])) return 'Samba & Pagode';
+      if (containsAny(tagFolded, ['sertanejo', 'arrocha', 'agronejo', 'modao'])) return 'Sertanejo';
+      if (containsAny(tagFolded, ['forro', 'piseiro', 'pisadinha', 'xote', 'baiao'])) return 'Forró & Piseiro';
+      if (containsAny(tagFolded, ['mpb', 'bossa nova', 'tropicalia', 'musica popular brasileira'])) return 'MPB';
+      if (containsAny(tagFolded, ['hip hop', 'hip-hop', 'rap', 'trap', 'boom bap', 'drill'])) return 'Rap & Trap';
+      if (containsAny(tagFolded, ['rock', 'metal', 'punk', 'grunge', 'indie', 'alternative'])) {
         if (matchesArtist(artistFolded, FLASHBACK_70_80_ARTISTS) && !matchesArtist(artistFolded, ROCK_CLASSICO_ARTISTS)) {
           return 'Flashback';
         }
         return 'Rock';
       }
-      if (containsAny(rawFolded, ['disco', 'synthpop', 'new wave', 'eurodance', 'italo', 'flashback', 'oldies'])) {
+      if (containsAny(tagFolded, ['disco', 'synthpop', 'new wave', 'eurodance', 'italo', 'flashback', 'oldies'])) {
         return 'Flashback';
       }
       if (
-        containsAny(rawFolded, [
+        containsAny(tagFolded, [
           'electronic',
           'eletronica',
           'electronica',
@@ -918,14 +986,14 @@ export function normalizeGenreAndSubgenre(
           'dance',
         ])
       ) {
-        if (year !== null && year <= 1989 && containsAny(rawFolded, ['disco', 'dance', 'synth'])) return 'Flashback';
+        if (year !== null && year <= 1989 && containsAny(tagFolded, ['disco', 'dance', 'synth'])) return 'Flashback';
         if (matchesArtist(artistFolded, FLASHBACK_70_80_ARTISTS) || matchesArtist(artistFolded, FLASHBACK_90_2000_ARTISTS)) {
           return 'Flashback';
         }
         return 'Eletrônica';
       }
-      if (containsAny(rawFolded, ['reggae', 'dub', 'ska'])) return 'Reggae';
-      if (containsAny(rawFolded, ['pop', 'electropop', 'europop', 'britpop', 'afropop', 'r&b', 'soul', 'latin'])) {
+      if (containsAny(tagFolded, ['reggae', 'dub', 'ska'])) return 'Reggae';
+      if (containsAny(tagFolded, ['pop', 'electropop', 'europop', 'britpop', 'afropop', 'r&b', 'soul', 'latin'])) {
         if (
           matchesArtist(artistFolded, FLASHBACK_70_80_ARTISTS) ||
           matchesArtist(artistFolded, FLASHBACK_90_2000_ARTISTS) ||
@@ -938,7 +1006,32 @@ export function normalizeGenreAndSubgenre(
       return null;
     };
 
-    const mapped = mapRaw();
+    const scores = new Map<CanonicalCategory, { score: number; firstIndex: number }>();
+    const addScore = (category: CanonicalCategory, weight: number, index: number) => {
+      const prev = scores.get(category);
+      scores.set(category, {
+        score: (prev?.score ?? 0) + weight,
+        firstIndex: Math.min(prev?.firstIndex ?? index, index),
+      });
+    };
+    const tags = rawGenres.map(fold).filter(Boolean);
+    tags.forEach((tag, index) => {
+      const category = mapRawTag(tag);
+      if (!category) return;
+      const specificity = containsAny(tag, UMBRELLA_RAW_TAGS) || category === 'Pop' ? 1 : BR_SPECIFIC_CATEGORIES.has(category) ? 3 : 2;
+      addScore(category, specificity * Math.max(0.5, 0.85 ** index), index);
+    });
+    const curated = curatedArtistCategory(artistFolded);
+    if (curated && scores.size > 0) addScore(curated.category, curated.exact ? 4 : 1.5, tags.length);
+
+    let mapped: CanonicalCategory | null = null;
+    let best = { score: 0, firstIndex: Number.POSITIVE_INFINITY };
+    for (const [category, entry] of scores) {
+      if (entry.score > best.score || (entry.score === best.score && entry.firstIndex < best.firstIndex)) {
+        mapped = category;
+        best = entry;
+      }
+    }
     if (mapped) {
       return {
         genre: mapped,
@@ -1091,6 +1184,7 @@ export class ClassifierService {
     subgenre: string | null;
     source: string;
   } | null {
+    if (isNonArtistChannel(artist)) return null;
     const key = artist.trim().toLowerCase();
     if (!key) return null;
     const row = this.db.prepare('SELECT * FROM artist_genres WHERE artist_key = ?').get(key) as
@@ -1099,6 +1193,7 @@ export class ClassifierService {
     if (!row) return null;
     if (Date.now() - row.fetched_at > ARTIST_CACHE_TTL_MS) return null;
     if (!VALID_CACHE_SOURCES.has(row.source)) return null;
+    if (!row.genre?.trim() || isNonArtistChannel(row.artist_name)) return null;
     let rawGenres: string[] = [];
     if (row.raw_genres) {
       try {
@@ -1121,6 +1216,7 @@ export class ClassifierService {
     artistName: string,
     data: { rawGenres: string[]; genre: string | null; subgenre: string | null; source: string },
   ): void {
+    if (isNonArtistChannel(artistName) || !data.genre?.trim()) return;
     const key = artistName.trim().toLowerCase();
     if (!key) return;
     this.db
@@ -1213,7 +1309,13 @@ export class ClassifierService {
           if (!res.ok) continue;
           const body = (await res.json()) as { data?: DeezerSearchItem[] };
           const items = Array.isArray(body.data) ? body.data : [];
-          const match = items.find((item) => artistsMatch([candidate], item.artist?.name ?? ''));
+          const match =
+            (title
+              ? items.find(
+                  (item) =>
+                    artistsMatch([candidate], item.artist?.name ?? '') && titlesLooselyMatch(title, item.title ?? ''),
+                )
+              : undefined) ?? items.find((item) => artistsMatch([candidate], item.artist?.name ?? ''));
           if (!match) continue;
 
           const genres: string[] = [];
@@ -1289,7 +1391,13 @@ export class ClassifierService {
         if (items.length === 0) continue;
 
         // Strict artist validation: never accept homonymous songs by unrelated artists.
-        const best = items.find((item) => artistsMatch([candidate], item.artistName ?? ''));
+        const best =
+          (title
+            ? items.find(
+                (item) =>
+                  artistsMatch([candidate], item.artistName ?? '') && titlesLooselyMatch(title, item.trackName ?? ''),
+              )
+            : undefined) ?? items.find((item) => artistsMatch([candidate], item.artistName ?? ''));
         if (!best) continue;
 
         const genre = best.primaryGenreName?.trim();
@@ -1340,6 +1448,7 @@ export class ClassifierService {
   }
 
   private async fetchFromMusicBrainz(
+    title: string,
     artistCandidates: readonly string[],
   ): Promise<{ genres: string[]; matchedArtist?: string } | null> {
     if (!this.externalLookup || artistCandidates.length === 0) return null;
@@ -1366,10 +1475,9 @@ export class ClassifierService {
         const match = items.find(
           (item) => (item.score === undefined || item.score >= 70) && artistsMatch([candidate], item.name ?? ''),
         );
-        if (!match) continue;
 
-        let tags = this.extractMusicBrainzTags(match);
-        if (tags.length === 0 && match.id) {
+        let tags = match ? this.extractMusicBrainzTags(match) : [];
+        if (tags.length === 0 && match?.id) {
           await this.waitMusicBrainzRateLimit();
           const detailRes = await this.fetchFn(
             `https://musicbrainz.org/ws/2/artist/${encodeURIComponent(match.id)}?inc=tags+genres&fmt=json`,
@@ -1381,6 +1489,37 @@ export class ClassifierService {
           }
         }
 
+        // Fall back to /ws/2/recording when artist-level tags are empty (e.g. collabs/compilations).
+        if (tags.length === 0 && title) {
+          await this.waitMusicBrainzRateLimit();
+          const recParams = new URLSearchParams({
+            query: `recording:"${escapeLucenePhrase(title)}" AND artist:"${escapeLucenePhrase(candidate)}"`,
+            fmt: 'json',
+            limit: '5',
+          });
+          const recRes = await this.fetchFn(`https://musicbrainz.org/ws/2/recording?${recParams}`, {
+            headers,
+            signal: AbortSignal.timeout(EXTERNAL_TIMEOUT_MS),
+          });
+          if (recRes.ok) {
+            const recBody = (await recRes.json()) as { recordings?: MusicBrainzRecordingItem[] };
+            const recs = Array.isArray(recBody.recordings) ? recBody.recordings : [];
+            const recMatch = recs.find((rec) => {
+              if (rec.score !== undefined && rec.score < 70) return false;
+              const creditNames = (rec['artist-credit'] ?? [])
+                .map((c) => c.artist?.name ?? c.name ?? '')
+                .filter(Boolean);
+              return (
+                creditNames.some((name) => artistsMatch([candidate], name)) &&
+                titlesLooselyMatch(title, rec.title ?? '')
+              );
+            });
+            if (recMatch) {
+              tags = this.extractMusicBrainzTags(recMatch);
+            }
+          }
+        }
+
         if (tags.length > 0) {
           return { genres: tags, matchedArtist: candidate };
         }
@@ -1389,6 +1528,15 @@ export class ClassifierService {
       }
     }
     return null;
+  }
+
+  private hasSpecificGenreTag(genres: readonly string[], artist: string): boolean {
+    return genres.some((raw) => {
+      const folded = fold(raw);
+      if (!folded) return false;
+      if (containsAny(folded, UMBRELLA_CONTINUE_TAGS)) return false;
+      return normalizeGenreAndSubgenre([raw], { title: '', artist }) !== null;
+    });
   }
 
   private async resolveExternalMetadata(input: {
@@ -1434,56 +1582,61 @@ export class ClassifierService {
       }
     }
 
-    if (externalGenres.length === 0) {
+    if (!this.hasSpecificGenreTag(externalGenres, matchedArtist || input.cleanArtist)) {
       const deezerInfo = await this.fetchFromDeezer(input.cleanTitle, input.artistCandidates);
       if (deezerInfo) {
         if (discoveredYear === null && deezerInfo.year !== null) discoveredYear = deezerInfo.year;
         if (deezerInfo.genres.length > 0) {
           externalGenres.push(...deezerInfo.genres);
-          source = 'deezer';
-          matchedArtist = deezerInfo.matchedArtist;
+          source ??= 'deezer';
+          matchedArtist ??= deezerInfo.matchedArtist;
         }
       }
     }
 
-    if (externalGenres.length === 0) {
+    if (!this.hasSpecificGenreTag(externalGenres, matchedArtist || input.cleanArtist)) {
       const itunesInfo = await this.fetchFromItunes(input.cleanTitle, input.artistCandidates);
       if (itunesInfo) {
         if (discoveredYear === null && itunesInfo.year !== null) discoveredYear = itunesInfo.year;
         if (itunesInfo.genres.length > 0) {
           externalGenres.push(...itunesInfo.genres);
-          source = 'itunes';
-          matchedArtist = itunesInfo.matchedArtist;
+          if (this.hasSpecificGenreTag(itunesInfo.genres, itunesInfo.matchedArtist || input.cleanArtist)) {
+            source = 'itunes';
+          } else {
+            source ??= 'itunes';
+          }
+          matchedArtist ??= itunesInfo.matchedArtist;
         }
       }
     }
 
-    if (externalGenres.length === 0) {
-      const mbInfo = await this.fetchFromMusicBrainz(input.artistCandidates);
+    if (!this.hasSpecificGenreTag(externalGenres, matchedArtist || input.cleanArtist)) {
+      const mbInfo = await this.fetchFromMusicBrainz(input.cleanTitle, input.artistCandidates);
       if (mbInfo && mbInfo.genres.length > 0) {
         externalGenres.push(...mbInfo.genres);
-        source = 'musicbrainz';
-        matchedArtist = mbInfo.matchedArtist;
+        source ??= 'musicbrainz';
+        matchedArtist ??= mbInfo.matchedArtist;
       }
     }
 
+    const dedupedGenres = [...new Set(externalGenres)];
     const cacheArtist = matchedArtist || input.cleanArtist;
-    if (cacheArtist && externalGenres.length > 0 && source && VALID_CACHE_SOURCES.has(source)) {
-      const baseOutcome = normalizeGenreAndSubgenre(externalGenres, {
+    if (cacheArtist && !isNonArtistChannel(cacheArtist) && dedupedGenres.length > 0 && source && VALID_CACHE_SOURCES.has(source)) {
+      const baseOutcome = normalizeGenreAndSubgenre(dedupedGenres, {
         title: '',
         artist: cacheArtist,
       });
-      if (source !== 'musicbrainz' || baseOutcome !== null) {
+      if (baseOutcome !== null) {
         this.saveArtistCache(cacheArtist, {
-          rawGenres: externalGenres,
-          genre: baseOutcome?.genre ?? null,
-          subgenre: baseOutcome?.subgenre ?? null,
+          rawGenres: dedupedGenres,
+          genre: baseOutcome.genre,
+          subgenre: baseOutcome.subgenre,
           source,
         });
       }
     }
 
-    return { externalGenres, discoveredYear, source };
+    return { externalGenres: dedupedGenres, discoveredYear, source };
   }
 
   /** Classifies unsaved track metadata (e.g. discovery previews) without mutating the database. */
@@ -1608,8 +1761,32 @@ export class ClassifierService {
     };
   }
 
+  /** Purges poisoned null-genre or non-artist-channel entries from `artist_genres`. */
+  invalidatePoisonedCache(options: { clearAll?: boolean } = {}): number {
+    if (options.clearAll) {
+      return Number(this.db.prepare('DELETE FROM artist_genres').run().changes ?? 0);
+    }
+    let deleted = Number(
+      this.db.prepare("DELETE FROM artist_genres WHERE genre IS NULL OR TRIM(genre) = ''").run().changes ?? 0,
+    );
+    const rows = this.db.prepare('SELECT artist_key, artist_name FROM artist_genres').all() as Array<{
+      artist_key: string;
+      artist_name: string;
+    }>;
+    for (const row of rows) {
+      if (isNonArtistChannel(row.artist_name) || isNonArtistChannel(row.artist_key)) {
+        deleted += Number(this.db.prepare('DELETE FROM artist_genres WHERE artist_key = ?').run(row.artist_key).changes ?? 0);
+      }
+    }
+    return deleted;
+  }
+
   async autocategorizeAll(options: { force?: boolean } = {}): Promise<AutocategorizeSummary> {
     const force = options.force === true;
+    this.invalidatePoisonedCache({ clearAll: force });
+    if (force) {
+      this.tracks.sanitizeYoutubeTracks();
+    }
     const { candidates, skippedManual } = this.tracks.listTracksForAutocategorize({ force });
     let updated = 0;
     let failed = 0;
