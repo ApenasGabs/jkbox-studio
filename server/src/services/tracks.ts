@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import type { Db } from '../db.js';
+import { normalizeYoutubeMetadata } from '../lib/metadata.js';
 import { CANONICAL_CATEGORIES } from './classifier.js';
 import type {
   DownloadPriority,
@@ -135,6 +136,10 @@ export class TrackRepository {
   upsertFromResult(result: SearchResult): Track {
     const existing = this.findBySource(result.source, result.sourceId);
     if (existing) return existing;
+    const normalized =
+      result.source === 'youtube'
+        ? normalizeYoutubeMetadata({ title: result.title, artist: result.artist })
+        : { title: result.title, artist: result.artist ?? '' };
     const id = randomUUID();
     this.db
       .prepare(
@@ -146,8 +151,8 @@ export class TrackRepository {
         id,
         result.source,
         result.sourceId,
-        result.title,
-        result.artist ?? '',
+        normalized.title || result.title,
+        normalized.artist,
         result.album ?? null,
         result.durationSec ?? null,
         result.thumbnail ?? null,
@@ -156,6 +161,24 @@ export class TrackRepository {
         Date.now(),
       );
     return this.get(id)!;
+  }
+
+  /** Normalizes dirty YouTube title/artist on existing tracks without touching `genre_manual = 1`. */
+  sanitizeYoutubeTracks(): number {
+    const rows = this.db
+      .prepare("SELECT * FROM tracks WHERE source = 'youtube' AND genre_manual = 0")
+      .all() as unknown as TrackRow[];
+    let updated = 0;
+    for (const row of rows) {
+      const normalized = normalizeYoutubeMetadata({ title: row.title, artist: row.artist });
+      const nextTitle = normalized.title || row.title;
+      const nextArtist = normalized.artist;
+      if (nextTitle !== row.title || nextArtist !== row.artist) {
+        this.update(row.id, { title: nextTitle, artist: nextArtist });
+        updated += 1;
+      }
+    }
+    return updated;
   }
 
   insertLocal(filePath: string, meta: LocalTrackMeta): Track {

@@ -163,4 +163,52 @@ describe('yt-dlp helpers', () => {
     expect(details.tracks).toHaveLength(2);
     expect(details.tracks[0]).toMatchObject({ source: 'youtube', sourceId: 'aaaaaaaaaaa', title: 'Evidências' });
   });
+
+  it('normalizes YouTube artist/title from flat-playlist, strips duplicated prefixes and ignores label channels (#96)', () => {
+    expect(
+      entryToResult({
+        id: 'yt_evidencias',
+        title: 'Chitãozinho & Xororó - Evidências (Ao Vivo em São Paulo) | DVD Clássicos',
+        channel: '',
+      }),
+    ).toMatchObject({
+      artist: 'Chitãozinho & Xororó',
+      title: 'Evidências',
+    });
+
+    expect(
+      entryToResult({
+        id: 'yt_bbno_0001',
+        title: 'bbno$ - bbno$ - nursery (prod. lentra) [Official Music Video]',
+        artist: 'bbno$',
+      }),
+    ).toMatchObject({
+      artist: 'bbno$',
+      title: 'nursery',
+    });
+
+    for (const [channel, rawTitle, expectedArtist, expectedTitle] of [
+      ['Lyrical Lemonade', 'Juice WRLD - Bandit ft. NBA Youngboy (Directed by Cole Bennett)', 'Juice WRLD', 'Bandit ft. NBA Youngboy'],
+      ['Canal KondZilla', 'MC Kevinho - Olha a Explosão (Clipe Oficial)', 'MC Kevinho', 'Olha a Explosão'],
+      ['GR6 EXPLODE', 'MC Hariel - Maçã Verde (GR6 Explode) [HD]', 'MC Hariel', 'Maçã Verde'],
+      ['Sua Música', 'João Gomes - Meu Pedaço de Pecado (Letra)', 'João Gomes', 'Meu Pedaço de Pecado'],
+      ['AgroPlay', 'Ana Castela - Pipoco', 'Ana Castela', 'Pipoco'],
+    ] as const) {
+      expect(entryToResult({ id: 'yt_label_001', title: rawTitle, channel })).toMatchObject({
+        artist: expectedArtist,
+        title: expectedTitle,
+      });
+    }
+
+    expect(
+      entryToResult({
+        id: 'yt_inverted1',
+        title: 'Evidências - Chitãozinho & Xororó [Official Video]',
+        channel: 'Chitãozinho & Xororó - Topic',
+      }),
+    ).toMatchObject({
+      artist: 'Chitãozinho & Xororó',
+      title: 'Evidências',
+    });
+  });
 });
