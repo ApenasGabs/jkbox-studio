@@ -98,6 +98,11 @@ import { useTrackLyrics } from '../lib/useTrackLyrics';
 import { type QueueListDragProps, useQueueReorder } from '../lib/queueReorder';
 import { resolveVisibleQueue, useQueueRetryActions } from '../lib/queueRetry';
 import { resolveGuestModeAfterCommand } from '../lib/kioskGuestMode';
+import {
+  detectInitialKioskAutoUnlock,
+  isAutoplayBlockedError,
+  shouldAutoUnlockForSpotifyOutput,
+} from '../lib/kioskAutoUnlock';
 import { Remote } from './Remote';
 
 type DefaultStageView = 'cover' | 'video' | 'video-lyrics' | 'lyrics';
@@ -184,7 +189,7 @@ export function Kiosk() {
   } = useJukebox();
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [qrModeOverride, setQrModeOverride] = useState<QrAddressMode | null>(null);
-  const [unlocked, setUnlocked] = useState(false);
+  const [unlocked, setUnlocked] = useState<boolean>(() => detectInitialKioskAutoUnlock());
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState({ current: 0, duration: 0 });
   const [volume, setVolume] = useState(() => Number(localStorage.getItem('jkbox.volume') ?? 1));
@@ -371,6 +376,27 @@ export function Kiosk() {
     el.load();
   }, []);
 
+  const playLocalAudio = useCallback((media: HTMLMediaElement | null) => {
+    if (!media) return;
+    const playPromise = media.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch((err: unknown) => {
+        if (media.paused) setPlaying(false);
+        if (isAutoplayBlockedError(err)) {
+          setUnlocked(false);
+        }
+      });
+    }
+  }, []);
+
+  // Spotify Connect plays audio on the remote device and local <video> stays muted,
+  // so the Kiosk screen never needs to block waiting for a local browser audio gesture.
+  useEffect(() => {
+    if (shouldAutoUnlockForSpotifyOutput(isSpotifyOutput, unlocked)) {
+      setUnlocked(true);
+    }
+  }, [isSpotifyOutput, unlocked]);
+
   // Authoritative local sound master: `<audio>` (`/api/tracks/:id/stream`) ALWAYS drives audio,
   // timeline, and `ended` events in local output mode, completely unaffected by `videoPath`
   // background downloads or stage switches (`Capa` / `Letra` / `Clipe`).
@@ -408,7 +434,7 @@ export function Kiosk() {
       if (prevWasSpotify) {
         audio.volume = volume;
         if (unlocked && audio.paused) {
-          audio.play().catch(() => setPlaying(false));
+          playLocalAudio(audio);
         }
       }
       return;
@@ -425,10 +451,10 @@ export function Kiosk() {
     audio.volume = volume;
     audio.src = api.streamUrl(mediaTargets.audioTrackId);
     if (unlocked) {
-      audio.play().catch(() => setPlaying(false));
+      playLocalAudio(audio);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mediaTargets.audioQueueId, mediaTargets.audioTrackId, isSpotifyOutput, unlocked, !current, clearMediaElement]);
+  }, [mediaTargets.audioQueueId, mediaTargets.audioTrackId, isSpotifyOutput, unlocked, !current, clearMediaElement, playLocalAudio]);
 
   // Muted `<video>` visual layer: cached `.video.mp4` is video-only DASH (`bestvideo`), so `<video>`
   // always stays muted and attaches only while `Clipe` stage is active (both local and Spotify Connect).
@@ -697,7 +723,7 @@ export function Kiosk() {
 
   const unlock = () => {
     setUnlocked(true);
-    if (!isSpotifyOutput) getActiveMedia()?.play().catch(() => {});
+    if (!isSpotifyOutput) playLocalAudio(getActiveMedia());
   };
 
   const togglePlay = () => {
@@ -708,7 +734,7 @@ export function Kiosk() {
     }
     const media = getActiveMedia();
     if (!media) return;
-    if (media.paused) media.play().catch(() => {});
+    if (media.paused) playLocalAudio(media);
     else media.pause();
   };
 
@@ -726,7 +752,7 @@ export function Kiosk() {
         }
         const media = getActiveMedia();
         if (!media) return;
-        if (wantPlay) media.play().catch(() => {});
+        if (wantPlay) playLocalAudio(media);
         else media.pause();
         return;
       }

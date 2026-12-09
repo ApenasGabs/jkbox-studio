@@ -276,19 +276,24 @@ exit 0
     const { stdout: out80 } = await execFileAsync('bash', [browserScript, '--dry-run'], {
       env: { ...cleanEnv, JKBOX_ENV_FILE: env80 },
     });
-    expect(out80).toContain('KIOSK_URL=http://127.0.0.1/');
+    expect(out80).toContain('KIOSK_URL=http://127.0.0.1/?kiosk=1');
     expect(out80).toContain('HEALTH_URL=http://127.0.0.1/api/health');
 
     const { stdout: outCopied } = await execFileAsync('bash', [browserScript, '--dry-run'], {
       env: { ...cleanEnv, JKBOX_ENV_FILE: envCopiedWithPrefer80 },
     });
-    expect(outCopied).toContain('KIOSK_URL=http://127.0.0.1/');
+    expect(outCopied).toContain('KIOSK_URL=http://127.0.0.1/?kiosk=1');
 
     const { stdout: out3000 } = await execFileAsync('bash', [browserScript, '--dry-run'], {
       env: { ...cleanEnv, JKBOX_ENV_FILE: env3000 },
     });
-    expect(out3000).toContain('KIOSK_URL=http://127.0.0.1:3000/');
+    expect(out3000).toContain('KIOSK_URL=http://127.0.0.1:3000/?kiosk=1');
     expect(out3000).toContain('HEALTH_URL=http://127.0.0.1:3000/api/health');
+
+    const { stdout: outCustomUrl } = await execFileAsync('bash', [browserScript, '--dry-run'], {
+      env: { ...cleanEnv, JKBOX_ENV_FILE: env80, JKBOX_KIOSK_URL: 'http://custom.local/' },
+    });
+    expect(outCustomUrl).toContain('KIOSK_URL=http://custom.local/\n');
 
     // Verify jkbox-hostname.sh updates /etc/avahi/services/jkbox.service with PORT=80
     const etcHostname = path.join(tmp, 'hostname');
