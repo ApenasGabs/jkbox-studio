@@ -22,14 +22,21 @@ import { ImageIcon, LibraryIcon, MicIcon, RefreshIcon, SparkleIcon } from './Ico
 /** Shared Host controls used by the Kiosk (`⚙︎ Host`) and the Main Controller (`/remote`). */
 export type RunFn = <T>(action: () => Promise<T>, ok?: string | ((result: T) => string)) => Promise<void>;
 
-/** Human-readable name of the active playback output (`Spotify · <device>` or `TV · Player local`). */
+/** Human-readable name of the active playback output (`Spotify · <device>`, `Acompanhar Spotify` or `TV · Player local`). */
 export function formatPlaybackOutputLabel(playbackOutput: PlaybackOutput): string {
-  return playbackOutput.type === 'spotify' ? `Spotify · ${playbackOutput.deviceName}` : 'TV · Player local';
+  if (playbackOutput.type === 'spotify') return `Spotify · ${playbackOutput.deviceName}`;
+  if (playbackOutput.type === 'spotify_follow') {
+    return playbackOutput.deviceName ? `Acompanhar Spotify · ${playbackOutput.deviceName}` : 'Acompanhar Spotify';
+  }
+  return 'TV · Player local';
 }
 
 /** Label for the single Host play/pause control reflecting the active output and current pause state. */
 export function formatPlaybackToggleLabel(playbackOutput: PlaybackOutput, paused: boolean): string {
   const outputLabel = formatPlaybackOutputLabel(playbackOutput);
+  if (playbackOutput.type === 'spotify_follow') {
+    return `👁️ ${outputLabel} (somente leitura)`;
+  }
   return paused ? `▶ Tocar (${outputLabel})` : `❚❚ Pausar (${outputLabel})`;
 }
 
@@ -39,6 +46,9 @@ export function toggleActivePlayback(
   paused: boolean,
   sendKioskControl: (control: KioskControl) => Promise<unknown> = api.kioskControl,
 ): Promise<unknown> {
+  if (playbackOutput.type === 'spotify_follow') {
+    return Promise.resolve();
+  }
   if (playbackOutput.type === 'spotify') {
     return paused ? api.spotifyResume() : api.spotifyPause();
   }

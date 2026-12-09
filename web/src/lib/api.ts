@@ -26,6 +26,7 @@ import type {
   SmartShuffleState,
   SmartShuffleUpdateResponse,
   SpotifyDevice,
+  SpotifyFollowState,
   SpotifyStatus,
   Track,
   LyricsPrefetchSummary,
@@ -327,6 +328,8 @@ export const api = {
   spotifyDevices: () => request<{ devices: SpotifyDevice[]; playbackOutput: PlaybackOutput }>('/api/spotify/devices'),
   setSpotifyDevice: (deviceId: string | null) =>
     post<{ playbackOutput: PlaybackOutput }>('/api/spotify/device', { deviceId }),
+  setSpotifyFollow: () =>
+    post<{ playbackOutput: PlaybackOutput; spotifyFollow: SpotifyFollowState }>('/api/spotify/follow'),
   spotifyPause: () => post<{ ok: boolean; paused: boolean }>('/api/spotify/player/pause'),
   spotifyResume: () => post<{ ok: boolean; paused: boolean }>('/api/spotify/player/resume'),
   spotifySetVolume: (volume: number) => post<{ ok: boolean; volume: number }>('/api/spotify/player/volume', { volume }),
