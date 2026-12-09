@@ -2,6 +2,7 @@ import type { GestureRecognizer } from '@mediapipe/tasks-vision';
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ACTIVE_INTERVAL_MS,
+  computeGestureRoiCrop,
   createInitialGestureEngineState,
   drawHandSkeleton,
   evaluateGestureFrame,
@@ -12,6 +13,11 @@ import {
   type GestureFrameOutput,
   type GesturePowerMode,
   type GestureSettings,
+  LONG_RANGE_CLASSIFIER_SCORE_THRESHOLD,
+  LONG_RANGE_DETECTION_CONFIDENCE,
+  LONG_RANGE_DIGITAL_ZOOM,
+  LONG_RANGE_INFERENCE_MAX_HEIGHT,
+  LONG_RANGE_INFERENCE_MAX_WIDTH,
   type Point2D,
   STANDBY_INTERVAL_MS,
 } from './gestureEngine';
@@ -54,6 +60,10 @@ export interface VisionModuleApi {
         baseOptions: { modelAssetPath: string; delegate: 'GPU' | 'CPU' };
         runningMode: 'VIDEO';
         numHands: number;
+        minHandDetectionConfidence?: number;
+        minHandPresenceConfidence?: number;
+        minTrackingConfidence?: number;
+        cannedGesturesClassifierOptions?: { scoreThreshold?: number };
       },
     ) => Promise<GestureRecognizer>;
   };
@@ -61,6 +71,7 @@ export interface VisionModuleApi {
 
 export interface CreateRecognizerOptions {
   forceCpu?: boolean;
+  longRange?: boolean;
   checkWebGL2?: () => boolean;
   loadVisionModule?: () => Promise<VisionModuleApi>;
 }
@@ -127,6 +138,7 @@ const defaultLoadVisionModule = (): Promise<VisionModuleApi> =>
 const buildGestureRecognizer = async (
   visionApi: VisionModuleApi,
   delegate: 'GPU' | 'CPU',
+  longRange = false,
 ): Promise<GestureRecognizer> => {
   // Always request a fresh FilesetResolver per delegate attempt so a failed GPU init
   // never leaves a broken GLctx WASM state for the CPU fallback.
@@ -138,6 +150,16 @@ const buildGestureRecognizer = async (
     },
     runningMode: 'VIDEO',
     numHands: 1,
+    ...(longRange
+      ? {
+          minHandDetectionConfidence: LONG_RANGE_DETECTION_CONFIDENCE,
+          minHandPresenceConfidence: LONG_RANGE_DETECTION_CONFIDENCE,
+          minTrackingConfidence: LONG_RANGE_DETECTION_CONFIDENCE,
+          cannedGesturesClassifierOptions: {
+            scoreThreshold: LONG_RANGE_CLASSIFIER_SCORE_THRESHOLD,
+          },
+        }
+      : {}),
   });
 };
 
@@ -153,18 +175,19 @@ export const createOfflineGestureRecognizer = async (
 }> => {
   const loadVision = options.loadVisionModule ?? defaultLoadVisionModule;
   const checkWebGL2 = options.checkWebGL2 ?? hasWorkingWebGL2;
+  const longRange = Boolean(options.longRange);
   const visionApi = await loadVision();
 
   if (!options.forceCpu && checkWebGL2()) {
     try {
-      const gpu = await buildGestureRecognizer(visionApi, 'GPU');
+      const gpu = await buildGestureRecognizer(visionApi, 'GPU', longRange);
       return { recognizer: gpu, delegate: 'GPU' };
     } catch {
       // Fall through to a brand-new CPU FilesetResolver instance.
     }
   }
 
-  const cpu = await buildGestureRecognizer(visionApi, 'CPU');
+  const cpu = await buildGestureRecognizer(visionApi, 'CPU', longRange);
   return { recognizer: cpu, delegate: 'CPU' };
 };
 
@@ -174,42 +197,113 @@ export const resolveCpuCaptureDimensions = (
   maxWidth: number,
   maxHeight: number,
 ): { width: number; height: number } => {
-  const vw = video.videoWidth;
-  const vh = video.videoHeight;
-  if (!vw || !vh || vw <= 0 || vh <= 0) {
-    return { width: maxWidth, height: maxHeight };
-  }
-  const scale = Math.min(1, maxWidth / vw, maxHeight / vh);
-  return {
-    width: Math.max(1, Math.round(vw * scale)),
-    height: Math.max(1, Math.round(vh * scale)),
-  };
+  const crop = computeGestureRoiCrop(video.videoWidth, video.videoHeight, 1, maxWidth, maxHeight);
+  return { width: crop.outWidth, height: crop.outHeight };
 };
 
-/** Captures a video frame as ImageData via a 2D canvas so CPU inference never touches WebGL textures. */
+/**
+ * Draws the full frame or centered native-pixel ROI crop (when zoom > 1) onto a reusable 2D canvas.
+ * Used both for CPU ImageData extraction and GPU Long Range ROI cropping.
+ */
+export const captureVideoFrameCanvas = (
+  state: CpuFrameCaptureState,
+  video: HTMLVideoElement,
+  maxWidth: number,
+  maxHeight: number,
+  zoom = 1,
+  willReadFrequently = false,
+): HTMLCanvasElement => {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    throw new Error('Ambiente sem DOM para captura 2D de gestos.');
+  }
+  if (!state.canvas) {
+    state.canvas = document.createElement('canvas');
+    state.ctx = state.canvas.getContext('2d', willReadFrequently ? { willReadFrequently: true } : undefined);
+  }
+  if (!state.ctx) {
+    throw new Error('Contexto 2D indisponível para captura de gestos.');
+  }
+  const crop = computeGestureRoiCrop(video.videoWidth, video.videoHeight, zoom, maxWidth, maxHeight);
+  if (state.canvas.width !== crop.outWidth || state.canvas.height !== crop.outHeight) {
+    state.canvas.width = crop.outWidth;
+    state.canvas.height = crop.outHeight;
+  }
+  if (zoom > 1 && video.videoWidth > 0 && video.videoHeight > 0) {
+    state.ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, crop.outWidth, crop.outHeight);
+  } else {
+    state.ctx.drawImage(video, 0, 0, crop.outWidth, crop.outHeight);
+  }
+  return state.canvas;
+};
+
+/** Captures a video frame (or centered ROI crop) as ImageData via a 2D canvas for CPU inference. */
 export const captureVideoFrameImageData = (
   state: CpuFrameCaptureState,
   video: HTMLVideoElement,
   maxWidth: number,
   maxHeight: number,
+  zoom = 1,
 ): ImageData => {
-  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
-    throw new Error('Ambiente sem DOM para captura 2D em CPU.');
-  }
-  if (!state.canvas) {
-    state.canvas = document.createElement('canvas');
-    state.ctx = state.canvas.getContext('2d', { willReadFrequently: true });
-  }
+  const canvas = captureVideoFrameCanvas(state, video, maxWidth, maxHeight, zoom, true);
   if (!state.ctx) {
     throw new Error('Contexto 2D indisponível para fallback de gestos em CPU.');
   }
-  const { width, height } = resolveCpuCaptureDimensions(video, maxWidth, maxHeight);
-  if (state.canvas.width !== width || state.canvas.height !== height) {
-    state.canvas.width = width;
-    state.canvas.height = height;
+  return state.ctx.getImageData(0, 0, canvas.width, canvas.height);
+};
+
+const HUD_CANVAS_MAX_WIDTH = 320;
+const HUD_CANVAS_MAX_HEIGHT = 240;
+
+const isOverconstrainedMediaError = (err: unknown): boolean => {
+  if (!err || typeof err !== 'object') return false;
+  const name = (err as { name?: unknown }).name;
+  return name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError';
+};
+
+/**
+ * Opens the webcam stream with the target resolution preset and falls back cleanly to
+ * relaxed constraints if picky USB/V4L2 drivers reject 720p/fps bounds with OverconstrainedError.
+ */
+export const openWebcamStream = async (
+  mediaDevices: Pick<MediaDevices, 'getUserMedia'>,
+  preset: { width: number; height: number },
+): Promise<MediaStream> => {
+  const attempts: MediaStreamConstraints[] = [
+    {
+      video: {
+        width: { ideal: preset.width },
+        height: { ideal: preset.height },
+        frameRate: { ideal: 24, max: 30 },
+        facingMode: 'user',
+      },
+      audio: false,
+    },
+    {
+      video: {
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+        facingMode: 'user',
+      },
+      audio: false,
+    },
+    {
+      video: true,
+      audio: false,
+    },
+  ];
+
+  let lastError: unknown;
+  for (let i = 0; i < attempts.length; i += 1) {
+    try {
+      return await mediaDevices.getUserMedia(attempts[i]);
+    } catch (err) {
+      lastError = err;
+      if (!isOverconstrainedMediaError(err) || i === attempts.length - 1) {
+        throw err;
+      }
+    }
   }
-  state.ctx.drawImage(video, 0, 0, width, height);
-  return state.ctx.getImageData(0, 0, width, height);
+  throw lastError;
 };
 
 /**
@@ -225,6 +319,7 @@ export const createGestureFrameRunner = (deps: GestureFrameRunnerDeps) => {
   const getNow = deps.now ?? (() => performance.now());
   let fpsWindowStart = getNow();
   const cpuCapture: CpuFrameCaptureState = { canvas: null, ctx: null };
+  const roiCapture: CpuFrameCaptureState = { canvas: null, ctx: null };
 
   const renderHudSkeleton = (
     video: HTMLVideoElement,
@@ -236,11 +331,16 @@ export const createGestureFrameRunner = (deps: GestureFrameRunnerDeps) => {
     const settings = deps.getSettings();
     if (!canvas || settings.hudMode === 'compact') return;
 
-    const targetW = video.videoWidth || preset.width;
-    const targetH = video.videoHeight || preset.height;
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
+    const hudSize = computeGestureRoiCrop(
+      video.videoWidth || preset.width,
+      video.videoHeight || preset.height,
+      1,
+      HUD_CANVAS_MAX_WIDTH,
+      HUD_CANVAS_MAX_HEIGHT,
+    );
+    if (canvas.width !== hudSize.outWidth || canvas.height !== hudSize.outHeight) {
+      canvas.width = hudSize.outWidth;
+      canvas.height = hudSize.outHeight;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -302,10 +402,16 @@ export const createGestureFrameRunner = (deps: GestureFrameRunnerDeps) => {
       try {
         const now = getNow();
         const activeDelegate = deps.getDelegate();
+        const useLongRangeZoom = Boolean(settings.longRange);
+        const captureMaxW = useLongRangeZoom ? LONG_RANGE_INFERENCE_MAX_WIDTH : preset.width;
+        const captureMaxH = useLongRangeZoom ? LONG_RANGE_INFERENCE_MAX_HEIGHT : preset.height;
+        const captureZoom = useLongRangeZoom ? LONG_RANGE_DIGITAL_ZOOM : 1;
         const frameInput: TexImageSource =
           activeDelegate === 'CPU'
-            ? captureVideoFrameImageData(cpuCapture, video, preset.width, preset.height)
-            : video;
+            ? captureVideoFrameImageData(cpuCapture, video, captureMaxW, captureMaxH, captureZoom)
+            : useLongRangeZoom
+              ? captureVideoFrameCanvas(roiCapture, video, captureMaxW, captureMaxH, captureZoom, false)
+              : video;
 
         const result = recognizer.recognizeForVideo(frameInput, now);
         lastVideoTime = video.currentTime;
@@ -376,6 +482,7 @@ export const useWebcamKioskInput = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const recognizerRef = useRef<GestureRecognizer | null>(null);
+  const recognizerLongRangeRef = useRef<boolean | null>(null);
   const delegateRef = useRef<'GPU' | 'CPU' | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -451,27 +558,30 @@ export const useWebcamKioskInput = ({
       stopCapture();
 
       try {
+        if (recognizerRef.current && recognizerLongRangeRef.current !== settings.longRange) {
+          try {
+            recognizerRef.current.close();
+          } catch {
+            // Ignore cleanup errors when recreating recognizer for long-range threshold change.
+          }
+          recognizerRef.current = null;
+          recognizerLongRangeRef.current = null;
+        }
+
         if (!recognizerRef.current) {
-          const created = await createOfflineGestureRecognizer();
+          const created = await createOfflineGestureRecognizer({ longRange: settings.longRange });
           if (cancelled) {
             created.recognizer.close();
             return;
           }
           recognizerRef.current = created.recognizer;
+          recognizerLongRangeRef.current = settings.longRange;
           delegateRef.current = created.delegate;
           setDelegate(created.delegate);
         }
 
         const preset = GESTURE_RESOLUTION_PRESETS[settings.resolution] ?? GESTURE_RESOLUTION_PRESETS['240p'];
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            width: { ideal: preset.width },
-            height: { ideal: preset.height },
-            frameRate: { ideal: 24, max: 30 },
-            facingMode: 'user',
-          },
-          audio: false,
-        });
+        const stream = await openWebcamStream(navigator.mediaDevices, preset);
 
         if (cancelled) {
           for (const track of stream.getTracks()) track.stop();
@@ -536,7 +646,8 @@ export const useWebcamKioskInput = ({
             setStatus('error');
             setError(message);
           },
-          recreateCpuRecognizer: () => createOfflineGestureRecognizer({ forceCpu: true }),
+          recreateCpuRecognizer: () =>
+            createOfflineGestureRecognizer({ forceCpu: true, longRange: settingsRef.current.longRange }),
           scheduleNext: (delayMs, fn) => {
             timerRef.current = window.setTimeout(fn, delayMs);
           },
@@ -558,7 +669,7 @@ export const useWebcamKioskInput = ({
       cancelled = true;
       stopCapture();
     };
-  }, [settings.enabled, settings.resolution, stopCapture]);
+  }, [settings.enabled, settings.resolution, settings.longRange, stopCapture]);
 
   useEffect(() => {
     return () => {
@@ -567,6 +678,7 @@ export const useWebcamKioskInput = ({
         recognizerRef.current.close();
         recognizerRef.current = null;
       }
+      recognizerLongRangeRef.current = null;
       delegateRef.current = null;
     };
   }, [stopCapture]);

@@ -5,6 +5,8 @@ import { GestureHudOverlay } from '../components/GestureHudOverlay';
 import { GestureControlPanel } from '../components/HostControls';
 import {
   ACTIVE_INTERVAL_MS,
+  applyLongRangeToggle,
+  computeGestureRoiCrop,
   computeHandBoundingScale,
   createInitialGestureEngineState,
   DEFAULT_GESTURE_SETTINGS,
@@ -12,6 +14,9 @@ import {
   type GestureEngineState,
   type GestureSettings,
   loadGestureSettings,
+  LONG_RANGE_DIGITAL_ZOOM,
+  LONG_RANGE_INFERENCE_MAX_HEIGHT,
+  LONG_RANGE_INFERENCE_MAX_WIDTH,
   mapContextualGesture,
   normalizeGestureSettings,
   type Point2D,
@@ -300,5 +305,111 @@ describe('gestureEngine — proximity & contextual mapping', () => {
     expect(panelHtml).toContain('Esqueleto 21pt (Privado)');
     expect(panelHtml).toContain('320x240 Leve');
     expect(panelHtml).toContain('640x480');
+    expect(panelHtml).toContain('1280x720 HD');
+    expect(panelHtml).toContain('Modo Longa Distância (~2m+)');
+    expect(panelHtml).toContain('min="5"');
+
+    const longRangeHudHtml = renderToStaticMarkup(
+      <GestureHudOverlay
+        enabled
+        hudMode="video"
+        longRange
+        context="stage"
+        status="ready"
+        error={null}
+        powerMode="active"
+        wakeProgress={100}
+        dwellProgress={40}
+        pendingAction="VOL_UP"
+        tooFar={false}
+        fps={20}
+        videoRef={createRef()}
+        canvasRef={createRef()}
+      />,
+    );
+    expect(longRangeHudHtml).toContain('Longa distância · 2m+');
+    expect(longRangeHudHtml).toContain(`scale(-${LONG_RANGE_DIGITAL_ZOOM}, ${LONG_RANGE_DIGITAL_ZOOM})`);
+  });
+
+  it('supports Long Range (~2m+) preset toggle, centered native ROI crop, and relaxed detection thresholds', () => {
+    const enabled = applyLongRangeToggle({ ...DEFAULT_GESTURE_SETTINGS, enabled: true }, true);
+    expect(enabled.longRange).toBe(true);
+    expect(enabled.resolution).toBe('720p');
+    expect(enabled.minHandScale).toBe(0.06);
+
+    const disabled = applyLongRangeToggle(enabled, false);
+    expect(disabled.longRange).toBe(false);
+    expect(disabled.resolution).toBe('240p');
+    expect(disabled.minHandScale).toBe(DEFAULT_GESTURE_SETTINGS.minHandScale);
+
+    // Centered 1.6x native crop on 1280x720 -> 800x450 downscaled to 640x360
+    expect(
+      computeGestureRoiCrop(
+        1280,
+        720,
+        LONG_RANGE_DIGITAL_ZOOM,
+        LONG_RANGE_INFERENCE_MAX_WIDTH,
+        LONG_RANGE_INFERENCE_MAX_HEIGHT,
+      ),
+    ).toEqual({
+      sx: 240,
+      sy: 135,
+      sw: 800,
+      sh: 450,
+      outWidth: 640,
+      outHeight: 360,
+    });
+
+    // Fallback 640x480 webcam keeps 1:1 native 400x300 crop without upscaling blur
+    expect(
+      computeGestureRoiCrop(
+        640,
+        480,
+        LONG_RANGE_DIGITAL_ZOOM,
+        LONG_RANGE_INFERENCE_MAX_WIDTH,
+        LONG_RANGE_INFERENCE_MAX_HEIGHT,
+      ),
+    ).toEqual({
+      sx: 120,
+      sy: 90,
+      sw: 400,
+      sh: 300,
+      outWidth: 400,
+      outHeight: 300,
+    });
+
+    // Long Range accepts distant ~7% hands at 0.58 confidence and survives 200ms frame drop via extended graceMs
+    const longRangeSettings = applyLongRangeToggle({ ...TEST_SETTINGS, minConfidence: 0.72, graceMs: 140 }, true);
+    const distantHand = makeLandmarks(0.07);
+    let state: GestureEngineState = {
+      ...createInitialGestureEngineState(),
+      powerMode: 'active',
+      activeUntilMs: 20_000,
+    };
+
+    const startHold = evaluateGestureFrame(
+      state,
+      { gestureName: 'Closed_Fist', confidence: 0.58, landmarks: distantHand, timestampMs: 1000, context: 'stage' },
+      longRangeSettings,
+    );
+    expect(startHold.tooFar).toBe(false);
+    expect(startHold.pendingAction).toBe('PLAY');
+    state = startHold.nextState;
+
+    // 200ms momentary dropout (> default 140ms, <= longRange 220ms) preserves candidate
+    const dropFrame = evaluateGestureFrame(
+      state,
+      { gestureName: null, confidence: 0, landmarks: null, timestampMs: 1200, context: 'stage' },
+      longRangeSettings,
+    );
+    expect(dropFrame.pendingAction).toBe('PLAY');
+    state = dropFrame.nextState;
+
+    const triggered = evaluateGestureFrame(
+      state,
+      { gestureName: 'Closed_Fist', confidence: 0.58, landmarks: distantHand, timestampMs: 1350, context: 'stage' },
+      longRangeSettings,
+    );
+    expect(triggered.triggeredAction).toBe('PLAY');
   });
 });

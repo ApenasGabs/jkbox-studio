@@ -5,12 +5,14 @@ import {
   type GestureContextMode,
   type GestureHudMode,
   type GesturePowerMode,
+  LONG_RANGE_DIGITAL_ZOOM,
 } from '../lib/gestureEngine';
 import type { WebcamGestureStatus } from '../lib/useWebcamKioskInput';
 
 export interface GestureHudOverlayProps {
   enabled: boolean;
   hudMode: GestureHudMode;
+  longRange?: boolean;
   context: GestureContextMode;
   status: WebcamGestureStatus;
   error: string | null;
@@ -31,6 +33,7 @@ export interface GestureHudOverlayProps {
 export const GestureHudOverlay = ({
   enabled,
   hudMode,
+  longRange = false,
   context,
   status,
   error,
@@ -66,24 +69,36 @@ export const GestureHudOverlay = ({
           playsInline
           muted
           aria-hidden="true"
-          className={`h-full w-full -scale-x-100 object-cover transition-opacity ${
-            showRawVideo ? 'opacity-80' : 'opacity-0'
-          }`}
+          style={
+            longRange
+              ? { transform: `scale(-${LONG_RANGE_DIGITAL_ZOOM}, ${LONG_RANGE_DIGITAL_ZOOM})` }
+              : undefined
+          }
+          className={`h-full w-full object-cover transition-opacity ${
+            longRange ? '' : '-scale-x-100 '
+          }${showRawVideo ? 'opacity-80' : 'opacity-0'}`}
         />
         <canvas
           ref={canvasRef}
           aria-hidden="true"
-          className=" absolute inset-0 h-full w-full -scale-x-100 object-cover"
+          className="absolute inset-0 h-full w-full -scale-x-100 object-cover"
         />
         {showPreviewBox && (
-          <div className="absolute inset-x-2 top-1.5 flex items-center justify-between text-[10px] font-semibold text-zinc-300">
-            <span className="rounded-full bg-black/60 px-1.5 py-0.5">
-              {context === 'stage' ? 'Palco' : 'Catálogo'}
-            </span>
-            <span className="rounded-full bg-black/60 px-1.5 py-0.5 font-mono">
-              {hudMode === 'skeleton' ? 'Privado' : 'Vídeo'} · {fps}fps
-            </span>
-          </div>
+          <>
+            <div className="absolute inset-x-2 top-1.5 flex items-center justify-between gap-1 text-[10px] font-semibold text-zinc-300">
+              <span className="whitespace-nowrap rounded-full bg-black/60 px-1.5 py-0.5">
+                {context === 'stage' ? 'Palco' : 'Catálogo'}
+              </span>
+              <span className="whitespace-nowrap rounded-full bg-black/60 px-1.5 py-0.5 font-mono">
+                {hudMode === 'skeleton' ? 'Privado' : 'Vídeo'} · {fps}fps
+              </span>
+            </div>
+            {longRange && (
+              <span className="absolute bottom-1.5 left-2 whitespace-nowrap rounded-full bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-accent-2">
+                Longa distância · 2m+
+              </span>
+            )}
+          </>
         )}
       </div>
 
@@ -119,7 +134,9 @@ export const GestureHudOverlay = ({
               </div>
             ) : (
               <span className="text-[10px] text-zinc-400">
-                Segure ✋ ou 🤟 perto da tela p/ ativar
+                {longRange
+                  ? 'Longa distância (~2m) · Segure ✋ ou 🤟 p/ ativar'
+                  : 'Segure ✋ ou 🤟 perto da tela p/ ativar'}
               </span>
             )}
           </>

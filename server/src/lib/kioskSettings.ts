@@ -6,7 +6,7 @@ export type DefaultStageView = (typeof DEFAULT_STAGE_VIEWS)[number];
 export const QR_ADDRESS_MODES = ['mdns', 'ip'] as const;
 export type QrAddressMode = (typeof QR_ADDRESS_MODES)[number];
 
-export const GESTURE_RESOLUTIONS = ['240p', '480p'] as const;
+export const GESTURE_RESOLUTIONS = ['240p', '480p', '720p'] as const;
 export type GestureResolutionId = (typeof GESTURE_RESOLUTIONS)[number];
 
 export const GESTURE_HUD_MODES = ['skeleton', 'video', 'compact'] as const;
@@ -18,6 +18,7 @@ export interface KioskGestureSettings {
   hudMode: GestureHudMode;
   dwellMs: number;
   minHandScale: number;
+  longRange: boolean;
 }
 
 export interface KioskSettings {
@@ -42,6 +43,7 @@ export const DEFAULT_KIOSK_GESTURE_SETTINGS: KioskGestureSettings = {
   hudMode: 'skeleton',
   dwellMs: 360,
   minHandScale: 0.18,
+  longRange: false,
 };
 
 export const DEFAULT_KIOSK_SETTINGS: KioskSettings = {
@@ -99,8 +101,12 @@ export function normalizeKioskSettings(raw: unknown): KioskSettings {
         : DEFAULT_KIOSK_GESTURE_SETTINGS.dwellMs,
     minHandScale:
       typeof rawGesture.minHandScale === 'number' && Number.isFinite(rawGesture.minHandScale)
-        ? Number(clamp(rawGesture.minHandScale, 0.1, 0.35).toFixed(2))
+        ? Number(clamp(rawGesture.minHandScale, 0.05, 0.35).toFixed(2))
         : DEFAULT_KIOSK_GESTURE_SETTINGS.minHandScale,
+    longRange:
+      typeof rawGesture.longRange === 'boolean'
+        ? rawGesture.longRange
+        : DEFAULT_KIOSK_GESTURE_SETTINGS.longRange,
   };
 
   return {
@@ -204,12 +210,16 @@ export function parseKioskSettingsPatch(body: unknown): ParseKioskSettingsResult
       if (
         typeof g.minHandScale !== 'number' ||
         !Number.isFinite(g.minHandScale) ||
-        g.minHandScale < 0.1 ||
+        g.minHandScale < 0.05 ||
         g.minHandScale > 0.35
       ) {
-        return { ok: false, error: 'gesture.minHandScale deve ser um número entre 0.10 e 0.35' };
+        return { ok: false, error: 'gesture.minHandScale deve ser um número entre 0.05 e 0.35' };
       }
       gesturePatch.minHandScale = Number(g.minHandScale.toFixed(2));
+    }
+    if (g.longRange !== undefined) {
+      if (typeof g.longRange !== 'boolean') return { ok: false, error: 'gesture.longRange deve ser booleano' };
+      gesturePatch.longRange = g.longRange;
     }
     if (Object.keys(gesturePatch).length > 0) {
       patch.gesture = gesturePatch;

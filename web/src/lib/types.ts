@@ -274,7 +274,7 @@ export interface AutoDjConfig {
 
 export type DefaultStageView = 'cover' | 'video' | 'video-lyrics' | 'lyrics';
 export type QrAddressMode = 'mdns' | 'ip';
-export type GestureResolutionId = '240p' | '480p';
+export type GestureResolutionId = '240p' | '480p' | '720p';
 export type GestureHudMode = 'skeleton' | 'video' | 'compact';
 
 export interface KioskGestureSettings {
@@ -283,6 +283,7 @@ export interface KioskGestureSettings {
   hudMode: GestureHudMode;
   dwellMs: number;
   minHandScale: number;
+  longRange?: boolean;
 }
 
 export interface KioskSettings {

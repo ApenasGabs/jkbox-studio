@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { resolveRemoteAccessUrls } from '../lib/format';
-import { DEFAULT_GESTURE_SETTINGS, type GestureSettings } from '../lib/gestureEngine';
+import { DEFAULT_GESTURE_SETTINGS, type GestureSettings, normalizeGestureSettings } from '../lib/gestureEngine';
 import { REMOTE_HOST_TABS, type RemoteHostTab } from '../lib/remoteRole';
 import { describeSpotifyConnectError } from '../lib/spotifyConnect';
 import { useModalDialog } from '../lib/useModalDialog';
@@ -129,10 +129,10 @@ export function RemoteHostPanel({
   }, [tab]);
 
   const effectiveKioskSettings = kioskSettings ?? config?.kioskSettings ?? null;
-  const effectiveGesture: GestureSettings = {
+  const effectiveGesture: GestureSettings = normalizeGestureSettings({
     ...DEFAULT_GESTURE_SETTINGS,
     ...(effectiveKioskSettings?.gesture ?? {}),
-  };
+  });
   const liveMdns = mdns ?? config?.mdns ?? null;
   const fallbackOrigin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
   const effectiveConfig = config
@@ -188,13 +188,18 @@ export function RemoteHostPanel({
           hudMode: next.hudMode,
           dwellMs: next.dwellMs,
           minHandScale: next.minHandScale,
+          longRange: next.longRange,
         },
       },
       next.enabled !== effectiveGesture.enabled
         ? next.enabled
           ? 'Gestos pela webcam da TV ativados'
           : 'Gestos pela webcam da TV desativados'
-        : undefined,
+        : next.longRange !== effectiveGesture.longRange
+          ? next.longRange
+            ? 'Modo longa distância (~2m+) ativado na TV'
+            : 'Modo longa distância desativado na TV'
+          : undefined,
     );
   };
 

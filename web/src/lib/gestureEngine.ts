@@ -4,7 +4,7 @@ export type GestureContextMode = 'stage' | 'modal';
 
 export type GesturePowerMode = 'standby' | 'active';
 
-export type GestureResolutionId = '240p' | '480p';
+export type GestureResolutionId = '240p' | '480p' | '720p';
 
 export type GestureHudMode = 'skeleton' | 'video' | 'compact';
 
@@ -25,6 +25,7 @@ export interface GestureSettings {
   enabled: boolean;
   resolution: GestureResolutionId;
   hudMode: GestureHudMode;
+  longRange: boolean;
   dwellMs: number;
   skipHoldMs: number;
   minHandScale: number;
@@ -33,6 +34,20 @@ export interface GestureSettings {
   activeWindowMs: number;
   repeatIntervalMs: number;
   cooldownMs: number;
+  graceMs: number;
+}
+
+export interface GestureRoiCrop {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  outWidth: number;
+  outHeight: number;
+}
+
+export interface EffectiveGestureThresholds {
+  minConfidence: number;
   graceMs: number;
 }
 
@@ -79,6 +94,16 @@ export const GESTURE_SETTINGS_KEY = 'jkbox.gestureSettings';
 export const STANDBY_INTERVAL_MS = 250;
 export const ACTIVE_INTERVAL_MS = 42;
 
+/** Digital ROI zoom factor applied in Long Range mode (~1.6x native center crop for 2m+ reach). */
+export const LONG_RANGE_DIGITAL_ZOOM = 1.6;
+export const LONG_RANGE_INFERENCE_MAX_WIDTH = 640;
+export const LONG_RANGE_INFERENCE_MAX_HEIGHT = 360;
+export const LONG_RANGE_MIN_HAND_SCALE = 0.06;
+export const LONG_RANGE_MIN_CONFIDENCE = 0.55;
+export const LONG_RANGE_GRACE_MS = 220;
+export const LONG_RANGE_DETECTION_CONFIDENCE = 0.35;
+export const LONG_RANGE_CLASSIFIER_SCORE_THRESHOLD = 0.45;
+
 export const GESTURE_RESOLUTION_PRESETS: Record<
   GestureResolutionId,
   { width: number; height: number; label: string; hint: string }
@@ -93,7 +118,13 @@ export const GESTURE_RESOLUTION_PRESETS: Record<
     width: 640,
     height: 480,
     label: '640x480 Padrão (480p)',
-    hint: 'Maior alcance para câmeras 1.3 MP em máquinas modernas',
+    hint: 'Equilíbrio entre alcance e leveza para câmeras 1 MP',
+  },
+  '720p': {
+    width: 1280,
+    height: 720,
+    label: '1280x720 HD (720p)',
+    hint: 'Máxima nitidez para alcance de 2m+ em webcams HD',
   },
 };
 
@@ -101,6 +132,7 @@ export const DEFAULT_GESTURE_SETTINGS: GestureSettings = {
   enabled: false,
   resolution: '240p',
   hudMode: 'skeleton',
+  longRange: false,
   dwellMs: 320,
   skipHoldMs: 1200,
   minHandScale: 0.18,
@@ -165,14 +197,16 @@ export const normalizeGestureSettings = (partial: Partial<GestureSettings>): Ges
 
   return {
     enabled: Boolean(partial.enabled ?? DEFAULT_GESTURE_SETTINGS.enabled),
-    resolution: partial.resolution === '480p' ? '480p' : '240p',
+    resolution:
+      partial.resolution === '720p' ? '720p' : partial.resolution === '480p' ? '480p' : '240p',
     hudMode:
       partial.hudMode === 'video' || partial.hudMode === 'compact' || partial.hudMode === 'skeleton'
         ? partial.hudMode
         : 'skeleton',
+    longRange: Boolean(partial.longRange ?? DEFAULT_GESTURE_SETTINGS.longRange),
     dwellMs: Math.round(clamp(partial.dwellMs, DEFAULT_GESTURE_SETTINGS.dwellMs, 160, 800)),
     skipHoldMs: Math.round(clamp(partial.skipHoldMs, DEFAULT_GESTURE_SETTINGS.skipHoldMs, 600, 2500)),
-    minHandScale: Math.round(clamp(partial.minHandScale, DEFAULT_GESTURE_SETTINGS.minHandScale, 0.08, 0.4) * 100) / 100,
+    minHandScale: Math.round(clamp(partial.minHandScale, DEFAULT_GESTURE_SETTINGS.minHandScale, 0.05, 0.4) * 100) / 100,
     minConfidence:
       Math.round(clamp(partial.minConfidence, DEFAULT_GESTURE_SETTINGS.minConfidence, 0.5, 0.92) * 100) / 100,
     wakeHoldMs: Math.round(clamp(partial.wakeHoldMs, DEFAULT_GESTURE_SETTINGS.wakeHoldMs, 300, 2000)),
@@ -180,6 +214,84 @@ export const normalizeGestureSettings = (partial: Partial<GestureSettings>): Ges
     repeatIntervalMs: Math.round(clamp(partial.repeatIntervalMs, DEFAULT_GESTURE_SETTINGS.repeatIntervalMs, 180, 900)),
     cooldownMs: Math.round(clamp(partial.cooldownMs, DEFAULT_GESTURE_SETTINGS.cooldownMs, 250, 1500)),
     graceMs: Math.round(clamp(partial.graceMs, DEFAULT_GESTURE_SETTINGS.graceMs, 50, 300)),
+  };
+};
+
+/**
+ * Applies the 1-click Long Range (~2m+) preset toggle cleanly, upgrading resolution to 720p
+ * and lowering minHandScale when enabled, or restoring safe close-range defaults when disabled.
+ */
+export const applyLongRangeToggle = (settings: GestureSettings, enabled: boolean): GestureSettings => {
+  if (enabled) {
+    return normalizeGestureSettings({
+      ...settings,
+      longRange: true,
+      resolution: '720p',
+      minHandScale: Math.min(settings.minHandScale, LONG_RANGE_MIN_HAND_SCALE),
+    });
+  }
+
+  return normalizeGestureSettings({
+    ...settings,
+    longRange: false,
+    resolution: settings.resolution === '720p' ? '240p' : settings.resolution,
+    minHandScale: settings.minHandScale < 0.12 ? DEFAULT_GESTURE_SETTINGS.minHandScale : settings.minHandScale,
+  });
+};
+
+/** Resolves effective confidence and grace thresholds (relaxed in Long Range mode for 2m+ stability). */
+export const resolveEffectiveGestureThresholds = (
+  settings: GestureSettings,
+): EffectiveGestureThresholds => {
+  if (!settings.longRange) {
+    return {
+      minConfidence: settings.minConfidence,
+      graceMs: settings.graceMs,
+    };
+  }
+  return {
+    minConfidence: Math.min(settings.minConfidence, LONG_RANGE_MIN_CONFIDENCE),
+    graceMs: Math.max(settings.graceMs, LONG_RANGE_GRACE_MS),
+  };
+};
+
+/**
+ * Computes a centered native-pixel ROI crop rectangle and bounded output dimensions
+ * so MediaPipe's internal 192x192 palm detector sees larger hands at ~2m+ distance
+ * without upscaling blur or excessive inference cost.
+ */
+export const computeGestureRoiCrop = (
+  videoWidth: number,
+  videoHeight: number,
+  zoom: number,
+  maxOutWidth: number,
+  maxOutHeight: number,
+): GestureRoiCrop => {
+  const safeZoom = Number.isFinite(zoom) && zoom > 1 ? zoom : 1;
+  if (!Number.isFinite(videoWidth) || !Number.isFinite(videoHeight) || videoWidth <= 0 || videoHeight <= 0) {
+    return {
+      sx: 0,
+      sy: 0,
+      sw: Math.max(1, Math.round(maxOutWidth)),
+      sh: Math.max(1, Math.round(maxOutHeight)),
+      outWidth: Math.max(1, Math.round(maxOutWidth)),
+      outHeight: Math.max(1, Math.round(maxOutHeight)),
+    };
+  }
+
+  const sw = Math.max(1, Math.round(videoWidth / safeZoom));
+  const sh = Math.max(1, Math.round(videoHeight / safeZoom));
+  const sx = Math.max(0, Math.round((videoWidth - sw) / 2));
+  const sy = Math.max(0, Math.round((videoHeight - sh) / 2));
+  const scale = Math.min(1, maxOutWidth / sw, maxOutHeight / sh);
+
+  return {
+    sx,
+    sy,
+    sw,
+    sh,
+    outWidth: Math.max(1, Math.round(sw * scale)),
+    outHeight: Math.max(1, Math.round(sh * scale)),
   };
 };
 
@@ -323,6 +435,8 @@ export const evaluateGestureFrame = (
   const hasHand = handScale > 0;
   const tooFar = hasHand && handScale < settings.minHandScale;
   const isCloseEnough = hasHand && !tooFar;
+  const { minConfidence: effectiveMinConfidence, graceMs: effectiveGraceMs } =
+    resolveEffectiveGestureThresholds(settings);
 
   let powerMode: GesturePowerMode = prevState.powerMode;
   let activeUntilMs = prevState.activeUntilMs;
@@ -336,7 +450,7 @@ export const evaluateGestureFrame = (
   if (powerMode === 'standby') {
     const isWakeCandidate =
       isCloseEnough &&
-      input.confidence >= settings.minConfidence &&
+      input.confidence >= effectiveMinConfidence &&
       input.gestureName !== null &&
       WAKE_GESTURES.has(input.gestureName);
 
@@ -415,7 +529,7 @@ export const evaluateGestureFrame = (
 
   // ---- ACTIVE MODE (~24 FPS contextual control) ----
   const validGesture =
-    isCloseEnough && input.confidence >= settings.minConfidence ? input.gestureName : null;
+    isCloseEnough && input.confidence >= effectiveMinConfidence ? input.gestureName : null;
   const mappedAction = mapContextualGesture(validGesture, input.context);
 
   const isDiscreteCooldown =
@@ -428,7 +542,7 @@ export const evaluateGestureFrame = (
     const withinGrace =
       prevState.candidateAction !== null &&
       prevState.lastValidSeenAtMs !== null &&
-      now - prevState.lastValidSeenAtMs <= settings.graceMs;
+      now - prevState.lastValidSeenAtMs <= effectiveGraceMs;
 
     if (withinGrace) {
       const gracedState: GestureEngineState = {

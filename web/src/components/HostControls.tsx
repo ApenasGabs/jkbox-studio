@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { coverReviewMessage } from '../lib/coverReview';
 import {
+  applyLongRangeToggle,
   GESTURE_RESOLUTION_PRESETS,
   type GestureHudMode,
   type GestureResolutionId,
@@ -670,11 +671,41 @@ export const GestureControlPanel = ({
 
       {settings.enabled && (
         <div className="flex flex-col gap-3 border-t border-white/10 pt-3">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white">Modo Longa Distância (~2m+)</p>
+              <p className="text-[11px] text-zinc-400">
+                Captura em 720p com zoom central 1.6x e sensibilidade ampliada para comandar de longe.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Ativar modo longa distância para gestos (~2m+)"
+              aria-checked={settings.longRange}
+              onClick={() => onChange(applyLongRangeToggle(settings, !settings.longRange))}
+              className="inline-flex min-h-11 min-w-12 shrink-0 items-center justify-center rounded-full"
+            >
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-7 w-12 items-center rounded-full transition ${
+                  settings.longRange ? 'bg-accent' : 'bg-white/20'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                    settings.longRange ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </span>
+            </button>
+          </div>
+
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
               Resolução da câmera
             </span>
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
               {(Object.keys(GESTURE_RESOLUTION_PRESETS) as GestureResolutionId[]).map((resId) => {
                 const preset = GESTURE_RESOLUTION_PRESETS[resId];
                 const selected = settings.resolution === resId;
@@ -684,7 +715,7 @@ export const GestureControlPanel = ({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => onChange({ ...settings, resolution: resId })}
-                    className={`flex flex-col rounded-xl border px-3 py-2 text-left transition ${
+                    className={`flex min-h-11 flex-col rounded-xl border px-3 py-2 text-left transition ${
                       selected
                         ? 'border-accent bg-accent/20 text-white'
                         : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'
@@ -711,7 +742,7 @@ export const GestureControlPanel = ({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => onChange({ ...settings, hudMode: opt.id })}
-                    className={`flex flex-col rounded-xl border px-3 py-2 text-left transition ${
+                    className={`flex min-h-11 flex-col rounded-xl border px-3 py-2 text-left transition ${
                       selected
                         ? 'border-accent bg-accent/20 text-white'
                         : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'
@@ -752,9 +783,9 @@ export const GestureControlPanel = ({
               <input
                 type="range"
                 data-kiosk-focus="skip"
-                min={10}
+                min={5}
                 max={35}
-                step={2}
+                step={1}
                 value={minScalePercent}
                 aria-label="Tamanho mínimo da mão para filtro anti-festa"
                 onChange={(e) =>
