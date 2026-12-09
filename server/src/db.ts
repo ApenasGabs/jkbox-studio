@@ -127,6 +127,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE tracks ADD COLUMN download_priority TEXT;
   `,
+  // v10 — original remote cover URL retained alongside local cached cover path (#124).
+  `
+  ALTER TABLE tracks ADD COLUMN thumbnail_source TEXT;
+  `,
 ];
 
 export function openDb(file: string): Db {

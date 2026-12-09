@@ -10,6 +10,7 @@ export interface Config {
   publicUrl: string;
   dataDir: string;
   musicDir: string;
+  coversDir: string;
   dbPath: string;
   webDir: string;
   audioFormat: AudioFormat;
@@ -17,6 +18,8 @@ export interface Config {
   videoMaxHeight: number;
   downloadConcurrency: number;
   playlistImportMaxTracks: number;
+  /** Background cover review/caching backfill on startup (COVER_BACKFILL=false opts out). */
+  coverBackfill: boolean;
   /** Background lyrics prefetch after downloads/imports + startup backfill (LYRICS_PREFETCH=false opts out). */
   lyricsPrefetch: boolean;
   /** Max simultaneous background LRCLIB lookups. */
@@ -108,6 +111,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     publicUrl,
     dataDir,
     musicDir: path.resolve(env.MUSIC_DIR || path.join(dataDir, 'music')),
+    coversDir: path.resolve(env.COVERS_DIR || path.join(dataDir, 'covers')),
     dbPath: path.resolve(env.DB_PATH || path.join(dataDir, 'jkbox.db')),
     webDir: path.resolve(env.WEB_DIR || path.join(import.meta.dirname, '..', '..', 'web', 'dist')),
     audioFormat,
@@ -115,6 +119,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     videoMaxHeight,
     downloadConcurrency: Math.max(1, int(env.DOWNLOAD_CONCURRENCY, 2)),
     playlistImportMaxTracks: Math.min(2000, Math.max(1, int(env.PLAYLIST_IMPORT_MAX_TRACKS, 500))),
+    coverBackfill: (env.COVER_BACKFILL ?? 'true').toLowerCase() !== 'false',
     lyricsPrefetch: (env.LYRICS_PREFETCH ?? 'true').toLowerCase() !== 'false',
     lyricsPrefetchConcurrency: Math.min(8, Math.max(1, int(env.LYRICS_PREFETCH_CONCURRENCY, 2))),
     lyricsPrefetchIntervalMs: Math.max(0, int(env.LYRICS_PREFETCH_INTERVAL_MS, 250)),

@@ -20,6 +20,7 @@ import type {
   PlaylistDownloadPriority,
   PlaylistImportResult,
   PlaylistSummary,
+  CoverReviewRequest,
   CoverReviewResult,
   QueueEntry,
   SearchResult,
@@ -190,9 +191,10 @@ export const api = {
       `/api/playlists/${encodeURIComponent(playlistId)}/prioritize-downloads`,
       { priority, retryFailed },
     ),
-  reviewPlaylistCovers: (playlistId: string) =>
+  reviewPlaylistCovers: (playlistId: string, options?: { force?: boolean }) =>
     post<CoverReviewResult & { playlist: PlaylistSummary }>(
       `/api/playlists/${encodeURIComponent(playlistId)}/review-covers`,
+      options?.force !== undefined ? { force: options.force } : undefined,
     ),
   updateTrackMetadata: (trackId: string, patch: TrackMetadataPatch) =>
     request<Track>(`/api/tracks/${encodeURIComponent(trackId)}/metadata`, {
@@ -290,7 +292,9 @@ export const api = {
     }),
   rescanLibrary: () => post<{ added: number }>('/api/library/rescan'),
   prefetchMissingLyrics: () => post<LyricsPrefetchSummary>('/api/library/lyrics/prefetch'),
-  reviewLibraryCovers: () => post<CoverReviewResult>('/api/library/review-covers'),
+  reviewLibraryCovers: (options?: { force?: boolean }) =>
+    post<CoverReviewResult>('/api/library/review-covers', options?.force !== undefined ? { force: options.force } : undefined),
+  reviewCovers: (payload: CoverReviewRequest) => post<CoverReviewResult>('/api/covers/review', payload),
   autocategorizeLibrary: (options?: { force?: boolean }) =>
     post<{ processed: number; updated: number; skippedManual: number; failed: number }>(
       '/api/library/autocategorize',

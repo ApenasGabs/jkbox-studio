@@ -124,9 +124,9 @@ export function PlaylistManagerPanel({
   const handleReviewCovers = async (pl: PlaylistSummary) => {
     setReviewingId(pl.id);
     try {
-      const result = await api.reviewPlaylistCovers(pl.id);
+      const result = await api.reviewPlaylistCovers(pl.id, { force: true });
       onToast(coverReviewMessage(result, `em "${pl.name}"`));
-      if (result.updated > 0) onChanged();
+      if (result.updated > 0 || (result.downloaded ?? 0) > 0) onChanged();
     } catch (err) {
       onToast((err as Error).message, true);
     } finally {
