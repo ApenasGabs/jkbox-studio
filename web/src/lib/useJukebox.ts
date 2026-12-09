@@ -16,6 +16,7 @@ import {
   type SmartShuffleState,
   type SpotifyFollowState,
   type TrackStatus,
+  type YoutubeLoginStateEvent,
 } from './types';
 import {
   appendIncomingReaction,
@@ -131,6 +132,7 @@ export function useJukebox() {
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [reactions, setReactions] = useState<LiveReaction[]>([]);
   const [notice, setNotice] = useState<JukeboxNotice | null>(null);
+  const [youtubeLogin, setYoutubeLogin] = useState<YoutubeLoginStateEvent | null>(null);
   const [connected, setConnected] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const offsetSeqRef = useRef(0);
@@ -256,6 +258,10 @@ export function useJukebox() {
         } else if (msg.type === 'kiosk_control') {
           if (!msg.control || typeof msg.control !== 'object') return;
           for (const listener of kioskControlSubscribersRef.current) listener(msg.control);
+        } else if (msg.type === 'youtube_login') {
+          if (msg.youtubeLogin && typeof msg.youtubeLogin === 'object') {
+            setYoutubeLogin(msg.youtubeLogin);
+          }
         }
       };
       ws.onclose = () => {
@@ -300,6 +306,7 @@ export function useJukebox() {
     network,
     reactions,
     notice,
+    youtubeLogin,
     connected,
     send,
     subscribeInput,

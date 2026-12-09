@@ -1,6 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { YoutubeMediaPanel, formatYoutubeAccountLabel, youtubeHealthLabel } from '../components/YoutubeMediaPanel';
+import {
+  buildYoutubeLoginQrUrl,
+  takeYoutubeLoginParamFromUrl,
+  YoutubeRemoteLoginModal,
+} from '../components/YoutubeRemoteLoginModal';
 import type { MediaStatus } from './types';
 
 const makeStatus = (overrides: Partial<MediaStatus> = {}): MediaStatus => ({
@@ -110,5 +115,27 @@ describe('YoutubeMediaPanel (#92, #105)', () => {
         }),
       ),
     ).toBe('Conectado ao YouTube ✓ (conta x@gmail.com)');
+  });
+
+  it('uses phone-first button label on /remote and renders interactive login modal + QR helpers (#125)', () => {
+    const panelHtml = renderToStaticMarkup(
+      <YoutubeMediaPanel initialStatus={makeStatus()} onToast={() => {}} onOpenRemoteLogin={() => {}} />,
+    );
+    expect(panelHtml).toContain('Entrar no YouTube pelo celular');
+
+    expect(buildYoutubeLoginQrUrl('http://jkbox.local/remote')).toBe('http://jkbox.local/remote?youtubeLogin=1');
+    expect(buildYoutubeLoginQrUrl('http://192.168.1.50/remote?pin=1234')).toBe(
+      'http://192.168.1.50/remote?pin=1234&youtubeLogin=1',
+    );
+    expect(takeYoutubeLoginParamFromUrl('http://jkbox.local/remote?youtubeLogin=1')).toBe(true);
+    expect(takeYoutubeLoginParamFromUrl('http://jkbox.local/remote')).toBe(false);
+
+    const modalHtml = renderToStaticMarkup(
+      <YoutubeRemoteLoginModal open onClose={() => {}} onCompleted={() => {}} onToast={() => {}} />,
+    );
+    expect(modalHtml).toContain('Entrar no YouTube pelo celular');
+    expect(modalHtml).toContain('Modo senha');
+    expect(modalHtml).toContain('Enter ↵');
+    expect(modalHtml).toContain('Já concluí, validar agora');
   });
 });

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -17,6 +18,18 @@ export interface PoTokenStatus {
 export interface KioskLoginStatus extends KioskYoutubeSessionInfo {
   loginOpen: boolean;
   supported: boolean;
+  /** True when `/remote` can mirror and control the TV Chromium login interactively via local CDP (#125). */
+  remoteInteractive?: boolean;
+}
+
+export interface YoutubeLoginStateEvent {
+  active: boolean;
+  connected: boolean;
+  account: string | null;
+}
+
+export interface MediaHealthEvents {
+  login_state: [event: YoutubeLoginStateEvent];
 }
 
 export interface MediaStatus {
@@ -56,6 +69,8 @@ export interface MediaHealthOptions {
   runKioskBrowser?: KioskBrowserRunner;
   /** Timeout (ms) when pinging the local PO token server. */
   potTimeoutMs?: number;
+  /** Localhost-only CDP port passed to `jkbox-kiosk-browser.sh` for interactive `/remote` login (#125). */
+  cdpPort?: number;
 }
 
 /**
@@ -88,7 +103,7 @@ const BOT_CHECK_WITH_LOGIN_MESSAGE =
   'O YouTube continuou bloqueando mesmo com a conta conectada na TV. Tente sair e entrar novamente com outra conta secundária.';
 
 /** Tracks yt-dlp health (version, PO token provider, TV kiosk login, cookies.txt, YouTube reachability). */
-export class MediaHealthService {
+export class MediaHealthService extends EventEmitter<MediaHealthEvents> {
   private lastCheck: MediaStatus['youtube'] = null;
   private inflight: Promise<MediaStatus['youtube']> | null = null;
   private loginOpen = false;
@@ -98,6 +113,7 @@ export class MediaHealthService {
   private readonly fetchFn: typeof fetch;
   private readonly runKioskBrowser: KioskBrowserRunner | null;
   private readonly potTimeoutMs: number;
+  readonly cdpPort: number;
 
   constructor(
     private readonly media: MediaProvider,
@@ -106,12 +122,32 @@ export class MediaHealthService {
     private readonly now: () => number = Date.now,
     options: MediaHealthOptions = {},
   ) {
+    super();
     this.potProviderUrl = options.potProviderUrl?.trim().replace(/\/+$/, '') || null;
     this.kioskProfileDir = options.kioskProfileDir?.trim() || null;
     this.kioskBrowserHelper = options.kioskBrowserHelper?.trim() || null;
     this.fetchFn = options.fetchFn ?? fetch;
     this.runKioskBrowser = options.runKioskBrowser ?? null;
     this.potTimeoutMs = options.potTimeoutMs ?? 1500;
+    this.cdpPort = options.cdpPort ?? 9223;
+  }
+
+  private emitLoginState(): void {
+    const info = this.kioskLoginInfo();
+    this.emit('login_state', {
+      active: info.loginOpen,
+      connected: info.connected,
+      account: info.account,
+    });
+  }
+
+  getLoginState(): YoutubeLoginStateEvent {
+    const info = this.kioskLoginInfo();
+    return {
+      active: info.loginOpen,
+      connected: info.connected,
+      account: info.account,
+    };
   }
 
   private cookiesInfo(): MediaStatus['cookies'] {
@@ -155,10 +191,12 @@ export class MediaHealthService {
 
   private kioskLoginInfo(): KioskLoginStatus {
     const session = inspectKioskYoutubeSession(this.kioskProfileDir);
+    const helperSupported = this.isKioskHelperSupported();
     return {
       ...session,
       loginOpen: this.loginOpen,
-      supported: this.isKioskHelperSupported() || Boolean(this.kioskProfileDir),
+      supported: helperSupported || Boolean(this.kioskProfileDir),
+      remoteInteractive: helperSupported,
     };
   }
 
@@ -238,11 +276,33 @@ export class MediaHealthService {
     }
   }
 
-  /** Opens YouTube/Google login in the Kiosk Chromium on the TV so the Host can sign in with a remote/keyboard/mouse. */
-  async startTvLogin(): Promise<MediaStatus> {
-    await this.invokeKioskHelper(['--youtube-login']);
+  /** Opens YouTube/Google login in the Kiosk Chromium on the TV (or mirrored via CDP in `/remote`, #125). */
+  async startTvLogin(options: { remote?: boolean } = {}): Promise<MediaStatus> {
+    const args = options.remote
+      ? ['--youtube-login', '--remote-login', '--cdp-port', String(this.cdpPort)]
+      : ['--youtube-login'];
+    await this.invokeKioskHelper(args);
     this.loginOpen = true;
-    this.log('[yt-dlp] janela de login do YouTube aberta na TV');
+    this.emitLoginState();
+    this.log(
+      options.remote
+        ? '[yt-dlp] sessão interativa de login do YouTube iniciada (CDP local para /remote)'
+        : '[yt-dlp] janela de login do YouTube aberta na TV',
+    );
+    return this.status();
+  }
+
+  /** Cancels an active TV/remote login window without running the yt-dlp probe (#125). */
+  async cancelTvLogin(): Promise<MediaStatus> {
+    if (this.isKioskHelperSupported()) {
+      try {
+        await this.invokeKioskHelper(['--youtube-close']);
+      } catch (err) {
+        this.log(`[yt-dlp] aviso ao cancelar janela de login na TV: ${(err as Error).message}`);
+      }
+    }
+    this.loginOpen = false;
+    this.emitLoginState();
     return this.status();
   }
 
@@ -256,8 +316,11 @@ export class MediaHealthService {
       }
     }
     this.loginOpen = false;
+    this.emitLoginState();
     this.log('[yt-dlp] login do YouTube pela TV concluído; validando sessão');
-    return this.check();
+    const next = await this.check();
+    this.emitLoginState();
+    return next;
   }
 
   /** Logs out of YouTube on the Kiosk TV by clearing the Chromium profile's Cookies SQLite files. */
@@ -280,6 +343,7 @@ export class MediaHealthService {
     }
     this.loginOpen = false;
     this.lastCheck = null;
+    this.emitLoginState();
     this.log('[yt-dlp] sessão do YouTube na TV encerrada pelo Host');
     return this.status();
   }

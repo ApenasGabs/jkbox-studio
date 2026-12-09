@@ -33,6 +33,10 @@ import { SmartShuffleToggle } from '../components/SmartShuffleToggle';
 import { SourceBadge } from '../components/SourceBadge';
 import { useToast } from '../components/Toast';
 import { TrackMetadataModal } from '../components/TrackMetadataModal';
+import {
+  takeYoutubeLoginParamFromUrl,
+  YoutubeRemoteLoginModal,
+} from '../components/YoutubeRemoteLoginModal';
 import { api, ApiError, getClientId, getHostPin, getName, type SearchSource, setHostPin, setName } from '../lib/api';
 import {
   buildDiscoveryContext,
@@ -223,6 +227,11 @@ export const Remote = ({
   const [hostVerified, setHostVerified] = useState(initialHostVerified);
   const [hostPinOpen, setHostPinOpen] = useState(false);
   const [hostPanelOpen, setHostPanelOpen] = useState(initialHostPanelOpen);
+  const [youtubeLoginModalOpen, setYoutubeLoginModalOpen] = useState(false);
+  const [pendingYoutubeLogin, setPendingYoutubeLogin] = useState(() =>
+    embedded ? false : takeYoutubeLoginParamFromUrl(locationHref),
+  );
+  const [mediaReloadKey, setMediaReloadKey] = useState(0);
   const [hostPanelTab, setHostPanelTab] = useState<RemoteHostTab>('player');
   const [smartShuffleBusy, setSmartShuffleBusy] = useState(false);
   const [spotifyVolume, setSpotifyVolume] = useState(80);
@@ -406,6 +415,16 @@ export const Remote = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [embedded]);
+
+  useEffect(() => {
+    if (!pendingYoutubeLogin || !config || embedded) return;
+    if (canEditMetadata) {
+      setPendingYoutubeLogin(false);
+      setYoutubeLoginModalOpen(true);
+    } else if (config.hostPinRequired && !hostPinOpen) {
+      setHostPinOpen(true);
+    }
+  }, [pendingYoutubeLogin, config, embedded, canEditMetadata, hostPinOpen]);
 
   useEffect(() => {
     const timer = setTimeout(() => setCatalogFilter(detectPlaylistLink(query) ? '' : query), 250);
@@ -715,6 +734,10 @@ export const Remote = ({
       setHostVerified(true);
       setHostPinOpen(false);
       setPinInput('');
+      if (pendingYoutubeLogin) {
+        setPendingYoutubeLogin(false);
+        setYoutubeLoginModalOpen(true);
+      }
       toast.show('Modo Controlador Principal ativado');
     } catch (err) {
       setHostPin(previous);
@@ -1515,7 +1538,7 @@ export const Remote = ({
           onImportPlaylist={importPlaylistByUrl}
           onRefreshPlaylists={() => loadHostPlaylists()}
           playlists={hostPlaylists}
-          reloadKey={catalogReloadKey}
+          reloadKey={catalogReloadKey + mediaReloadKey}
           mdns={mdns}
           onMdnsUpdated={(nextMdns) => {
             setMdns(nextMdns);
@@ -1559,9 +1582,28 @@ export const Remote = ({
             setHostPanelOpen(false);
             setPlaylistPickerTrack(playlistTrackFromTrack(current.track));
           }}
+          onOpenYoutubeRemoteLogin={() => {
+            setYoutubeLoginModalOpen(true);
+          }}
           onClose={() => setHostPanelOpen(false)}
         />
       )}
+      <YoutubeRemoteLoginModal
+        open={youtubeLoginModalOpen}
+        onClose={() => setYoutubeLoginModalOpen(false)}
+        onCompleted={(next) => {
+          setMediaReloadKey((k) => k + 1);
+          toast.show(
+            next.youtube?.status === 'ok'
+              ? 'YouTube conectado e liberado ✓'
+              : next.kioskLogin?.connected
+                ? 'Conta conectada, mas o YouTube ainda respondeu com restrição'
+                : 'Login do YouTube finalizado',
+            next.youtube?.status !== 'ok',
+          );
+        }}
+        onToast={toast.show}
+      />
       <TrackMetadataModal
         track={editingTrack}
         categorySuggestions={categorySuggestions}

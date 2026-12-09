@@ -73,6 +73,7 @@ export interface RemoteHostPanelProps {
   onDiscoverVibe: () => void;
   onEditCurrentTrack?: () => void;
   onAddCurrentToPlaylist: () => void;
+  onOpenYoutubeRemoteLogin?: () => void;
   onClose: () => void;
   /** Element to restore focus to when the panel closes. */
   returnFocusTo?: HTMLElement | null;
@@ -113,6 +114,7 @@ export function RemoteHostPanel({
   onDiscoverVibe,
   onEditCurrentTrack,
   onAddCurrentToPlaylist,
+  onOpenYoutubeRemoteLogin,
   onClose,
   returnFocusTo,
   initialTab = 'player',
@@ -413,7 +415,11 @@ export function RemoteHostPanel({
                 onToggleMode={handleToggleQrMode}
               />
               <HostPinPanel remoteUrl={accessTargets.qrUrl} onToast={onToast} onChanged={onConfigChanged} />
-              <YoutubeMediaPanel onToast={onToast} reloadKey={reloadKey} />
+              <YoutubeMediaPanel
+                onToast={onToast}
+                reloadKey={reloadKey}
+                onOpenRemoteLogin={onOpenYoutubeRemoteLogin}
+              />
               <MdnsHostnamePanel mdns={liveMdns} onUpdated={onMdnsUpdated} onToast={onToast} />
               <section className="glass flex flex-col gap-2 p-4" aria-label="Status do servidor Host">
                 <h3 className="font-semibold">Servidor Host</h3>

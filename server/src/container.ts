@@ -7,6 +7,7 @@ import { DownloadManager } from './services/downloads.js';
 import { Jukebox } from './services/jukebox.js';
 import { LyricsService } from './services/lyrics.js';
 import { MediaHealthService } from './services/mediaHealth.js';
+import { YoutubeRemoteLoginService } from './services/youtubeRemoteLogin.js';
 import { PlaylistRepository } from './services/playlists.js';
 import { QueueService } from './services/queue.js';
 import { SpotifyService, type FetchFn } from './services/spotify.js';
@@ -82,6 +83,12 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
     kioskBrowserHelper: config.kioskBrowserHelper,
     fetchFn: overrides.fetchFn,
     runKioskBrowser: overrides.runKioskBrowser,
+    cdpPort: config.youtubeLoginCdpPort,
+  });
+  jukebox.youtubeRemoteLogin = new YoutubeRemoteLoginService(jukebox.mediaHealth, {
+    cdpPort: config.youtubeLoginCdpPort,
+    fetchFn: overrides.fetchFn,
+    log: overrides.log ?? console.log,
   });
   jukebox.lyricsPrefetchEnabled = config.lyricsPrefetch;
   jukebox.discovery = new DiscoveryService(

@@ -11,6 +11,7 @@ import { MdnsHostnamePanel } from '../components/MdnsHostnamePanel';
 import { PwaInstallPanel } from '../components/PwaInstallPanel';
 import { SystemUpdatePanel } from '../components/SystemUpdatePanel';
 import { YoutubeMediaPanel } from '../components/YoutubeMediaPanel';
+import { buildYoutubeLoginQrUrl } from '../components/YoutubeRemoteLoginModal';
 import { PlaylistManagerPanel } from '../components/PlaylistManagerPanel';
 import { QrAccessCard } from '../components/QrAccessCard';
 import { QueueList } from '../components/QueueList';
@@ -186,6 +187,7 @@ export function Kiosk() {
     network,
     reactions,
     notice,
+    youtubeLogin,
     connected,
     send,
     subscribeInput,
@@ -2505,6 +2507,42 @@ export function Kiosk() {
           });
         }}
       />
+
+      {youtubeLogin?.active && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="kiosk-youtube-qr-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-6"
+        >
+          <div className="glass flex w-full max-w-lg flex-col items-center gap-4 rounded-3xl border border-white/15 bg-panel/95 p-6 text-center shadow-lg">
+            <h2 id="kiosk-youtube-qr-title" className="text-2xl font-bold text-white">
+              Entrar no YouTube pelo celular
+            </h2>
+            <p className="max-w-md text-sm text-zinc-300">
+              Escaneie o QR Code com o celular do Host para digitar e-mail, senha e 2FA pelo{' '}
+              <code className="font-mono text-accent-2">/remote</code>. Esta tela fecha sozinha assim que o login terminar.
+            </p>
+            <div className="rounded-2xl bg-white p-4 shadow-lg">
+              <QRCodeSVG value={buildYoutubeLoginQrUrl(accessTargets.qrUrl)} size={210} />
+            </div>
+            <p className="max-w-full font-mono text-xs text-accent-2 [overflow-wrap:anywhere]">
+              {buildYoutubeLoginQrUrl(accessTargets.qrUrl)}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                void api.cancelYoutubeTvLogin().catch((err) => {
+                  toast.show(err instanceof Error ? err.message : 'Falha ao cancelar login do YouTube', true);
+                });
+              }}
+              className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/20"
+            >
+              Cancelar login
+            </button>
+          </div>
+        </div>
+      )}
 
       {!unlocked && (
         <button

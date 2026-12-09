@@ -412,6 +412,12 @@ export interface KioskInputEvent {
   source?: string;
 }
 
+export interface YoutubeLoginStateEvent {
+  active: boolean;
+  connected: boolean;
+  account: string | null;
+}
+
 export type ServerMessage =
   | {
       type: 'state';
@@ -435,7 +441,8 @@ export type ServerMessage =
   | { type: 'input'; command: KioskCommand; phase?: KioskInputPhase; source?: string }
   | { type: 'mdns'; mdns: MdnsStatus }
   | { type: 'network'; network: NetworkInfo }
-  | { type: 'kiosk_control'; control: KioskControl };
+  | { type: 'kiosk_control'; control: KioskControl }
+  | { type: 'youtube_login'; youtubeLogin: YoutubeLoginStateEvent };
 
 export type HostPinSource = 'env' | 'auto' | 'none';
 
@@ -472,6 +479,7 @@ export interface KioskLoginStatus {
   updatedAt: number | null;
   loginOpen: boolean;
   supported: boolean;
+  remoteInteractive?: boolean;
 }
 
 /** `GET /api/system/media` — yt-dlp/YouTube diagnostics for the Host (#92, #105). */
