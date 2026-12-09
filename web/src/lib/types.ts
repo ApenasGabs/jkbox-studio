@@ -113,10 +113,24 @@ export interface PlaylistSummary {
   containsTrack?: boolean;
 }
 
-/** Outcome of `POST /api/playlists/:id/review-covers` and `/api/library/review-covers` (#85). */
+export type CoverReviewScope = 'library' | 'playlist' | 'category' | 'artist' | 'album' | 'tracks';
+
+export interface CoverReviewRequest {
+  scope: CoverReviewScope;
+  playlistId?: string;
+  category?: string;
+  subgenre?: string | null;
+  artist?: string;
+  album?: string;
+  trackIds?: string[];
+  force?: boolean;
+}
+
+/** Outcome of `POST /api/covers/review`, `/api/playlists/:id/review-covers` and `/api/library/review-covers` (#85, #124). */
 export interface CoverReviewResult {
   checked: number;
   updated: number;
+  downloaded?: number;
   unchanged: number;
   failed: number;
 }

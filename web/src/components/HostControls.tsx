@@ -11,7 +11,10 @@ import {
 import type {
   AppConfig,
   AutoDjMode,
+  CatalogAlbum,
+  CatalogArtist,
   CatalogCategory,
+  CoverReviewRequest,
   KioskControl,
   PlaybackOutput,
   PlaylistSummary,
@@ -496,12 +499,98 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
     }).finally(() => setPrefetchingLyrics(false));
   };
   const [reviewingCovers, setReviewingCovers] = useState(false);
+  const [coverScope, setCoverScope] = useState<'library' | 'playlist' | 'category' | 'artist' | 'album'>('library');
+  const [coverForce, setCoverForce] = useState(false);
+  const [coverTarget, setCoverTarget] = useState('');
+  const [coverPlaylists, setCoverPlaylists] = useState<PlaylistSummary[]>([]);
+  const [coverCategories, setCoverCategories] = useState<CatalogCategory[]>([]);
+  const [coverArtists, setCoverArtists] = useState<CatalogArtist[]>([]);
+  const [coverAlbums, setCoverAlbums] = useState<CatalogAlbum[]>([]);
+  const [loadingScopeOptions, setLoadingScopeOptions] = useState(false);
+
+  useEffect(() => {
+    if (coverScope === 'library') {
+      setCoverTarget('');
+      return;
+    }
+    let cancelled = false;
+    setLoadingScopeOptions(true);
+    setCoverTarget('');
+    const load = async () => {
+      try {
+        if (coverScope === 'playlist') {
+          const { playlists } = await api.playlists();
+          if (!cancelled) {
+            setCoverPlaylists(playlists);
+            if (playlists[0]) setCoverTarget(playlists[0].id);
+          }
+        } else if (coverScope === 'category') {
+          const { categories } = await api.catalogCategories();
+          if (!cancelled) {
+            setCoverCategories(categories);
+            if (categories[0]) setCoverTarget(categories[0].name);
+          }
+        } else if (coverScope === 'artist') {
+          const { artists } = await api.catalogArtists();
+          if (!cancelled) {
+            setCoverArtists(artists);
+            if (artists[0]) setCoverTarget(artists[0].name);
+          }
+        } else if (coverScope === 'album') {
+          const { albums } = await api.catalogAlbums();
+          if (!cancelled) {
+            setCoverAlbums(albums);
+            if (albums[0]) setCoverTarget(`${albums[0].name}|||${albums[0].artist}`);
+          }
+        }
+      } catch {
+        // Ignore transient fetch errors; Host can switch scope to retry.
+      } finally {
+        if (!cancelled) setLoadingScopeOptions(false);
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [coverScope]);
+
   const reviewCovers = () => {
+    let payload: CoverReviewRequest;
+    let label = 'no acervo';
+    if (coverScope === 'library') {
+      payload = { scope: 'library', force: coverForce };
+    } else if (coverScope === 'playlist') {
+      const selected = coverPlaylists.find((p) => p.id === coverTarget);
+      if (!selected) return;
+      payload = { scope: 'playlist', playlistId: selected.id, force: coverForce };
+      label = `em "${selected.name}"`;
+    } else if (coverScope === 'category') {
+      if (!coverTarget) return;
+      payload = { scope: 'category', category: coverTarget, force: coverForce };
+      label = `na categoria "${coverTarget}"`;
+    } else if (coverScope === 'artist') {
+      if (!coverTarget) return;
+      payload = { scope: 'artist', artist: coverTarget, force: coverForce };
+      label = `de "${coverTarget}"`;
+    } else {
+      const [albumName, albumArtist] = coverTarget.split('|||');
+      if (!albumName) return;
+      payload = { scope: 'album', album: albumName, artist: albumArtist || undefined, force: coverForce };
+      label = `no álbum "${albumName}"`;
+    }
+
     setReviewingCovers(true);
-    void run(api.reviewLibraryCovers, (result) => {
-      if (result.updated > 0) onCatalogChanged();
-      return coverReviewMessage(result, 'no acervo');
-    }).finally(() => setReviewingCovers(false));
+    void run(
+      () =>
+        coverScope === 'library' && !coverForce
+          ? api.reviewLibraryCovers()
+          : api.reviewCovers(payload),
+      (result) => {
+        if (result.updated > 0 || (result.downloaded ?? 0) > 0) onCatalogChanged();
+        return coverReviewMessage(result, label);
+      },
+    ).finally(() => setReviewingCovers(false));
   };
   return (
     <section className="glass flex flex-col gap-2 p-4">
@@ -562,16 +651,103 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
         <MicIcon className="h-4 w-4" />
         <span>{prefetchingLyrics ? 'Baixando letras…' : 'Baixar letras faltantes do acervo'}</span>
       </button>
-      <button
-        type="button"
-        disabled={reviewingCovers}
-        onClick={reviewCovers}
-        title="Troca capas ausentes ou copiadas de playlists pela capa oficial de cada música, inclusive faixas fora de playlists"
-        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
-      >
-        <ImageIcon className="h-4 w-4" />
-        <span>{reviewingCovers ? 'Revisando capas…' : 'Revisar capas do acervo'}</span>
-      </button>
+      <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+          <ImageIcon className="h-4 w-4 text-accent-2" />
+          <span>Revisar e baixar capas oficiais (offline)</span>
+        </span>
+        <p className="text-xs text-zinc-400">
+          Troca capas de playlist ou YouTube pela capa oficial do álbum no Spotify e salva localmente no disco.
+        </p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <select
+            aria-label="Escopo da revisão de capas"
+            value={coverScope}
+            onChange={(e) => {
+              const next = e.target.value as 'library' | 'playlist' | 'category' | 'artist' | 'album';
+              setCoverScope(next);
+              if (next !== 'library') setCoverForce(true);
+            }}
+            className="min-h-11 rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm text-zinc-100"
+          >
+            <option value="library">Todo o acervo</option>
+            <option value="playlist">Playlist específica</option>
+            <option value="category">Categoria específica</option>
+            <option value="artist">Artista específico</option>
+            <option value="album">Álbum específico</option>
+          </select>
+          {coverScope !== 'library' && (
+            <select
+              aria-label="Alvo da revisão de capas"
+              value={coverTarget}
+              disabled={loadingScopeOptions}
+              onChange={(e) => setCoverTarget(e.target.value)}
+              className="min-h-11 rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm text-zinc-100 disabled:opacity-50"
+            >
+              {loadingScopeOptions ? (
+                <option value="">Carregando…</option>
+              ) : coverScope === 'playlist' ? (
+                coverPlaylists.length > 0 ? (
+                  coverPlaylists.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.trackCount})
+                    </option>
+                  ))
+                ) : (
+                  <option value="">Nenhuma playlist</option>
+                )
+              ) : coverScope === 'category' ? (
+                coverCategories.length > 0 ? (
+                  coverCategories.map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name} ({c.trackCount})
+                    </option>
+                  ))
+                ) : (
+                  <option value="">Nenhuma categoria</option>
+                )
+              ) : coverScope === 'artist' ? (
+                coverArtists.length > 0 ? (
+                  coverArtists.map((a) => (
+                    <option key={a.name} value={a.name}>
+                      {a.name} ({a.trackCount})
+                    </option>
+                  ))
+                ) : (
+                  <option value="">Nenhum artista</option>
+                )
+              ) : coverAlbums.length > 0 ? (
+                coverAlbums.map((alb) => (
+                  <option key={`${alb.name}|||${alb.artist}`} value={`${alb.name}|||${alb.artist}`}>
+                    {alb.name} — {alb.artist}
+                  </option>
+                ))
+              ) : (
+                <option value="">Nenhum álbum</option>
+              )}
+            </select>
+          )}
+        </div>
+        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-zinc-300">
+          <input
+            type="checkbox"
+            checked={coverForce}
+            onChange={(e) => setCoverForce(e.target.checked)}
+            className="h-4 w-4 rounded border-white/20 accent-accent"
+          />
+          <span>Forçar busca e download de capas novas em todas as músicas do conjunto</span>
+        </label>
+        <button
+          type="button"
+          disabled={reviewingCovers || (coverScope !== 'library' && (!coverTarget || loadingScopeOptions))}
+          onClick={reviewCovers}
+          title="Busca a capa oficial do álbum de cada música no conjunto escolhido e baixa localmente no disco"
+          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/10 px-3 py-2 text-sm font-semibold text-zinc-100 transition hover:bg-white/20 disabled:opacity-50"
+        >
+          <ImageIcon className="h-4 w-4" />
+          <span>{reviewingCovers ? 'Revisando e baixando capas…' : 'Revisar e baixar capas'}</span>
+        </button>
+      </div>
       {onDiscoverQueueVibe && (
         <button
           type="button"

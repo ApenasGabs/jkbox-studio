@@ -425,9 +425,58 @@ export const createApp = ({
     }
   });
 
-  api.post('/library/review-covers', requireHost, async (_req, res, next) => {
+  api.get('/covers/:filename', (req, res) => {
+    const filePath = jukebox.coverCache?.resolveFilePath(str(req.params.filename));
+    if (!filePath) return void res.status(404).json({ error: 'Capa não encontrada' });
+    res.setHeader('Content-Type', jukebox.coverCache!.contentTypeFor(filePath));
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(filePath);
+  });
+
+  api.post('/covers/review', requireHost, async (req, res, next) => {
     try {
-      res.json(await jukebox.reviewLibraryCovers());
+      const body = req.body ?? {};
+      const scope = body.scope;
+      if (
+        scope !== 'library' &&
+        scope !== 'playlist' &&
+        scope !== 'category' &&
+        scope !== 'artist' &&
+        scope !== 'album' &&
+        scope !== 'tracks'
+      ) {
+        return void res.status(400).json({ error: 'scope deve ser library, playlist, category, artist, album ou tracks' });
+      }
+      if (body.force !== undefined && typeof body.force !== 'boolean') {
+        return void res.status(400).json({ error: 'force deve ser booleano' });
+      }
+      if (body.trackIds !== undefined && !Array.isArray(body.trackIds)) {
+        return void res.status(400).json({ error: 'trackIds deve ser uma lista de IDs' });
+      }
+      res.json(
+        await jukebox.reviewCovers({
+          scope,
+          playlistId: typeof body.playlistId === 'string' ? body.playlistId : undefined,
+          category: typeof body.category === 'string' ? body.category : undefined,
+          subgenre: typeof body.subgenre === 'string' ? body.subgenre : body.subgenre === null ? null : undefined,
+          artist: typeof body.artist === 'string' ? body.artist : undefined,
+          album: typeof body.album === 'string' ? body.album : undefined,
+          trackIds: Array.isArray(body.trackIds) ? body.trackIds : undefined,
+          force: body.force === true,
+        }),
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.post('/library/review-covers', requireHost, async (req, res, next) => {
+    try {
+      const rawForce = req.body?.force;
+      if (rawForce !== undefined && typeof rawForce !== 'boolean') {
+        return void res.status(400).json({ error: 'force deve ser booleano' });
+      }
+      res.json(await jukebox.reviewLibraryCovers({ force: rawForce === true }));
     } catch (err) {
       next(err);
     }
@@ -692,7 +741,16 @@ export const createApp = ({
 
   api.post('/playlists/:id/review-covers', requireHost, async (req, res, next) => {
     try {
-      res.json(await jukebox.reviewPlaylistCovers(str(req.params.id).trim()));
+      const rawForce = req.body?.force;
+      if (rawForce !== undefined && typeof rawForce !== 'boolean') {
+        return void res.status(400).json({ error: 'force deve ser booleano' });
+      }
+      res.json(
+        await jukebox.reviewPlaylistCovers(
+          str(req.params.id).trim(),
+          rawForce !== undefined ? { force: rawForce } : undefined,
+        ),
+      );
     } catch (err) {
       next(err);
     }
