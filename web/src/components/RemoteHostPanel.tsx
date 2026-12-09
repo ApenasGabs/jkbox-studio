@@ -26,7 +26,7 @@ import {
   toggleActivePlayback,
 } from './HostControls';
 import { HostPinPanel } from './HostPinPanel';
-import { CloseIcon, EditIcon, LibraryIcon, SkipIcon, SlidersIcon, SpeakerIcon, SparkleIcon } from './Icons';
+import { CloseIcon, EditIcon, EyeIcon, LibraryIcon, SkipIcon, SlidersIcon, SpeakerIcon, SparkleIcon } from './Icons';
 import { KioskRemoteControls } from './KioskRemoteControls';
 import { MdnsHostnamePanel } from './MdnsHostnamePanel';
 import { DownloadQueuePanel } from './DownloadQueuePanel';
@@ -276,9 +276,10 @@ export function RemoteHostPanel({
                   {playbackOutput.type === 'spotify_follow' ? (
                     <p
                       data-testid="host-panel-follow-readonly"
-                      className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
+                      className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
                     >
-                      👁️ Modo Espelho ativo — controle a reprodução diretamente no app do Spotify.
+                      <EyeIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span>Modo Espelho ativo — controle a reprodução diretamente no app do Spotify.</span>
                     </p>
                   ) : (
                     <div className="flex flex-wrap items-center gap-2">

@@ -153,7 +153,11 @@ function errorDetail(err: unknown): string {
   return err instanceof YtdlpError ? `${err.kind}: ${err.detail}` : errorMessage(err);
 }
 
-function normalizePlaybackOutput(raw: unknown, spotifyConnected: boolean): PlaybackOutput {
+function normalizePlaybackOutput(
+  raw: unknown,
+  spotifyConnected: boolean,
+  spotifyReadAuthorized = true,
+): PlaybackOutput {
   if (!spotifyConnected || !raw || typeof raw !== 'object') return { type: 'local' };
   const candidate = raw as { type?: unknown; deviceId?: unknown; deviceName?: unknown };
   if (candidate.type === 'spotify' && typeof candidate.deviceId === 'string' && candidate.deviceId.trim()) {
@@ -166,7 +170,7 @@ function normalizePlaybackOutput(raw: unknown, spotifyConnected: boolean): Playb
           : 'Spotify Connect',
     };
   }
-  if (candidate.type === 'spotify_follow') {
+  if (candidate.type === 'spotify_follow' && spotifyReadAuthorized) {
     return {
       type: 'spotify_follow',
       deviceName:
@@ -262,7 +266,11 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       this.settings?.set('autoDjMode', 'vibe');
       this.settings?.set('autoDjPlaylistId', null);
     }
-    this._playbackOutput = normalizePlaybackOutput(this.settings?.get<unknown>('playback_output'), spotify.connected);
+    this._playbackOutput = normalizePlaybackOutput(
+      this.settings?.get<unknown>('playback_output'),
+      spotify.connected,
+      spotify.playbackReadAuthorized,
+    );
     this._kioskSettings = normalizeKioskSettings(this.settings?.get<unknown>('kiosk_settings'));
     queue.setPlayablePredicate((track) => this.isTrackPlayable(track));
     downloads.on('ready', (track) => {
@@ -275,7 +283,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         }
       } else if (this.isFollowTrackedId(track.id)) {
         const isCurrent = track.id === this.followNowPlayingTrackId;
-        this.downloads.prioritizeVideo(track.id, isCurrent ? 'urgent' : 'high', { front: isCurrent });
+        const isImmediateNext = track.id === this.followUpNextTrackIds[0];
+        this.downloads.prioritizeVideo(track.id, isCurrent || isImmediateNext ? 'urgent' : 'high', { front: isCurrent });
         this.emit('follow', this.spotifyFollowState);
       }
       void this.classifyTrackInBackground(track.id);
@@ -356,15 +365,25 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       const t = this.tracks.get(id);
       if (t) upNext.push(t);
     }
+    const nowMs = Date.now();
+    const elapsedSec =
+      !this.followPaused && this.followUpdatedAt > 0
+        ? Math.min(15, Math.max(0, (nowMs - this.followUpdatedAt) / 1000))
+        : 0;
+    const rawProjectedSec = this.followPositionSec + elapsedSec;
+    const projectedPositionSec =
+      currentTrack?.durationSec && currentTrack.durationSec > 0
+        ? Math.min(currentTrack.durationSec, rawProjectedSec)
+        : rawProjectedSec;
     return {
       active: true,
       deviceName: this.followDeviceName ?? this._playbackOutput.deviceName,
       nowPlaying: currentTrack
         ? {
             track: currentTrack,
-            positionSec: this.followPositionSec,
+            positionSec: projectedPositionSec,
             paused: this.followPaused,
-            updatedAt: this.followUpdatedAt,
+            updatedAt: nowMs,
           }
         : null,
       upNext,
@@ -419,7 +438,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       () => this.applyPlaybackOutput(deviceId),
       () => this.applyPlaybackOutput(deviceId),
     );
-    this.outputSwitchChain = run.catch(() => {});
+    this.outputSwitchChain = run.catch(() => undefined);
     return run;
   }
 
@@ -428,7 +447,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       () => this.applySpotifyFollowMode(),
       () => this.applySpotifyFollowMode(),
     );
-    this.outputSwitchChain = run.catch(() => {});
+    this.outputSwitchChain = run.catch(() => undefined);
     return run;
   }
 
@@ -551,7 +570,10 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       });
     }
     if (wasFollow) {
-      this.queue.advanceIfIdle();
+      const advanced = this.queue.advanceIfIdle();
+      if (!advanced && this._autoDjEnabled && this.queue.isIdleWithoutPlayable()) {
+        this.maybeEnqueueAutoDj();
+      }
     }
     const current = this.queue.state().nowPlaying;
     if (current) {
@@ -586,29 +608,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     }
 
     const gen = ++this.outputGen;
-    const devices = await this.spotify.getDevices();
-    if (gen !== this.outputGen || !this.spotify.connected) {
-      return this._playbackOutput;
-    }
-
-    const device = devices.find((d) => d.id === deviceId);
-    if (!device) {
-      throw new SpotifyError('Dispositivo Spotify Connect não encontrado ou indisponível', 404, 'NO_ACTIVE_DEVICE');
-    }
-
-    if (prev.type === 'spotify' && prev.deviceId === device.id) {
-      if (prev.deviceName !== device.name) {
-        this.commitSpotifyOutput(device);
-      }
-      return this._playbackOutput;
-    }
-
-    const nowPlaying = this.queue.state().nowPlaying;
-    const shouldPlay = Boolean(nowPlaying && !nowPlaying.paused);
     const seq = ++this.spotifyPlaySeq;
-    this.stopSpotifyPolling();
-    this.stopSpotifyFollowPolling();
-
     const restorePrevPollingIfNeeded = () => {
       if (this._playbackOutput.type === 'spotify_follow') {
         this.scheduleSpotifyFollowPoll(this.spotifyPollIntervalMs);
@@ -626,6 +626,28 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     };
 
     try {
+      const devices = await this.spotify.getDevices();
+      if (gen !== this.outputGen || !this.spotify.connected) {
+        return this._playbackOutput;
+      }
+
+      const device = devices.find((d) => d.id === deviceId);
+      if (!device) {
+        throw new SpotifyError('Dispositivo Spotify Connect não encontrado ou indisponível', 404, 'NO_ACTIVE_DEVICE');
+      }
+
+      if (prev.type === 'spotify' && prev.deviceId === device.id) {
+        if (prev.deviceName !== device.name) {
+          this.commitSpotifyOutput(device);
+        }
+        return this._playbackOutput;
+      }
+
+      const nowPlaying = this.queue.state().nowPlaying;
+      const shouldPlay = Boolean(nowPlaying && !nowPlaying.paused);
+      this.stopSpotifyPolling();
+      this.stopSpotifyFollowPolling();
+
       if (prev.type === 'spotify' && shouldPlay && nowPlaying && this.activeSpotifyQueueId === nowPlaying.item.id) {
         await this.spotify.transferPlayback(device.id, true);
         if (seq !== this.spotifyPlaySeq || gen !== this.outputGen || this._playbackOutput.type !== 'spotify') {
@@ -1068,6 +1090,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       if (gen !== this.outputGen || this._playbackOutput.type !== 'spotify_follow') {
         return false;
       }
+      const prevUpNextSet = new Set(this.followUpNextTrackIds);
       const nextIds: string[] = [];
       const seenUris = new Set<string>([currentUri]);
       for (const candidate of queueState?.queue ?? []) {
@@ -1077,7 +1100,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         seenUris.add(candidateUri);
         const track = this.upsertSpotifyFollowTrack(candidate, candidateUri);
         nextIds.push(track.id);
-        this.prepareSpotifyFollowTrack(track, false, nextIds.length - 1);
+        const alreadyTracked = prevUpNextSet.has(track.id);
+        if (!alreadyTracked && track.status !== 'error') {
+          this.prepareSpotifyFollowTrack(track, false, nextIds.length - 1);
+        } else if (alreadyTracked && nextIds.length === 1 && this.tracks.isCached(track) && !this.tracks.isVideoCached(track)) {
+          this.downloads.prioritizeVideo(track.id, 'urgent');
+        }
       }
       const changed =
         nextIds.length !== this.followUpNextTrackIds.length ||
@@ -1342,8 +1370,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
    * Replenishes Smart Shuffle recommendations in background when enabled and an active session exists.
    * Guarded against concurrent invocations (`smartShuffleInFlight`) and error retry storms.
    */
+  private isSpotifyFollowMode(): boolean {
+    return this._playbackOutput.type === 'spotify_follow';
+  }
+
   maybeReplenishSmartShuffle(): Promise<Track[]> {
-    if (!this._smartShuffleEnabled) return Promise.resolve([]);
+    if (!this._smartShuffleEnabled || this.isSpotifyFollowMode()) return Promise.resolve([]);
     if (this.smartShuffleInFlight) {
       this.smartShuffleNeedsRecheck = true;
       return this.smartShuffleInFlight;
@@ -1353,10 +1385,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       const addedAll: Track[] = [];
       do {
         this.smartShuffleNeedsRecheck = false;
+        if (this.isSpotifyFollowMode()) break;
         const batch = await this.replenishSmartShuffleOnce();
         addedAll.push(...batch);
       } while (
         this._smartShuffleEnabled &&
+        !this.isSpotifyFollowMode() &&
         this.smartShuffleNeedsRecheck &&
         Date.now() >= this.smartShuffleCooldownUntil
       );
@@ -2223,6 +2257,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
    * Smart Shuffle picks further down the queue keep their `low` prefetch level.
    */
   promoteActiveQueueDownloads(): number {
+    if (this._playbackOutput.type === 'spotify_follow') return 0;
     const state = this.queue.state();
     let promoted = 0;
     const lift = (trackId: string) => {

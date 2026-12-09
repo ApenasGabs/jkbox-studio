@@ -173,7 +173,8 @@ describe('Spotify Follow (passive companion mode)', () => {
     });
     expect(followRes.body.spotifyFollow.active).toBe(true);
     expect(followRes.body.spotifyFollow.nowPlaying.track.title).toBe('Around The World');
-    expect(followRes.body.spotifyFollow.nowPlaying.positionSec).toBe(42);
+    expect(followRes.body.spotifyFollow.nowPlaying.positionSec).toBeGreaterThanOrEqual(42);
+    expect(followRes.body.spotifyFollow.nowPlaying.positionSec).toBeLessThan(45);
     expect(followRes.body.spotifyFollow.nowPlaying.paused).toBe(false);
     expect(followRes.body.spotifyFollow.upNext.map((t: { title: string }) => t.title)).toEqual([
       'Aerodynamic',
@@ -203,6 +204,7 @@ describe('Spotify Follow (passive companion mode)', () => {
     await request(app).post('/api/spotify/player/pause').expect(409);
     await request(app).post('/api/spotify/player/resume').expect(409);
     await request(app).post('/api/spotify/player/volume').send({ volume: 50 }).expect(409);
+    await request(app).post('/api/player/skip').expect(409);
 
     // Switching back to local must NOT send pausePlayback to Spotify
     await request(app).post('/api/spotify/device').send({ deviceId: null }).expect(200);
@@ -396,5 +398,76 @@ describe('Spotify Follow (passive companion mode)', () => {
     wss.close();
     server.close();
     rebooted.stop();
+  });
+
+  it('blocks Smart Shuffle / queue promotion, avoids retrying failed lookahead tracks, projects elapsed time, and survives failed device switches', async () => {
+    const tNow = spTrack('sp-reg-now', 'Face to Face');
+    const tBad = spTrack('sp-reg-bad', 'Broken Song');
+    const fake = fakeSpotifyFollowApi({
+      playback: {
+        is_playing: true,
+        progress_ms: 30_000,
+        device: {
+          id: 'spk-1',
+          name: 'Caixa Sala',
+          type: 'Speaker',
+          is_active: true,
+          is_restricted: false,
+          volume_percent: 60,
+        },
+        item: tNow,
+      },
+      queue: [tBad],
+    });
+
+    const { config, media, jukebox } = setup(SPOTIFY_ENV, fake.fetchFn);
+    jukebox.setSpotifyFollowPollIntervals(60_000, 60_000, 0);
+    const app = createApp({ config, jukebox });
+    await connectSpotify(app);
+
+    // Enable Smart Shuffle before entering follow mode
+    jukebox.setSmartShuffleEnabled(true);
+    await request(app).post('/api/spotify/follow').expect(200);
+    await jukebox.downloads.idle();
+
+    // Smart Shuffle and queue promotion must be blocked while in follow mode
+    expect(await jukebox.maybeReplenishSmartShuffle()).toEqual([]);
+    expect(jukebox.promoteActiveQueueDownloads()).toBe(0);
+
+    // Mark the lookahead track as failed and poll again (queueRefreshMs = 0 forces queue refresh)
+    const badTrack = jukebox.tracks.findBySource('spotify', 'sp-reg-bad')!;
+    expect(badTrack).toBeTruthy();
+    jukebox.tracks.update(badTrack.id, { status: 'error', filePath: null, error: 'unavailable' });
+    const downloadsBefore = media.downloads.length;
+    await jukebox.pollSpotifyFollow();
+    await jukebox.downloads.idle();
+    expect(media.downloads.length).toBe(downloadsBefore);
+    expect(jukebox.tracks.get(badTrack.id)?.status).toBe('error');
+
+    // Elapsed position projection advances smoothly while playing
+    await new Promise((r) => setTimeout(r, 60));
+    expect((jukebox.spotifyFollowState.nowPlaying?.positionSec ?? 0) > 30).toBe(true);
+
+    // Failed attempt to switch to an offline Connect device must preserve spotify_follow
+    await request(app).post('/api/spotify/device').send({ deviceId: 'missing-device' }).expect(404);
+    expect(jukebox.playbackOutput.type).toBe('spotify_follow');
+    // Subsequent follow poll still works cleanly
+    fake.setPlayback({
+      is_playing: true,
+      progress_ms: 45_000,
+      device: {
+        id: 'spk-1',
+        name: 'Caixa Sala',
+        type: 'Speaker',
+        is_active: true,
+        is_restricted: false,
+        volume_percent: 60,
+      },
+      item: tNow,
+    });
+    await jukebox.pollSpotifyFollow();
+    expect((jukebox.spotifyFollowState.nowPlaying?.positionSec ?? 0) >= 45).toBe(true);
+
+    jukebox.stop();
   });
 });

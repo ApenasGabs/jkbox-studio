@@ -1,6 +1,7 @@
 import type { DownloadInfo } from '../lib/useJukebox';
 import type { SpotifyFollowState, Track } from '../lib/types';
 import { Cover } from './Cover';
+import { DownloadIcon, EyeIcon, MusicNoteIcon, VideoIcon } from './Icons';
 
 interface SpotifyFollowSidebarProps {
   follow: SpotifyFollowState;
@@ -9,31 +10,43 @@ interface SpotifyFollowSidebarProps {
   onOpenSettings: () => void;
 }
 
-function trackVideoStatus(track: Track, download?: DownloadInfo): { label: string; tone: string } {
+type StatusKind = 'ready' | 'downloading' | 'fallback';
+
+function trackVideoStatus(track: Track, download?: DownloadInfo): { kind: StatusKind; label: string; tone: string } {
   if (track.videoPath) {
     return {
-      label: '🎬 Vídeo pronto',
+      kind: 'ready',
+      label: 'Vídeo pronto',
       tone: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200',
     };
   }
   const status = download?.status ?? track.status;
   if (status === 'error') {
     return {
-      label: '🎵 Capa + Letra',
+      kind: 'fallback',
+      label: 'Capa + Letra',
       tone: 'border-white/10 bg-white/5 text-zinc-400',
     };
   }
   const pct = typeof download?.progress === 'number' ? Math.round(download.progress * 100) : Math.round(track.progress * 100);
   if (status === 'downloading' && pct > 0 && pct < 100) {
     return {
-      label: `⬇️ Baixando ${pct}%`,
+      kind: 'downloading',
+      label: `Baixando ${pct}%`,
       tone: 'border-amber-400/35 bg-amber-500/15 text-amber-200',
     };
   }
   return {
-    label: '⬇️ Preparando vídeo…',
+    kind: 'downloading',
+    label: 'Preparando vídeo…',
     tone: 'border-amber-400/30 bg-amber-500/10 text-amber-200',
   };
+}
+
+function StatusIcon({ kind }: { kind: StatusKind }) {
+  if (kind === 'ready') return <VideoIcon className="h-3 w-3" />;
+  if (kind === 'fallback') return <MusicNoteIcon className="h-3 w-3" />;
+  return <DownloadIcon className="h-3 w-3" />;
 }
 
 /**
@@ -55,7 +68,7 @@ export function SpotifyFollowSidebar({
       <div className="glass flex flex-col gap-2.5 border-emerald-400/30 bg-emerald-500/10 p-4">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
-            <span aria-hidden="true">👁️</span>
+            <EyeIcon className="h-3.5 w-3.5" />
             <span>Acompanhando Spotify</span>
           </span>
           <button
@@ -77,8 +90,11 @@ export function SpotifyFollowSidebar({
               <p className="truncate text-xs font-semibold text-white">{currentTrack.title}</p>
               <p className="truncate text-[11px] text-zinc-400">{currentTrack.artist || '—'}</p>
             </div>
-            <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${currentBadge.tone}`}>
-              {currentBadge.label}
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${currentBadge.tone}`}
+            >
+              <StatusIcon kind={currentBadge.kind} />
+              <span>{currentBadge.label}</span>
             </span>
           </div>
         )}
@@ -116,9 +132,10 @@ export function SpotifyFollowSidebar({
                     <p className="truncate text-sm font-semibold text-white">{track.title}</p>
                     <p className="truncate text-xs text-zinc-400">{track.artist || '—'}</p>
                     <span
-                      className={`mt-1 inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.tone}`}
+                      className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.tone}`}
                     >
-                      {badge.label}
+                      <StatusIcon kind={badge.kind} />
+                      <span>{badge.label}</span>
                     </span>
                   </div>
                 </li>

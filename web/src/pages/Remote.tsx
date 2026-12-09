@@ -8,6 +8,7 @@ import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/H
 import {
   CloseIcon,
   DownloadIcon,
+  EyeIcon,
   EditIcon,
   HistoryIcon,
   LibraryIcon,
@@ -268,7 +269,14 @@ export const Remote = ({
     };
   }, [isSpotifyFollow, activeSpotifyFollow]);
   const current = isSpotifyFollow ? followCurrentEntry : state.nowPlaying?.item;
-  const activePosition = isSpotifyFollow ? followPosition : position;
+  const activePosition = isSpotifyFollow
+    ? wsSpotifyFollow
+      ? followPosition
+      : {
+          positionSec: activeSpotifyFollow?.nowPlaying?.positionSec ?? 0,
+          paused: activeSpotifyFollow?.nowPlaying?.paused ?? true,
+        }
+    : position;
   const duration = current?.track.durationSec ?? 0;
   const livePositionSec = useInterpolatedTime(activePosition, Boolean(current), connected, current?.track.durationSec);
   const queueRemainingSec = current ? (duration > 0 ? Math.max(0, duration - livePositionSec) : null) : 0;
@@ -337,7 +345,7 @@ export const Remote = ({
   }, [canEditMetadata]);
   usePwaAccessSync({ hasHostAccess: canEditMetadata, embedded });
   const spotifyBadge = formatSpotifyOutputBadge(playbackOutput);
-  const cardToggleLabel = formatPlaybackToggleLabel(playbackOutput, position.paused);
+  const cardToggleLabel = formatPlaybackToggleLabel(playbackOutput, activePosition.paused);
   const runCardPlayback = async (action: () => Promise<unknown>) => {
     if (cardPlaybackBusy) return;
     setCardPlaybackBusy(true);
@@ -878,8 +886,11 @@ export const Remote = ({
                     </p>
                   )}
                   {playbackOutput.type === 'spotify_follow' && (
-                    <p className="mt-0.5 truncate text-[11px] font-medium text-emerald-300">
-                      👁️ {playbackOutput.deviceName ? `Acompanhando · ${playbackOutput.deviceName}` : 'Acompanhando Spotify'}
+                    <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-emerald-300">
+                      <EyeIcon className="h-3 w-3 shrink-0" />
+                      <span className="truncate">
+                        {playbackOutput.deviceName ? `Acompanhando · ${playbackOutput.deviceName}` : 'Acompanhando Spotify'}
+                      </span>
                     </p>
                   )}
                   <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
@@ -1479,7 +1490,7 @@ export const Remote = ({
         <RemoteHostPanel
           config={config}
           playbackOutput={playbackOutput}
-          paused={position.paused}
+          paused={activePosition.paused}
           currentTitle={current?.track.title ?? null}
           spotifyVolume={spotifyVolume}
           onSpotifyVolumeChange={setSpotifyVolume}

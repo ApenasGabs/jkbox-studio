@@ -6,7 +6,7 @@ import {
 } from '../lib/spotifyConnect';
 import type { AppConfig, PlaybackOutput, SpotifyDevice } from '../lib/types';
 import { useSpotifyVolumeControl } from '../lib/useSpotifyVolume';
-import { MonitorIcon, RefreshIcon, SpeakerIcon, VolumeDownIcon, VolumeUpIcon } from './Icons';
+import { EyeIcon, MonitorIcon, RefreshIcon, SpeakerIcon, VolumeDownIcon, VolumeUpIcon } from './Icons';
 
 interface SpotifyConnectSelectorProps {
   config: AppConfig | null;
@@ -236,9 +236,7 @@ export function SpotifyConnectSelector({
             } disabled:opacity-50`}
           >
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center text-base" aria-hidden="true">
-                👁️
-              </span>
+              <EyeIcon className="h-5 w-5 text-emerald-300" />
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">Acompanhar Spotify (Espelho)</p>
                 <p className="text-[11px] text-zinc-400">

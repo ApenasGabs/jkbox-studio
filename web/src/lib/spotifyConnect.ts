@@ -47,7 +47,7 @@ export function formatSpotifyOutputBadge(output: PlaybackOutput): string | null 
     return `🔊 ${output.deviceName} · Spotify Connect`;
   }
   if (output.type === 'spotify_follow') {
-    return output.deviceName ? `👁️ Acompanhando Spotify · ${output.deviceName}` : '👁️ Acompanhando Spotify';
+    return output.deviceName ? `Acompanhando Spotify · ${output.deviceName}` : 'Acompanhando Spotify';
   }
   return null;
 }
@@ -58,7 +58,7 @@ export function formatSpotifyVideoSyncBadge(output: PlaybackOutput): string | nu
     return `🔊 ${output.deviceName} · Vídeo sincronizado`;
   }
   if (output.type === 'spotify_follow') {
-    return output.deviceName ? `👁️ ${output.deviceName} · Vídeo sincronizado` : '👁️ Spotify · Vídeo sincronizado';
+    return output.deviceName ? `${output.deviceName} · Vídeo sincronizado` : 'Spotify · Vídeo sincronizado';
   }
   return null;
 }

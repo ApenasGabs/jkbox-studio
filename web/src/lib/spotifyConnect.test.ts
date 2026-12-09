@@ -28,20 +28,20 @@ describe('spotifyConnect helpers', () => {
     ).toBe('🔊 Sala · Spotify Connect');
     expect(
       formatSpotifyOutputBadge({ type: 'spotify_follow', deviceName: 'Echo da Sala' }),
-    ).toBe('👁️ Acompanhando Spotify · Echo da Sala');
+    ).toBe('Acompanhando Spotify · Echo da Sala');
     expect(
       formatSpotifyOutputBadge({ type: 'spotify_follow', deviceName: null }),
-    ).toBe('👁️ Acompanhando Spotify');
+    ).toBe('Acompanhando Spotify');
     expect(formatSpotifyVideoSyncBadge({ type: 'local' })).toBeNull();
     expect(
       formatSpotifyVideoSyncBadge({ type: 'spotify', deviceId: 'dev-2', deviceName: 'Home Theater 2' }),
     ).toBe('🔊 Home Theater 2 · Vídeo sincronizado');
     expect(
       formatSpotifyVideoSyncBadge({ type: 'spotify_follow', deviceName: 'Echo da Sala' }),
-    ).toBe('👁️ Echo da Sala · Vídeo sincronizado');
+    ).toBe('Echo da Sala · Vídeo sincronizado');
     expect(
       formatSpotifyVideoSyncBadge({ type: 'spotify_follow', deviceName: null }),
-    ).toBe('👁️ Spotify · Vídeo sincronizado');
+    ).toBe('Spotify · Vídeo sincronizado');
   });
 
   it('describes Spotify Connect API errors clearly', () => {

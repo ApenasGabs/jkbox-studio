@@ -62,7 +62,7 @@ describe('Spotify Follow UI helpers and components', () => {
     const kioskSpy = vi.fn().mockResolvedValue(undefined);
     const followOutput: PlaybackOutput = { type: 'spotify_follow', deviceName: 'Echo da Sala' };
 
-    expect(formatPlaybackToggleLabel(followOutput, false)).toBe('👁️ Acompanhar Spotify · Echo da Sala (somente leitura)');
+    expect(formatPlaybackToggleLabel(followOutput, false)).toBe('Acompanhar Spotify · Echo da Sala (somente leitura)');
     await toggleActivePlayback(followOutput, false, kioskSpy);
     await toggleActivePlayback(followOutput, true, kioskSpy);
 
@@ -147,11 +147,11 @@ describe('Spotify Follow UI helpers and components', () => {
 
     expect(html).toContain('iPhone do Gabs');
     expect(html).toContain('Around The World');
-    expect(html).toContain('⬇️ Baixando 45%');
+    expect(html).toContain('Baixando 45%');
     expect(html).toContain('Aerodynamic');
-    expect(html).toContain('🎬 Vídeo pronto');
+    expect(html).toContain('Vídeo pronto');
     expect(html).toContain('Digital Love');
-    expect(html).toContain('⬇️ Preparando vídeo…');
+    expect(html).toContain('Preparando vídeo…');
     expect(html).toContain('2 faixas');
   });
 });

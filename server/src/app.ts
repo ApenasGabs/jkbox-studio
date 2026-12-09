@@ -811,6 +811,11 @@ export const createApp = ({
   });
 
   api.post('/player/skip', requireHost, (_req, res) => {
+    if (jukebox.playbackOutput.type === 'spotify_follow') {
+      return void res.status(409).json({
+        error: 'Modo Acompanhar Spotify ativo (somente leitura). Controle a reprodução pelo app do Spotify.',
+      });
+    }
     queue.skip();
     res.json(queue.state());
   });

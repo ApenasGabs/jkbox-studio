@@ -35,7 +35,7 @@ export function formatPlaybackOutputLabel(playbackOutput: PlaybackOutput): strin
 export function formatPlaybackToggleLabel(playbackOutput: PlaybackOutput, paused: boolean): string {
   const outputLabel = formatPlaybackOutputLabel(playbackOutput);
   if (playbackOutput.type === 'spotify_follow') {
-    return `👁️ ${outputLabel} (somente leitura)`;
+    return `${outputLabel} (somente leitura)`;
   }
   return paused ? `▶ Tocar (${outputLabel})` : `❚❚ Pausar (${outputLabel})`;
 }
