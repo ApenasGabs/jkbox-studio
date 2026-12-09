@@ -7,6 +7,7 @@ import {
   createOfflineGestureRecognizer,
   hasWorkingWebGL2,
   isWebGLError,
+  openWebcamStream,
   type VisionModuleApi,
 } from './useWebcamKioskInput';
 
@@ -341,5 +342,158 @@ describe('useWebcamKioskInput — WebGL2 pre-check & CPU ImageData fallback', ()
     scheduled.pop()!();
     expect(onRecover).toHaveBeenCalledTimes(1);
     expect(isWebGLError(new TypeError("Cannot read properties of undefined (reading 'activeTexture')"))).toBe(true);
+  });
+
+  it('passes relaxed MediaPipe detection/classifier thresholds when longRange is enabled', async () => {
+    stubCanvasDocument({ webgl2: null });
+
+    const fakeCpuRecognizer = { recognizeForVideo: vi.fn(), close: vi.fn() } as unknown as GestureRecognizer;
+    const forVisionTasks = vi.fn(async () => ({ id: 'long-range-vision' }));
+    const createFromOptions = vi.fn(async () => fakeCpuRecognizer);
+    const visionModule: VisionModuleApi = {
+      FilesetResolver: { forVisionTasks },
+      GestureRecognizer: { createFromOptions },
+    };
+
+    const created = await createOfflineGestureRecognizer({
+      longRange: true,
+      loadVisionModule: async () => visionModule,
+    });
+
+    expect(created.delegate).toBe('CPU');
+    expect(createFromOptions).toHaveBeenCalledWith(
+      { id: 'long-range-vision' },
+      expect.objectContaining({
+        minHandDetectionConfidence: 0.35,
+        minHandPresenceConfidence: 0.35,
+        minTrackingConfidence: 0.35,
+        cannedGesturesClassifierOptions: { scoreThreshold: 0.45 },
+      }),
+    );
+  });
+
+  it('applies centered 1.6x native ROI crop (800x450 -> 640x360) in longRange mode on both GPU and CPU', () => {
+    const { drawImage, getImageData } = stubCanvasDocument({ webgl2: null });
+
+    const gpuRecognize = vi.fn((_input: unknown, _ts: number) => emptyResult());
+    const cpuRecognize = vi.fn((_input: unknown, _ts: number) => emptyResult());
+    let activeRecognizer: GestureRecognizer | null = {
+      recognizeForVideo: gpuRecognize,
+      close: vi.fn(),
+    } as unknown as GestureRecognizer;
+    let activeDelegate: 'GPU' | 'CPU' | null = 'GPU';
+    let engineState = createInitialGestureEngineState();
+
+    const video = {
+      readyState: 4,
+      currentTime: 1.0,
+      videoWidth: 1280,
+      videoHeight: 720,
+    } as unknown as HTMLVideoElement;
+
+    const runner = createGestureFrameRunner({
+      getVideo: () => video,
+      getHudCanvas: () => null,
+      getRecognizer: () => activeRecognizer,
+      setRecognizer: (next) => {
+        activeRecognizer = next;
+      },
+      getDelegate: () => activeDelegate,
+      setDelegate: (next) => {
+        activeDelegate = next;
+      },
+      getEngineState: () => engineState,
+      setEngineState: (next) => {
+        engineState = next;
+      },
+      getSettings: () => ({
+        ...DEFAULT_GESTURE_SETTINGS,
+        enabled: true,
+        resolution: '720p',
+        longRange: true,
+        minHandScale: 0.06,
+      }),
+      getContextMode: () => 'stage',
+      onOutput: vi.fn(),
+      onFps: vi.fn(),
+      onFatalError: vi.fn(),
+      recreateCpuRecognizer: async () => ({ recognizer: activeRecognizer!, delegate: 'CPU' }),
+      scheduleNext: vi.fn(),
+      isCancelled: () => false,
+      now: () => 3000,
+    });
+
+    // GPU tick crops centered 800x450 from 1280x720 into 640x360 canvas (no getImageData overhead)
+    runner.tick();
+    expect(drawImage).toHaveBeenCalledWith(video, 240, 135, 800, 450, 0, 0, 640, 360);
+    expect(getImageData).not.toHaveBeenCalled();
+    expect(gpuRecognize).toHaveBeenCalledTimes(1);
+    const gpuInput = gpuRecognize.mock.calls[0]?.[0] as unknown as { width: number; height: number };
+    expect(gpuInput).toMatchObject({ width: 640, height: 360 });
+
+    // CPU tick crops the same centered ROI and extracts ImageData(640x360)
+    activeDelegate = 'CPU';
+    activeRecognizer = {
+      recognizeForVideo: cpuRecognize,
+      close: vi.fn(),
+    } as unknown as GestureRecognizer;
+    (video as unknown as { currentTime: number }).currentTime = 1.5;
+
+    runner.tick();
+    expect(getImageData).toHaveBeenCalledWith(0, 0, 640, 360);
+    expect(cpuRecognize).toHaveBeenCalledTimes(1);
+    const cpuInput = cpuRecognize.mock.calls[0]?.[0] as unknown as ImageData;
+    expect(cpuInput).toMatchObject({ width: 640, height: 360 });
+  });
+
+  it('preserves longRange thresholds when GPU initialization fails and falls back to CPU', async () => {
+    stubCanvasDocument({
+      webgl2: { activeTexture: vi.fn(), isContextLost: () => false },
+    });
+
+    const fakeCpuRecognizer = { recognizeForVideo: vi.fn(), close: vi.fn() } as unknown as GestureRecognizer;
+    const forVisionTasks = vi.fn(async () => ({ id: 'vision' }));
+    const createFromOptions = vi
+      .fn<VisionModuleApi['GestureRecognizer']['createFromOptions']>()
+      .mockRejectedValueOnce(new Error('WebGL context error'))
+      .mockResolvedValueOnce(fakeCpuRecognizer);
+
+    const created = await createOfflineGestureRecognizer({
+      longRange: true,
+      loadVisionModule: async () => ({
+        FilesetResolver: { forVisionTasks },
+        GestureRecognizer: { createFromOptions },
+      }),
+    });
+
+    expect(created.delegate).toBe('CPU');
+    expect(createFromOptions).toHaveBeenCalledTimes(2);
+    expect(createFromOptions.mock.calls[1]?.[1]).toMatchObject({
+      baseOptions: { delegate: 'CPU' },
+      minHandDetectionConfidence: 0.35,
+      minHandPresenceConfidence: 0.35,
+      minTrackingConfidence: 0.35,
+      cannedGesturesClassifierOptions: { scoreThreshold: 0.45 },
+    });
+  });
+
+  it('falls back gracefully in openWebcamStream when 720p constraints throw OverconstrainedError', async () => {
+    const fakeStream = { getTracks: () => [] } as unknown as MediaStream;
+    const overconstrained = new Error('Overconstrained');
+    overconstrained.name = 'OverconstrainedError';
+    const getUserMedia = vi
+      .fn<MediaDevices['getUserMedia']>()
+      .mockRejectedValueOnce(overconstrained)
+      .mockResolvedValueOnce(fakeStream);
+
+    const stream = await openWebcamStream({ getUserMedia }, { width: 1280, height: 720 });
+    expect(stream).toBe(fakeStream);
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(getUserMedia.mock.calls[0]?.[0]).toMatchObject({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+    });
+    expect(getUserMedia.mock.calls[1]?.[0]).toMatchObject({
+      video: { width: { ideal: 640 }, height: { ideal: 480 } },
+    });
   });
 });

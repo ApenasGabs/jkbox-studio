@@ -6,6 +6,7 @@ import { createApp } from '../src/app.js';
 import {
   DEFAULT_KIOSK_SETTINGS,
   mergeKioskSettings,
+  normalizeKioskSettings,
   parseKioskSettingsPatch,
 } from '../src/lib/kioskSettings.js';
 import { attachRealtime } from '../src/realtime.js';
@@ -19,6 +20,8 @@ describe('kioskSettings — parser, persistência, autorização Host e WebSocke
     expect(parseKioskSettingsPatch({ qrAddressMode: 'wan' }).ok).toBe(false);
     expect(parseKioskSettingsPatch({ gesture: { dwellMs: 9999 } }).ok).toBe(false);
     expect(parseKioskSettingsPatch({ gesture: { minHandScale: 0.9 } }).ok).toBe(false);
+    expect(parseKioskSettingsPatch({ gesture: { minHandScale: 0.02 } }).ok).toBe(false);
+    expect(parseKioskSettingsPatch({ gesture: { longRange: 'yes' } }).ok).toBe(false);
 
     const parsed = parseKioskSettingsPatch({
       defaultStageView: 'video-lyrics',
@@ -39,8 +42,30 @@ describe('kioskSettings — parser, persistência, autorização Host e WebSocke
         hudMode: 'compact',
         dwellMs: 420,
         minHandScale: 0.22,
+        longRange: false,
       });
     }
+
+    const longRangeParsed = parseKioskSettingsPatch({
+      gesture: { enabled: true, resolution: '720p', minHandScale: 0.06, longRange: true },
+    });
+    expect(longRangeParsed.ok).toBe(true);
+    if (longRangeParsed.ok) {
+      const merged = mergeKioskSettings(DEFAULT_KIOSK_SETTINGS, longRangeParsed.patch);
+      expect(merged.gesture).toEqual({
+        enabled: true,
+        resolution: '720p',
+        hudMode: 'skeleton',
+        dwellMs: 360,
+        minHandScale: 0.06,
+        longRange: true,
+      });
+    }
+
+    // Legacy persisted SQLite payloads without longRange default safely to false
+    const legacy = normalizeKioskSettings({ gesture: { enabled: true, resolution: '480p' } });
+    expect(legacy.gesture.longRange).toBe(false);
+    expect(legacy.gesture.resolution).toBe('480p');
   });
 
   it('protege PATCH /api/kiosk/settings com PIN do Host e persiste alterações no /api/config', async () => {

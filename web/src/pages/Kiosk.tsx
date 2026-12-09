@@ -1341,6 +1341,7 @@ export function Kiosk() {
           hudMode: saved.hudMode,
           dwellMs: saved.dwellMs,
           minHandScale: saved.minHandScale,
+          longRange: saved.longRange,
         },
       });
     },
@@ -2123,6 +2124,7 @@ export function Kiosk() {
       <GestureHudOverlay
         enabled={gestureSettings.enabled}
         hudMode={gestureSettings.hudMode}
+        longRange={gestureSettings.longRange}
         context={gestureContext}
         status={gestureWebcam.status}
         error={gestureWebcam.error}
