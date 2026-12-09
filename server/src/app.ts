@@ -127,6 +127,7 @@ export const createApp = ({
       smartShuffle: jukebox.smartShuffleState,
       smartShuffleEnabled: jukebox.smartShuffleEnabled,
       playbackOutput: jukebox.playbackOutput,
+      spotifyFollow: jukebox.spotifyFollowState,
       kioskSettings: jukebox.kioskSettings,
       spotify: spotify.status(),
       mdns: mdns?.status() ?? null,
@@ -383,7 +384,11 @@ export const createApp = ({
   });
 
   api.get('/state', (_req, res) => {
-    res.json({ ...queue.state(), playbackOutput: jukebox.playbackOutput });
+    res.json({
+      ...queue.state(),
+      playbackOutput: jukebox.playbackOutput,
+      spotifyFollow: jukebox.spotifyFollowState,
+    });
   });
 
   api.get('/search', async (req, res, next) => {
@@ -969,6 +974,15 @@ export const createApp = ({
       }
       const playbackOutput = await jukebox.setPlaybackOutput(deviceId);
       res.json({ playbackOutput });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.post('/spotify/follow', requireSpotify, requireHost, async (_req, res, next) => {
+    try {
+      const playbackOutput = await jukebox.setSpotifyFollowMode();
+      res.json({ playbackOutput, spotifyFollow: jukebox.spotifyFollowState });
     } catch (err) {
       next(err);
     }

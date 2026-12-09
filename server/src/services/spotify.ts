@@ -3,12 +3,13 @@ import type { Config } from '../config.js';
 import type { Settings } from '../db.js';
 import { artistsMatch, normalizeArtistForMatch } from '../lib/artistMatch.js';
 import { SPOTIFY_ID_RE } from '../lib/validate.js';
-import type { SearchResult, SpotifyDevice, SpotifyPlaybackState } from '../types.js';
+import type { SearchResult, SpotifyDevice, SpotifyPlaybackState, SpotifyQueueState } from '../types.js';
 import type { ExtractedPlaylist } from './ytdlp.js';
 
 const ACCOUNTS = 'https://accounts.spotify.com';
 const API = 'https://api.spotify.com/v1';
-const PLAYBACK_SCOPES = ['user-read-playback-state', 'user-modify-playback-state'] as const;
+const PLAYBACK_READ_SCOPE = 'user-read-playback-state';
+const PLAYBACK_SCOPES = [PLAYBACK_READ_SCOPE, 'user-modify-playback-state'] as const;
 const SCOPES = [
   'playlist-read-private',
   'playlist-read-collaborative',
@@ -130,6 +131,12 @@ function hasPlaybackScopes(tokens: UserTokens | null): boolean {
   return PLAYBACK_SCOPES.every((scope) => granted.has(scope));
 }
 
+function hasPlaybackReadScope(tokens: UserTokens | null): boolean {
+  if (!tokens?.scope) return false;
+  const granted = new Set(tokens.scope.split(/\s+/).filter(Boolean));
+  return granted.has(PLAYBACK_READ_SCOPE);
+}
+
 export function spotifyTrackToResult(track: SpotifyTrack): SearchResult {
   const images = track.album?.images ?? [];
   const durationSec =
@@ -174,6 +181,10 @@ export class SpotifyService {
     return this.configured && hasPlaybackScopes(this.settings.get<UserTokens>('spotify_tokens'));
   }
 
+  get playbackReadAuthorized(): boolean {
+    return this.configured && hasPlaybackReadScope(this.settings.get<UserTokens>('spotify_tokens'));
+  }
+
   get playlistId(): string | null {
     return this.settings.get<string>('spotify_playlist_id');
   }
@@ -184,6 +195,7 @@ export class SpotifyService {
       configured: this.configured,
       connected: this.connected,
       playbackAuthorized: this.playbackAuthorized,
+      playbackReadAuthorized: this.playbackReadAuthorized,
       playlistId,
       playlistUrl: playlistId ? `https://open.spotify.com/playlist/${playlistId}` : null,
       redirectUri: this.configured ? this.config.redirectUri : null,
@@ -604,6 +616,26 @@ export class SpotifyService {
           : null,
       track: mappedTrack,
     };
+  }
+
+  async getPlaybackQueue(): Promise<SpotifyQueueState | null> {
+    this.requireConfigured();
+    const data = await this.api<
+      { currently_playing?: SpotifyTrack | null; queue?: (SpotifyTrack | null)[] } | undefined
+    >('/me/player/queue', {}, 'user');
+    if (!data) return null;
+    const current = data.currently_playing;
+    const currentlyPlaying =
+      current && current.id && current.name && (current.type ?? 'track') === 'track'
+        ? spotifyTrackToResult(current)
+        : null;
+    const queue: SearchResult[] = [];
+    for (const entry of data.queue ?? []) {
+      if (entry && entry.id && entry.name && (entry.type ?? 'track') === 'track') {
+        queue.push(spotifyTrackToResult(entry));
+      }
+    }
+    return { currentlyPlaying, queue };
   }
 
   async transferPlayback(deviceId: string, play = false): Promise<void> {

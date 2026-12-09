@@ -1,0 +1,400 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import request from 'supertest';
+import { describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
+import { createApp } from '../src/app.js';
+import { createJukebox } from '../src/container.js';
+import { attachRealtime } from '../src/realtime.js';
+import { FakeMedia, setup, ytResult } from './helpers.js';
+
+const SPOTIFY_ENV = {
+  SPOTIFY_CLIENT_ID: 'cid',
+  SPOTIFY_CLIENT_SECRET: 'secret',
+  PUBLIC_URL: 'http://192.168.0.10:3000',
+  VIDEO_MODE: 'cache',
+};
+
+const READ_ONLY_SCOPE = 'user-read-playback-state';
+const ALL_SCOPES = [
+  'playlist-read-private',
+  'playlist-read-collaborative',
+  'playlist-modify-public',
+  'playlist-modify-private',
+  'user-read-playback-state',
+  'user-modify-playback-state',
+].join(' ');
+
+const spTrack = (id: string, name: string, duration_ms = 200_000, artist = 'Daft Punk') => ({
+  id,
+  uri: `spotify:track:${id}`,
+  name,
+  duration_ms,
+  artists: [{ name: artist }],
+  album: { name: 'Discovery', images: [{ url: `https://img.example/${id}.jpg`, width: 640 }] },
+  type: 'track',
+});
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+interface FakePlayback {
+  is_playing: boolean;
+  progress_ms: number;
+  device?: {
+    id: string;
+    name: string;
+    type: string;
+    is_active: boolean;
+    is_restricted: boolean;
+    volume_percent: number | null;
+  };
+  item?: ReturnType<typeof spTrack> | null;
+}
+
+function fakeSpotifyFollowApi(
+  options: { tokenScope?: string; playback?: FakePlayback | null; queue?: ReturnType<typeof spTrack>[] } = {},
+) {
+  const calls: { method: string; url: string; body?: string }[] = [];
+  let playback: FakePlayback | null = options.playback ?? null;
+  let queue: ReturnType<typeof spTrack>[] = options.queue ?? [];
+
+  const fetchFn = vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = String(input);
+    const method = (init.method ?? 'GET').toUpperCase();
+    calls.push({ method, url, body: init.body as string | undefined });
+
+    if (url.endsWith('/api/token')) {
+      const params = new URLSearchParams(init.body as string);
+      if (params.get('grant_type') === 'client_credentials') {
+        return json({ access_token: 'app-token', expires_in: 3600 });
+      }
+      return json({
+        access_token: 'user-token',
+        refresh_token: 'refresh-token',
+        expires_in: 3600,
+        scope: options.tokenScope ?? ALL_SCOPES,
+      });
+    }
+    if (url.endsWith('/v1/me/player/queue') && method === 'GET') {
+      return json({ currently_playing: playback?.item ?? null, queue });
+    }
+    if (url.endsWith('/v1/me/player') && method === 'GET') {
+      if (!playback) return new Response(null, { status: 204 });
+      return json(playback);
+    }
+    if (url.endsWith('/v1/me/player/devices') && method === 'GET') {
+      return json({ devices: playback?.device ? [playback.device] : [] });
+    }
+    if (url.includes('/v1/me/player')) {
+      return new Response(null, { status: 204 });
+    }
+    return json({ error: { message: 'not found' } }, 404);
+  });
+
+  return {
+    fetchFn: fetchFn as unknown as typeof fetch,
+    calls,
+    setPlayback(next: FakePlayback | null) {
+      playback = next;
+    },
+    setQueue(next: ReturnType<typeof spTrack>[]) {
+      queue = next;
+    },
+  };
+}
+
+async function connectSpotify(app: ReturnType<typeof createApp>) {
+  const authRes = await request(app).get('/api/spotify/auth').expect(302);
+  const state = new URL(authRes.headers.location).searchParams.get('state')!;
+  await request(app).get('/api/spotify/callback').query({ code: 'oauth-code', state }).expect(302);
+}
+
+describe('Spotify Follow (passive companion mode)', () => {
+  it('validates connection and user-read-playback-state scope before enabling follow mode', async () => {
+    const fakeNoScope = fakeSpotifyFollowApi({ tokenScope: 'playlist-read-private' });
+    const { config, jukebox } = setup(SPOTIFY_ENV, fakeNoScope.fetchFn);
+    const app = createApp({ config, jukebox });
+
+    // Not connected yet -> 409
+    await request(app).post('/api/spotify/follow').expect(409);
+
+    // Connected without user-read-playback-state -> 403 INSUFFICIENT_SCOPE
+    await connectSpotify(app);
+    const res = await request(app).post('/api/spotify/follow').expect(403);
+    expect(res.body.code).toBe('INSUFFICIENT_SCOPE');
+    expect(jukebox.playbackOutput).toEqual({ type: 'local' });
+
+    jukebox.stop();
+  });
+
+  it('works with read-only scope, issues zero Spotify write commands, and pre-downloads current + next 3 (video + audio)', async () => {
+    const tNow = spTrack('sp-now', 'Around The World');
+    const tNext1 = spTrack('sp-n1', 'Aerodynamic');
+    const tNext2 = spTrack('sp-n2', 'Digital Love');
+    const tNext3 = spTrack('sp-n3', 'Harder Better Faster');
+    const tNext4 = spTrack('sp-n4', 'Crescendolls');
+
+    const fake = fakeSpotifyFollowApi({
+      tokenScope: READ_ONLY_SCOPE,
+      playback: {
+        is_playing: true,
+        progress_ms: 42_000,
+        device: {
+          id: 'phone-1',
+          name: 'iPhone do Gabs',
+          type: 'Smartphone',
+          is_active: true,
+          is_restricted: false,
+          volume_percent: 80,
+        },
+        item: tNow,
+      },
+      // Includes duplicate of current and 4th item beyond lookahead window of 3
+      queue: [tNow, tNext1, tNext2, tNext2, tNext3, tNext4],
+    });
+
+    const { config, jukebox } = setup(SPOTIFY_ENV, fake.fetchFn);
+    jukebox.setSpotifyFollowPollIntervals(60_000, 60_000, 60_000);
+    const app = createApp({ config, jukebox });
+    await connectSpotify(app);
+
+    // Status exposes playbackReadAuthorized even without write scope
+    const statusRes = await request(app).get('/api/spotify/status').expect(200);
+    expect(statusRes.body.playbackReadAuthorized).toBe(true);
+    expect(statusRes.body.playbackAuthorized).toBe(false);
+
+    const followRes = await request(app).post('/api/spotify/follow').expect(200);
+    expect(followRes.body.playbackOutput).toEqual({
+      type: 'spotify_follow',
+      deviceName: 'iPhone do Gabs',
+    });
+    expect(followRes.body.spotifyFollow.active).toBe(true);
+    expect(followRes.body.spotifyFollow.nowPlaying.track.title).toBe('Around The World');
+    expect(followRes.body.spotifyFollow.nowPlaying.positionSec).toBe(42);
+    expect(followRes.body.spotifyFollow.nowPlaying.paused).toBe(false);
+    expect(followRes.body.spotifyFollow.upNext.map((t: { title: string }) => t.title)).toEqual([
+      'Aerodynamic',
+      'Digital Love',
+      'Harder Better Faster',
+    ]);
+
+    // Wait for downloads (audio + video) of current + next 3 to complete
+    await jukebox.downloads.idle();
+
+    const stateRes = await request(app).get('/api/state').expect(200);
+    const currentTrack = stateRes.body.spotifyFollow.nowPlaying.track;
+    expect(currentTrack.status).toBe('ready');
+    expect(currentTrack.filePath && fs.existsSync(currentTrack.filePath)).toBe(true);
+    expect(currentTrack.videoPath && fs.existsSync(currentTrack.videoPath)).toBe(true);
+
+    for (const nextTrack of stateRes.body.spotifyFollow.upNext) {
+      expect(nextTrack.status).toBe('ready');
+      expect(nextTrack.filePath && fs.existsSync(nextTrack.filePath)).toBe(true);
+      expect(nextTrack.videoPath && fs.existsSync(nextTrack.videoPath)).toBe(true);
+    }
+
+    // 4th queue track must NOT have been upserted/downloaded (lookahead cap = 3)
+    expect(jukebox.tracks.findBySource('spotify', 'sp-n4')).toBeNull();
+
+    // Control endpoints must be blocked (409) in follow mode
+    await request(app).post('/api/spotify/player/pause').expect(409);
+    await request(app).post('/api/spotify/player/resume').expect(409);
+    await request(app).post('/api/spotify/player/volume').send({ volume: 50 }).expect(409);
+
+    // Switching back to local must NOT send pausePlayback to Spotify
+    await request(app).post('/api/spotify/device').send({ deviceId: null }).expect(200);
+    expect(jukebox.playbackOutput).toEqual({ type: 'local' });
+
+    // Strictly zero PUT/POST calls to /v1/me/player*
+    const playerWriteCalls = fake.calls.filter((c) => c.url.includes('/v1/me/player') && c.method !== 'GET');
+    expect(playerWriteCalls).toEqual([]);
+
+    jukebox.stop();
+  });
+
+  it('tracks device changes, song transitions, pause/idle, and preserves Jukebox queue + blocks Auto-DJ', async () => {
+    const t1 = spTrack('sp-1', 'One More Time');
+    const t2 = spTrack('sp-2', 'Something About Us');
+    const fake = fakeSpotifyFollowApi({
+      playback: {
+        is_playing: true,
+        progress_ms: 10_000,
+        device: {
+          id: 'echo-1',
+          name: 'Echo da Sala',
+          type: 'Speaker',
+          is_active: true,
+          is_restricted: false,
+          volume_percent: 70,
+        },
+        item: t1,
+      },
+      queue: [t2],
+    });
+
+    const { config, jukebox } = setup(SPOTIFY_ENV, fake.fetchFn);
+    jukebox.setSpotifyFollowPollIntervals(60_000, 60_000, 60_000);
+    const app = createApp({ config, jukebox });
+    await connectSpotify(app);
+
+    // Populate a local Jukebox queue item and enable Auto-DJ
+    jukebox.setAutoDjEnabled(true);
+    jukebox.enqueue({
+      result: ytResult('aaaaaaaaaaa', 'Local Track 1'),
+      requesterId: 'u1',
+      requesterName: 'Gabs',
+      syncSpotify: false,
+    });
+    await jukebox.downloads.idle();
+    jukebox.enqueue({
+      result: ytResult('bbbbbbbbbbb', 'Local Track 2'),
+      requesterId: 'u1',
+      requesterName: 'Gabs',
+      syncSpotify: false,
+    });
+    await jukebox.downloads.idle();
+    const queueBefore = jukebox.queue.state();
+    expect(queueBefore.nowPlaying?.item.track.title).toBe('Local Track 1');
+    expect(queueBefore.queue).toHaveLength(1);
+
+    // Activate follow mode: local queue stays untouched and Auto-DJ never fires
+    await request(app).post('/api/spotify/follow').expect(200);
+    await jukebox.downloads.idle();
+    expect(jukebox.maybeEnqueueAutoDj()).toBeNull();
+    expect(jukebox.queue.state().nowPlaying?.item.track.title).toBe('Local Track 1');
+    expect(jukebox.queue.state().queue).toHaveLength(1);
+
+    // User switches to another device (TV) and next track starts playing
+    fake.setPlayback({
+      is_playing: true,
+      progress_ms: 5_000,
+      device: {
+        id: 'tv-sala',
+        name: 'TV da Sala',
+        type: 'TV',
+        is_active: true,
+        is_restricted: false,
+        volume_percent: 50,
+      },
+      item: t2,
+    });
+    fake.setQueue([]);
+    await jukebox.pollSpotifyFollow();
+    await jukebox.downloads.idle();
+
+    expect(jukebox.playbackOutput).toEqual({ type: 'spotify_follow', deviceName: 'TV da Sala' });
+    expect(jukebox.spotifyFollowState.nowPlaying?.track.title).toBe('Something About Us');
+    expect(jukebox.spotifyFollowState.nowPlaying?.track.videoPath).toBeTruthy();
+
+    // Spotify stops (204 No Content) -> clean idle state, mode remains spotify_follow
+    fake.setPlayback(null);
+    await jukebox.pollSpotifyFollow();
+    expect(jukebox.playbackOutput.type).toBe('spotify_follow');
+    expect(jukebox.spotifyFollowState.active).toBe(true);
+    expect(jukebox.spotifyFollowState.nowPlaying).toBeNull();
+    expect(jukebox.spotifyFollowState.upNext).toEqual([]);
+
+    // Queue still untouched!
+    expect(jukebox.queue.state().nowPlaying?.item.track.title).toBe('Local Track 1');
+    expect(jukebox.queue.state().queue).toHaveLength(1);
+
+    jukebox.stop();
+  });
+
+  it('persists spotify_follow across restart and broadcasts realtime follow updates over WebSocket', async () => {
+    const t1 = spTrack('sp-ws-1', 'Voyager');
+    const t2 = spTrack('sp-ws-2', 'Veridis Quo');
+    const fake = fakeSpotifyFollowApi({
+      playback: {
+        is_playing: true,
+        progress_ms: 15_000,
+        device: {
+          id: 'pc-1',
+          name: 'Notebook',
+          type: 'Computer',
+          is_active: true,
+          is_restricted: false,
+          volume_percent: 90,
+        },
+        item: t1,
+      },
+      queue: [t2],
+    });
+
+    const { config, jukebox } = setup(SPOTIFY_ENV, fake.fetchFn);
+    jukebox.setSpotifyFollowPollIntervals(60_000, 60_000, 60_000);
+    const app = createApp({ config, jukebox });
+    await connectSpotify(app);
+    await request(app).post('/api/spotify/follow').expect(200);
+    await jukebox.downloads.idle();
+    jukebox.stop();
+
+    // Reboot server using the same SQLite DB & music dir
+    const rebooted = createJukebox(config, {
+      media: new FakeMedia(),
+      fetchFn: fake.fetchFn,
+      log: () => {},
+      externalClassifierLookup: true,
+    });
+    rebooted.setSpotifyFollowPollIntervals(60_000, 60_000, 60_000);
+    expect(rebooted.playbackOutput.type).toBe('spotify_follow');
+
+    const server = http.createServer(createApp({ config, jukebox: rebooted }));
+    const wss = attachRealtime(server, rebooted);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+
+    const received: Record<string, unknown>[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    ws.on('message', (data) => {
+      received.push(JSON.parse(String(data)) as Record<string, unknown>);
+    });
+
+    // Trigger startup sync -> polls Spotify passively and emits follow updates
+    rebooted.syncStartupPlayback();
+    await new Promise((r) => setTimeout(r, 150));
+
+    // Same track advances -> emits lightweight spotify_follow_progress
+    fake.setPlayback({
+      is_playing: true,
+      progress_ms: 20_000,
+      device: {
+        id: 'pc-1',
+        name: 'Notebook',
+        type: 'Computer',
+        is_active: true,
+        is_restricted: false,
+        volume_percent: 90,
+      },
+      item: t1,
+    });
+    await rebooted.pollSpotifyFollow();
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(
+      received.some((m) => m.type === 'state' && (m.playbackOutput as { type?: string })?.type === 'spotify_follow'),
+    ).toBe(true);
+    expect(
+      received.some(
+        (m) =>
+          m.type === 'spotify_follow' &&
+          (m.spotifyFollow as { nowPlaying?: { track?: { title?: string } } })?.nowPlaying?.track?.title === 'Voyager',
+      ),
+    ).toBe(true);
+    expect(
+      received.some((m) => m.type === 'spotify_follow_progress' && m.positionSec === 20 && m.paused === false),
+    ).toBe(true);
+
+    ws.close();
+    wss.close();
+    server.close();
+    rebooted.stop();
+  });
+});

@@ -11,6 +11,7 @@ import {
   REACTION_EMOJIS,
   type ReactionEmoji,
   type SmartShuffleState,
+  type SpotifyFollowState,
 } from './types.js';
 
 export const KIOSK_COMMANDS = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'SELECT', 'PLAY', 'BACK', 'MENU', 'SKIP'] as const;
@@ -44,10 +45,13 @@ export type ServerMessage =
       type: 'state';
       state: ReturnType<Jukebox['queue']['state']>;
       playbackOutput: PlaybackOutput;
+      spotifyFollow: SpotifyFollowState;
       autoDj: AutoDjConfig;
       smartShuffle: SmartShuffleState;
       kioskSettings: KioskSettings;
     }
+  | { type: 'spotify_follow'; spotifyFollow: SpotifyFollowState }
+  | { type: 'spotify_follow_progress'; positionSec: number; paused: boolean }
   | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
   | { type: 'kiosk_settings'; kioskSettings: KioskSettings }
   | { type: 'progress'; positionSec: number; paused: boolean }
@@ -158,6 +162,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         type: 'state',
         state: queue.state(),
         playbackOutput: jukebox.playbackOutput,
+        spotifyFollow: jukebox.spotifyFollowState,
         autoDj: jukebox.autoDjConfig,
         smartShuffle: jukebox.smartShuffleState,
         kioskSettings: jukebox.kioskSettings,
@@ -167,6 +172,12 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
 
   queue.on('change', pushState);
   jukebox.on('output', pushState);
+  const onSpotifyFollow = (spotifyFollow: SpotifyFollowState) =>
+    broadcast({ type: 'spotify_follow', spotifyFollow });
+  const onSpotifyFollowProgress = (positionSec: number, paused: boolean) =>
+    broadcast({ type: 'spotify_follow_progress', positionSec, paused });
+  jukebox.on('follow', onSpotifyFollow);
+  jukebox.on('follow_progress', onSpotifyFollowProgress);
   jukebox.on('notice', (message, error, targetClientId) =>
     broadcast({ type: 'notice', message, error, ...(targetClientId ? { targetClientId } : {}) }),
   );
@@ -243,6 +254,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         type: 'state',
         state: queue.state(),
         playbackOutput: jukebox.playbackOutput,
+        spotifyFollow: jukebox.spotifyFollowState,
         autoDj: jukebox.autoDjConfig,
         smartShuffle: jukebox.smartShuffleState,
         kioskSettings: jukebox.kioskSettings,
@@ -323,6 +335,8 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
     jukebox.off('kiosk_control', onKioskControl);
     jukebox.off('kiosk_settings', onKioskSettings);
     jukebox.off('smart_shuffle', onSmartShuffle);
+    jukebox.off('follow', onSpotifyFollow);
+    jukebox.off('follow_progress', onSpotifyFollowProgress);
   });
 
   return wss;
