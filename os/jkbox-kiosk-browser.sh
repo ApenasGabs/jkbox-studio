@@ -202,7 +202,7 @@ case "${KIOSK_PREFER_PORT_80:-}" in
     ;;
 esac
 
-KIOSK_URL="${JKBOX_KIOSK_URL:-$(format_local_http_url "$PRIMARY_PORT" "/")}"
+KIOSK_URL="${JKBOX_KIOSK_URL:-$(format_local_http_url "$PRIMARY_PORT" "/?kiosk=1")}"
 HEALTH_URL="$(format_local_http_url "$PRIMARY_PORT" "/api/health")"
 
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -236,7 +236,7 @@ for _ in $(seq 1 30); do
     candidate_health="$(format_local_http_url "$candidate_port" "/api/health")"
     if curl -fsS --max-time 2 "$candidate_health" >/dev/null 2>&1; then
       if [ -z "${JKBOX_KIOSK_URL:-}" ]; then
-        KIOSK_URL="$(format_local_http_url "$candidate_port" "/")"
+        KIOSK_URL="$(format_local_http_url "$candidate_port" "/?kiosk=1")"
       fi
       break 2
     fi
