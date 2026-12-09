@@ -40,7 +40,7 @@ async function main() {
         .reviewLibraryCovers()
         .then(({ updated, downloaded, failed }) => {
           if (updated + downloaded + failed > 0) {
-            console.log(
+            writeStdout(
               `[jkbox] capas revisadas no boot: ${updated} atualizadas, ${downloaded} baixadas localmente, ${failed} sem capa oficial`,
             );
           }
