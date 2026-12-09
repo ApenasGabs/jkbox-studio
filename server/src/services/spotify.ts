@@ -443,12 +443,17 @@ export class SpotifyService {
     }
   }
 
+  /** Base delay (ms) used between oEmbed retries on 429/5xx (overrideable in tests). */
+  public oembedRetryBaseMs = 400;
+
   /**
    * Fills real album cover, album name and duration for embed-extracted tracks via `GET /v1/tracks?ids=`
-   * (batches of 50). Tracks the API could not resolve fall back to the public oEmbed thumbnail.
+   * (batches of 50). If the batch endpoint fails (e.g. 403/400 in Dev Mode), tries individual `GET /v1/tracks/{id}`
+   * before falling back to rate-limited public oEmbed and `/embed/track/{id}` (#63, #124).
    */
   private async hydrateEmbedTracks(tracks: SearchResult[]): Promise<void> {
     const pending = new Set<SearchResult>();
+    let batchFailed = false;
     for (let i = 0; i < tracks.length; i += 50) {
       const batch = tracks.slice(i, i + 50);
       try {
@@ -468,26 +473,61 @@ export class SpotifyService {
           if (!track.thumbnail) pending.add(track);
         }
       } catch {
+        batchFailed = true;
         for (const track of batch) pending.add(track);
       }
     }
 
-    await this.fillOEmbedThumbnails([...pending]);
+    if (batchFailed && this.configured && pending.size > 0) {
+      await this.fillIndividualApiTracks(pending);
+    }
+
+    if (pending.size > 0) {
+      await this.fillOEmbedThumbnails([...pending]);
+    }
+  }
+
+  /** Fallback when bulk `/v1/tracks?ids=` is blocked in Dev Mode: tries `/v1/tracks/{id}` with bounded concurrency. */
+  private async fillIndividualApiTracks(pending: Set<SearchResult>): Promise<void> {
+    const queue = [...pending];
+    let apiBlocked = false;
+    const worker = async () => {
+      for (let track = queue.shift(); track && !apiBlocked; track = queue.shift()) {
+        try {
+          const full = await this.api<SpotifyTrack>(`/tracks/${encodeURIComponent(track.sourceId)}`, {}, 'any');
+          if (!full?.id) continue;
+          const real = spotifyTrackToResult(full);
+          track.thumbnail = real.thumbnail;
+          track.album = real.album ?? track.album;
+          track.durationSec = real.durationSec ?? track.durationSec;
+          if (track.thumbnail) pending.delete(track);
+        } catch (err) {
+          if (err instanceof SpotifyError && (err.status === 401 || err.status === 403 || err.status === 429)) {
+            apiBlocked = true;
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker));
   }
 
   private async fillOEmbedThumbnails(tracks: SearchResult[]): Promise<void> {
     const queue = [...tracks];
     const worker = async () => {
       for (let track = queue.shift(); track; track = queue.shift()) {
-        track.thumbnail = await this.fetchOEmbedThumbnail(track.sourceId);
+        const thumb =
+          (await this.fetchOEmbedThumbnail(track.sourceId)) ??
+          (await this.fetchEmbedTrackThumbnail(track.sourceId));
+        if (thumb) track.thumbnail = thumb;
       }
     };
-    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker));
   }
 
   /**
-   * Resolves the official per-track album cover (and album name) for Spotify track IDs (#85):
-   * `GET /v1/tracks?ids=` in batches when credentials exist, public oEmbed otherwise or as fallback.
+   * Resolves the official per-track album cover (and album name) for Spotify track IDs (#85, #124):
+   * `GET /v1/tracks?ids=` in batches when credentials exist, individual `/v1/tracks/{id}` fallback,
+   * then public oEmbed (with 429/5xx retry) and `/embed/track/{id}` fallback.
    * Unresolvable IDs map to `{ thumbnail: null }`.
    */
   async resolveTrackCovers(ids: readonly string[]): Promise<Map<string, { thumbnail: string | null; album: string | null }>> {
@@ -505,14 +545,66 @@ export class SpotifyService {
   }
 
   private async fetchOEmbedThumbnail(trackId: string): Promise<string | null> {
+    const url = `https://open.spotify.com/oembed?url=${encodeURIComponent(`spotify:track:${trackId}`)}`;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const res = await this.fetchFn(url, { signal: AbortSignal.timeout(7_000) });
+        if (res.ok) {
+          const body = (await res.json()) as { thumbnail_url?: unknown };
+          return typeof body.thumbnail_url === 'string' && body.thumbnail_url ? body.thumbnail_url : null;
+        }
+        if ((res.status === 429 || res.status >= 500) && attempt < 2) {
+          const retryAfterSec = Number(res.headers.get('retry-after') ?? '');
+          const delay =
+            Number.isFinite(retryAfterSec) && retryAfterSec > 0
+              ? Math.min(5_000, retryAfterSec * 1000)
+              : this.oembedRetryBaseMs * (attempt + 1);
+          if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+          continue;
+        }
+        return null;
+      } catch {
+        if (attempt < 2 && this.oembedRetryBaseMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, this.oembedRetryBaseMs * (attempt + 1)));
+          continue;
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /** Last-resort public fallback: extracts official album art from `/embed/track/<id>` `__NEXT_DATA__`. */
+  private async fetchEmbedTrackThumbnail(trackId: string): Promise<string | null> {
     try {
-      const res = await this.fetchFn(
-        `https://open.spotify.com/oembed?url=${encodeURIComponent(`spotify:track:${trackId}`)}`,
-        { signal: AbortSignal.timeout(5_000) },
-      );
+      const res = await this.fetchFn(`https://open.spotify.com/embed/track/${encodeURIComponent(trackId)}`, {
+        headers: { 'user-agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(7_000),
+      });
       if (!res.ok) return null;
-      const body = (await res.json()) as { thumbnail_url?: unknown };
-      return typeof body.thumbnail_url === 'string' && body.thumbnail_url ? body.thumbnail_url : null;
+      const html = await res.text();
+      const match = html.match(/<script\s+id="__NEXT_DATA__"\s+type="application\/json">([\s\S]*?)<\/script>/);
+      if (!match?.[1]) return null;
+      const parsed = JSON.parse(match[1]) as {
+        props?: {
+          pageProps?: {
+            state?: {
+              data?: {
+                entity?: {
+                  visualIdentity?: { image?: { url?: string; maxWidth?: number }[] };
+                  coverArt?: { sources?: { url?: string; width?: number }[] };
+                };
+              };
+            };
+          };
+        };
+      };
+      const entity = parsed?.props?.pageProps?.state?.data?.entity;
+      const sources = [
+        ...(entity?.coverArt?.sources ?? []).map((s) => ({ url: s.url, width: s.width ?? 0 })),
+        ...(entity?.visualIdentity?.image ?? []).map((s) => ({ url: s.url, width: s.maxWidth ?? 0 })),
+      ].filter((s): s is { url: string; width: number } => typeof s.url === 'string' && Boolean(s.url));
+      return [...sources].sort((a, b) => b.width - a.width)[0]?.url ?? null;
     } catch {
       return null;
     }

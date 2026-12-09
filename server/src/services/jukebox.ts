@@ -20,7 +20,9 @@ import { sanitizeResult } from '../lib/validate.js';
 import type {
   AutoDjConfig,
   AutoDjMode,
+  CoverReviewRequest,
   CoverReviewResult,
+  CoverReviewScope,
   PlaybackOutput,
   PlaylistImportResult,
   PlaylistSummary,
@@ -39,6 +41,7 @@ import type {
   PlaylistDownloadPriority,
 } from '../types.js';
 import { isCanonicalCategory, type AutocategorizeSummary, type ClassifierService } from './classifier.js';
+import type { CoverCacheService } from './coverCache.js';
 import { normalizeTrackDedupeKey, type DiscoveryService } from './discovery.js';
 import type { MediaHealthService } from './mediaHealth.js';
 import type { YoutubeRemoteLoginService } from './youtubeRemoteLogin.js';
@@ -116,31 +119,84 @@ const AVAILABILITY_BUDGET_MS = 2500;
 const MAX_SPOTIFY_MATCH_CACHE = 500;
 const PLAYLIST_NOT_FOUND_RE = /private|privad|does not exist|not exist|not found|404|unavailable|inacess|incomplete/i;
 
-/** Spotify playlist covers: generated mosaics and `ab67706c` editorial/user playlist images (#85). */
-const PLAYLIST_STYLE_COVER_RE = /mosaic\.scdn\.co\/|\/image\/ab67706c/i;
+/** Official Spotify album art images always use the `ab67616d` media-type prefix (#124). */
+const SPOTIFY_ALBUM_PREFIX = 'ab67616d';
+/** Spotify playlist/mix/editorial hosts whose images never represent a single album (#85, #124). */
+const SPOTIFY_PLAYLIST_HOST_RE =
+  /(?:mosaic|daily-mix|seeded-session-images|lineup-images|newjams-images|charts-images)\.scdn\.co\/|(?:pickasso|thisis-images|wrapped-images|blend-playlist-covers)\.spotifycdn\.com\//i;
+/** Known Spotify non-album image prefixes (custom playlist, editorial playlist, generated mix/radio). */
+const SPOTIFY_PLAYLIST_PREFIX_RE = /\/image\/ab67(?:706c|706f|c0de)/i;
+/** 40-char Spotify CDN image id: `<8-char type><8-char size><24-char asset id>`. */
+const SPOTIFY_HEX40_IMAGE_RE = /(?:scdn\.co|spotifycdn\.com)\/image\/([a-f0-9]{8})([a-f0-9]{8})([a-f0-9]{24})/i;
+const SPOTIFY_GENERIC_IMAGE_RE = /(?:scdn\.co|spotifycdn\.com)\/image\/([A-Za-z0-9]+)/i;
 
-/** Identity of a cover image that survives Spotify CDN host/resolution changes (`i.scdn.co` vs `image-cdn-*`). */
-function coverKey(url: string): string {
-  const spotifyImage = url.match(/(?:scdn\.co|spotifycdn\.com)\/image\/([A-Za-z0-9]+)/i);
-  return spotifyImage ? spotifyImage[1]!.toLowerCase() : url.trim();
+/** True when `url` is a known Spotify official album cover (`ab67616d...`). */
+export function isSpotifyAlbumCover(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const match = url.match(SPOTIFY_HEX40_IMAGE_RE);
+  return Boolean(match && match[1]!.toLowerCase() === SPOTIFY_ALBUM_PREFIX);
 }
 
-/** Covers shared by tracks of different artists that are not one compilation album (legacy contamination). */
-function sharedAcrossArtists(tracks: readonly Track[]): Set<string> {
+/** True when `url` looks like a playlist/mix/mosaic/editorial cover rather than a track's own album art (#85, #124). */
+export function isPlaylistStyleCover(url: string | null | undefined): boolean {
+  if (!url) return false;
+  if (SPOTIFY_PLAYLIST_HOST_RE.test(url) || SPOTIFY_PLAYLIST_PREFIX_RE.test(url)) return true;
+  const hex40 = url.match(SPOTIFY_HEX40_IMAGE_RE);
+  if (hex40 && hex40[1]!.toLowerCase() !== SPOTIFY_ALBUM_PREFIX) return true;
+  return false;
+}
+
+/**
+ * Resolution- and CDN-host-independent identity of a cover image (#85, #124).
+ * Strips the 8-char size code inside 40-char Spotify hashes so 300px and 640px match.
+ */
+export function coverKey(url: string): string {
+  const hex40 = url.match(SPOTIFY_HEX40_IMAGE_RE);
+  if (hex40) return `${hex40[1]!.toLowerCase()}:${hex40[3]!.toLowerCase()}`;
+  const generic = url.match(SPOTIFY_GENERIC_IMAGE_RE);
+  return generic ? generic[1]!.toLowerCase() : url.trim();
+}
+
+const remoteCoverOf = (track: Track, isLocalUrl?: (u: string | null | undefined) => boolean): string | null => {
+  if (track.thumbnailSource?.trim()) return track.thumbnailSource.trim();
+  if (track.thumbnail?.trim() && !(isLocalUrl?.(track.thumbnail) ?? track.thumbnail.startsWith('/api/covers/'))) {
+    return track.thumbnail.trim();
+  }
+  return null;
+};
+
+/**
+ * Covers shared across different artists, different albums of the same artist, or >= 3 albumless
+ * tracks (catches legacy playlist contamination including single-artist "This Is..." playlists, #124).
+ */
+function sharedAcrossAlbums(tracks: readonly Track[], isLocalUrl?: (u: string | null | undefined) => boolean): Set<string> {
   const groups = new Map<string, Track[]>();
   for (const track of tracks) {
-    if (!track.thumbnail) continue;
-    const key = coverKey(track.thumbnail);
+    const remote = remoteCoverOf(track, isLocalUrl);
+    if (!remote) continue;
+    const key = coverKey(remote);
     const group = groups.get(key);
     if (group) group.push(track);
     else groups.set(key, [track]);
   }
   const shared = new Set<string>();
   for (const [key, group] of groups) {
+    if (group.length < 2) continue;
     const artists = new Set(group.map((t) => t.artist.trim().toLowerCase()));
-    const albums = new Set(group.map((t) => t.album?.trim().toLowerCase() || null));
-    const sameAlbum = albums.size === 1 && !albums.has(null);
-    if (artists.size > 1 && !sameAlbum) shared.add(key);
+    const nonEmptyAlbums = new Set(group.map((t) => t.album?.trim().toLowerCase()).filter(Boolean));
+    const hasNullAlbum = group.some((t) => !t.album?.trim());
+    const sameAlbum = nonEmptyAlbums.size === 1 && !hasNullAlbum;
+    if (artists.size > 1 && !sameAlbum) {
+      shared.add(key);
+      continue;
+    }
+    if (nonEmptyAlbums.size > 1) {
+      shared.add(key);
+      continue;
+    }
+    if (group.length >= 3 && nonEmptyAlbums.size === 0) {
+      shared.add(key);
+    }
   }
   return shared;
 }
@@ -239,6 +295,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   public mediaHealth?: MediaHealthService;
   /** Interactive YouTube login mirrored from TV Chromium to `/remote` via local CDP (#125). */
   public youtubeRemoteLogin?: YoutubeRemoteLoginService;
+  /** Local disk cache for downloaded album covers (`/api/covers/...`) (#124). */
+  public coverCache?: CoverCacheService;
   private lyricsBackfill: Promise<LyricsPrefetchSummary> | null = null;
 
   constructor(
@@ -2170,14 +2228,17 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
     const persistedTracks: Track[] = validResults.map((res) => {
       const track = this.tracks.upsertFromResult(res);
-      const patch: Partial<Pick<Track, 'thumbnail' | 'spotifyUri' | 'durationSec' | 'album'>> = {};
-      // Self-heal tracks contaminated by older imports that copied the playlist cover onto every track (#63).
-      const contaminated =
-        !!extracted.thumbnail &&
-        track.thumbnail === extracted.thumbnail &&
-        !!res.thumbnail &&
-        res.thumbnail !== extracted.thumbnail;
-      if ((!track.thumbnail || contaminated) && res.thumbnail) patch.thumbnail = res.thumbnail;
+      const patch: Partial<Pick<Track, 'thumbnail' | 'thumbnailSource' | 'spotifyUri' | 'durationSec' | 'album'>> = {};
+      // Self-heal tracks contaminated by older imports that copied the playlist cover onto every track (#63, #124).
+      const currentRemote = remoteCoverOf(track, (u) => this.coverCache?.isLocalUrl(u) ?? false);
+      const matchesPlaylistCover =
+        Boolean(extracted.thumbnail && currentRemote && coverKey(currentRemote) === coverKey(extracted.thumbnail)) &&
+        Boolean(res.thumbnail && coverKey(res.thumbnail) !== coverKey(extracted.thumbnail!));
+      const contaminated = matchesPlaylistCover || (Boolean(currentRemote) && isPlaylistStyleCover(currentRemote) && Boolean(res.thumbnail && !isPlaylistStyleCover(res.thumbnail)));
+      if ((!track.thumbnail || contaminated) && res.thumbnail) {
+        patch.thumbnail = res.thumbnail;
+        if (/^https?:\/\//i.test(res.thumbnail)) patch.thumbnailSource = res.thumbnail;
+      }
       if (contaminated && res.album) patch.album = res.album;
       if (!track.spotifyUri && res.spotifyUri) patch.spotifyUri = res.spotifyUri;
       if (track.durationSec === null && res.durationSec != null) patch.durationSec = res.durationSec;
@@ -2364,80 +2425,236 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   }
 
   /**
-   * Re-validates the official cover of every track in a playlist (#85): Spotify tracks are always
-   * re-resolved, YouTube tracks only when missing/contaminated. The playlist cover is derived from
-   * its tracks (or kept as the remote playlist image), so fixing tracks also fixes the aggregate.
+   * Re-validates and caches the official cover of every track in a playlist (#85, #124).
+   * Covers both Spotify and YouTube playlists (preferring official Spotify album art for YouTube tracks too).
    */
-  async reviewPlaylistCovers(playlistId: string): Promise<CoverReviewResult & { playlist: PlaylistSummary }> {
+  async reviewPlaylistCovers(
+    playlistId: string,
+    options: { force?: boolean } = {},
+  ): Promise<CoverReviewResult & { playlist: PlaylistSummary }> {
     if (!this.playlists) throw new PlaylistError('Serviço de playlists indisponível', 500);
     const detail = this.playlists.getDetail(playlistId);
     if (!detail) throw new PlaylistError('Playlist não encontrada', 404);
-    const result = await this.reviewTrackCovers(
-      detail.items.map((item) => item.track),
-      true,
-    );
+    const result = await this.reviewTrackCovers(detail.items.map((item) => item.track), {
+      revalidateSpotify: true,
+      force: options.force ?? true,
+    });
     return { ...result, playlist: this.playlists.get(playlistId)! };
   }
 
-  /** Repairs missing/contaminated covers across the whole library, including tracks outside playlists (#85). */
-  async reviewLibraryCovers(): Promise<CoverReviewResult> {
-    return this.reviewTrackCovers(this.tracks.listRemoteTracks(), false);
+  /** Repairs missing/contaminated covers and caches covers locally across the whole library (#85, #124). */
+  async reviewLibraryCovers(options: { force?: boolean } = {}): Promise<CoverReviewResult> {
+    const force = options.force === true;
+    return this.reviewTrackCovers(this.tracks.listRemoteTracks(), {
+      revalidateSpotify: force,
+      force,
+    });
   }
 
-  private async reviewTrackCovers(tracks: readonly Track[], revalidateSpotify: boolean): Promise<CoverReviewResult> {
-    // Covers of imported Spotify playlists (not albums) never belong on an individual track.
+  /**
+   * Unified scoped cover review (#124): lets the Host select a playlist, category, artist, album,
+   * custom track selection or the entire library to repair covers and download them to local disk.
+   */
+  async reviewCovers(req: CoverReviewRequest): Promise<CoverReviewResult> {
+    const force = req.force === true;
+    const scope: CoverReviewScope = req.scope;
+    let targetTracks: Track[];
+
+    switch (scope) {
+      case 'library':
+        targetTracks = this.tracks.listRemoteTracks();
+        break;
+      case 'playlist': {
+        if (!this.playlists) throw new PlaylistError('Serviço de playlists indisponível', 500);
+        const playlistId = req.playlistId?.trim();
+        if (!playlistId) throw new PlaylistError('Informe playlistId para revisar capas da playlist', 400);
+        const detail = this.playlists.getDetail(playlistId);
+        if (!detail) throw new PlaylistError('Playlist não encontrada', 404);
+        targetTracks = detail.items.map((item) => item.track);
+        break;
+      }
+      case 'category': {
+        const category = req.category?.trim();
+        if (!category) throw new PlaylistError('Informe a categoria para revisar capas', 400);
+        targetTracks = this.tracks.listRemoteTracksByCategory(category, req.subgenre);
+        break;
+      }
+      case 'artist': {
+        const artist = req.artist?.trim();
+        if (!artist) throw new PlaylistError('Informe o artista para revisar capas', 400);
+        targetTracks = this.tracks.listRemoteTracksByArtist(artist);
+        break;
+      }
+      case 'album': {
+        const album = req.album?.trim();
+        if (!album) throw new PlaylistError('Informe o álbum para revisar capas', 400);
+        targetTracks = this.tracks.listRemoteTracksByAlbum(album, req.artist);
+        break;
+      }
+      case 'tracks': {
+        const ids = Array.isArray(req.trackIds) ? req.trackIds.filter((id): id is string => typeof id === 'string') : [];
+        if (ids.length === 0) throw new PlaylistError('Selecione ao menos uma música para revisar capas', 400);
+        targetTracks = this.tracks.listByIds(ids);
+        break;
+      }
+      default:
+        throw new PlaylistError('Escopo de revisão de capas inválido', 400);
+    }
+
+    return this.reviewTrackCovers(targetTracks, {
+      revalidateSpotify: force || scope !== 'library',
+      force,
+    });
+  }
+
+  private async reviewTrackCovers(
+    tracks: readonly Track[],
+    options: { revalidateSpotify: boolean; force: boolean },
+  ): Promise<CoverReviewResult> {
+    const isLocal = (u: string | null | undefined) => this.coverCache?.isLocalUrl(u) ?? Boolean(u?.startsWith('/api/covers/'));
+    // Covers of imported playlists (Spotify or YouTube, excluding Spotify albums) never belong on individual tracks.
     const playlistCovers = new Set(
       (this.playlists?.list() ?? [])
-        .filter((p) => p.source === 'spotify' && p.thumbnail && !p.sourceId?.startsWith('album:'))
+        .filter((p) => p.thumbnail && !(p.source === 'spotify' && p.sourceId?.startsWith('album:')))
         .map((p) => coverKey(p.thumbnail!)),
     );
-    const shared = sharedAcrossArtists(tracks);
-    const isSuspect = (track: Track) =>
-      !track.thumbnail ||
-      PLAYLIST_STYLE_COVER_RE.test(track.thumbnail) ||
-      playlistCovers.has(coverKey(track.thumbnail)) ||
-      shared.has(coverKey(track.thumbnail));
+    const shared = sharedAcrossAlbums(tracks, isLocal);
+    const isSuspect = (track: Track) => {
+      const remote = remoteCoverOf(track, isLocal);
+      if (!remote) return true;
+      if (isPlaylistStyleCover(remote)) return true;
+      const key = coverKey(remote);
+      return playlistCovers.has(key) || shared.has(key);
+    };
 
-    const spotifyIds = tracks
-      .filter((t) => t.source === 'spotify' && (revalidateSpotify || isSuspect(t)))
-      .map((t) => t.sourceId);
-    const resolved = spotifyIds.length > 0 ? await this.spotify.resolveTrackCovers(spotifyIds) : new Map();
+    const spotifyTrackIdsToResolve = new Set<string>();
+    const youtubeTracksNeedingMatch: Track[] = [];
+    const youtubeSpotifyIdByTrack = new Map<string, string>();
 
-    const result: CoverReviewResult = { checked: tracks.length, updated: 0, unchanged: 0, failed: 0 };
     for (const track of tracks) {
       const suspect = isSuspect(track);
-      let official: { thumbnail: string | null; album: string | null } | undefined;
-      if (track.source === 'spotify') official = resolved.get(track.sourceId);
-      else if (track.source === 'youtube' && suspect) {
-        official = { thumbnail: `https://i.ytimg.com/vi/${track.youtubeId ?? track.sourceId}/hqdefault.jpg`, album: null };
+      const remote = remoteCoverOf(track, isLocal);
+      if (track.source === 'spotify') {
+        if (options.revalidateSpotify || options.force || suspect) {
+          spotifyTrackIdsToResolve.add(track.sourceId);
+        }
+      } else if (track.source === 'youtube') {
+        const uriMatch = track.spotifyUri?.match(/^spotify:track:([A-Za-z0-9]+)$/);
+        const wantsSpotifyUpgrade = options.force || suspect || !isSpotifyAlbumCover(remote);
+        if (uriMatch?.[1]) {
+          if (wantsSpotifyUpgrade) {
+            youtubeSpotifyIdByTrack.set(track.id, uriMatch[1]);
+            spotifyTrackIdsToResolve.add(uriMatch[1]);
+          }
+        } else if (this.spotify.configured && wantsSpotifyUpgrade) {
+          youtubeTracksNeedingMatch.push(track);
+        }
       }
-      if (!official) {
-        result.unchanged += 1;
-        continue;
+    }
+
+    const resolvedSpotify =
+      spotifyTrackIdsToResolve.size > 0 ? await this.spotify.resolveTrackCovers([...spotifyTrackIdsToResolve]) : new Map();
+
+    // Match YouTube tracks lacking a spotifyUri against Spotify (bounded concurrency to respect API limits).
+    const youtubeMatched = new Map<string, SearchResult>();
+    if (youtubeTracksNeedingMatch.length > 0 && this.spotify.configured) {
+      const queue = [...youtubeTracksNeedingMatch];
+      const worker = async () => {
+        for (let track = queue.shift(); track; track = queue.shift()) {
+          try {
+            const match = await findSpotifyMatch(track, this.spotify);
+            if (match?.thumbnail) youtubeMatched.set(track.id, match);
+          } catch {
+            // Keep YouTube thumbnail fallback on Spotify lookup failures.
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker));
+    }
+
+    const result: CoverReviewResult = { checked: tracks.length, updated: 0, downloaded: 0, unchanged: 0, failed: 0 };
+    for (const track of tracks) {
+      const suspect = isSuspect(track);
+      const currentRemote = remoteCoverOf(track, isLocal);
+      let official: { thumbnail: string | null; album: string | null; spotifyUri?: string | null } | undefined;
+
+      if (track.source === 'spotify') {
+        official = resolvedSpotify.get(track.sourceId);
+      } else if (track.source === 'youtube') {
+        const linkedSpotifyId = youtubeSpotifyIdByTrack.get(track.id);
+        const fromLinked = linkedSpotifyId ? resolvedSpotify.get(linkedSpotifyId) : undefined;
+        const fromMatch = youtubeMatched.get(track.id);
+        if (fromLinked?.thumbnail) {
+          official = fromLinked;
+        } else if (fromMatch?.thumbnail) {
+          official = {
+            thumbnail: fromMatch.thumbnail,
+            album: fromMatch.album ?? null,
+            spotifyUri: fromMatch.spotifyUri ?? null,
+          };
+        } else if (suspect) {
+          official = { thumbnail: `https://i.ytimg.com/vi/${track.youtubeId ?? track.sourceId}/hqdefault.jpg`, album: null };
+        }
       }
-      if (!official.thumbnail) {
+
+      // If official lookup failed on a suspect track, record failure and keep existing state.
+      if (official && !official.thumbnail) {
         if (suspect) result.failed += 1;
         else result.unchanged += 1;
         continue;
       }
 
-      const patch: { thumbnail?: string; album?: string } = {};
-      if (!track.thumbnail || coverKey(track.thumbnail) !== coverKey(official.thumbnail)) {
-        patch.thumbnail = official.thumbnail;
+      const targetRemote = official?.thumbnail ?? currentRemote;
+      if (!targetRemote) {
+        if (suspect) result.failed += 1;
+        else result.unchanged += 1;
+        continue;
       }
-      if (official.album && official.album !== track.album && (!track.album || suspect)) patch.album = official.album;
+
+      const remoteChanged = !currentRemote || coverKey(currentRemote) !== coverKey(targetRemote);
+      const hasValidLocal = this.coverCache ? this.coverCache.hasValidLocalFile(track.thumbnail) : false;
+      const shouldCacheLocally = Boolean(this.coverCache) && (remoteChanged || !hasValidLocal || options.force);
+
+      let cachedLocalUrl: string | null = null;
+      if (shouldCacheLocally && this.coverCache) {
+        cachedLocalUrl = await this.coverCache.ensureDownloaded(targetRemote, {
+          force: options.force,
+          dedupeKey: coverKey(targetRemote),
+        });
+      }
+
+      const patch: Partial<Pick<Track, 'thumbnail' | 'thumbnailSource' | 'album' | 'spotifyUri'>> = {};
+      if (cachedLocalUrl) {
+        if (track.thumbnail !== cachedLocalUrl) patch.thumbnail = cachedLocalUrl;
+        if (track.thumbnailSource !== targetRemote) patch.thumbnailSource = targetRemote;
+        if (!hasValidLocal || remoteChanged || options.force) result.downloaded += 1;
+      } else if (remoteChanged || (!track.thumbnail && targetRemote)) {
+        patch.thumbnail = targetRemote;
+        if (/^https?:\/\//i.test(targetRemote)) patch.thumbnailSource = targetRemote;
+      } else if (!track.thumbnailSource && /^https?:\/\//i.test(targetRemote)) {
+        patch.thumbnailSource = targetRemote;
+      }
+
+      if (official?.album && official.album !== track.album && (!track.album || suspect || options.force)) {
+        patch.album = official.album;
+      }
+      if (official?.spotifyUri && !track.spotifyUri) {
+        patch.spotifyUri = official.spotifyUri;
+      }
+
       if (Object.keys(patch).length === 0) {
         result.unchanged += 1;
         continue;
       }
+
       this.tracks.update(track.id, patch);
       result.updated += 1;
     }
 
     // Queue/now-playing/catalog views embed track covers: push them to the TV and phones.
-    if (result.updated > 0) this.queue.emit('change');
+    if (result.updated > 0 || result.downloaded > 0) this.queue.emit('change');
     this.log(
-      `[covers] revisão: ${result.checked} verificadas, ${result.updated} corrigidas, ${result.failed} sem capa oficial`,
+      `[covers] revisão: ${result.checked} verificadas, ${result.updated} atualizadas, ${result.downloaded} baixadas, ${result.failed} sem capa oficial`,
     );
     return result;
   }

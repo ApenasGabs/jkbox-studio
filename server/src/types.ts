@@ -40,6 +40,8 @@ export interface Track {
   trackNumber: number | null;
   durationSec: number | null;
   thumbnail: string | null;
+  /** Original remote cover URL when `thumbnail` is cached locally on disk (`/api/covers/...`) (#124). */
+  thumbnailSource?: string | null;
   /** YouTube video id used to fetch the audio (equal to sourceId for YouTube tracks). */
   youtubeId: string | null;
   spotifyUri: string | null;
@@ -169,10 +171,26 @@ export interface PlaylistImportResult {
   tracks: PlaylistTrackResult[];
 }
 
-/** Outcome of a cover review over a playlist or the whole library (#85). */
+/** Scope accepted by `POST /api/covers/review` (#124). */
+export type CoverReviewScope = 'library' | 'playlist' | 'category' | 'artist' | 'album' | 'tracks';
+
+export interface CoverReviewRequest {
+  scope: CoverReviewScope;
+  playlistId?: string;
+  category?: string;
+  subgenre?: string | null;
+  artist?: string;
+  album?: string;
+  trackIds?: string[];
+  /** When true, revalidates and downloads fresh official covers for every track in scope. */
+  force?: boolean;
+}
+
+/** Outcome of a cover review over a playlist, category, artist, album, selection or the whole library (#85, #124). */
 export interface CoverReviewResult {
   checked: number;
   updated: number;
+  downloaded: number;
   unchanged: number;
   failed: number;
 }

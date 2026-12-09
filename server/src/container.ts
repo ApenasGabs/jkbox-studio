@@ -1,6 +1,7 @@
 import type { Config } from './config.js';
 import { openDb, Settings } from './db.js';
 import { ClassifierService } from './services/classifier.js';
+import { CoverCacheService } from './services/coverCache.js';
 import { DiscoveryService } from './services/discovery.js';
 import { DownloadManager } from './services/downloads.js';
 import { Jukebox } from './services/jukebox.js';
@@ -75,6 +76,7 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
     playlists,
   );
   jukebox.playlistImportMaxTracks = config.playlistImportMaxTracks;
+  jukebox.coverCache = new CoverCacheService(config.coversDir, overrides.fetchFn);
   jukebox.mediaHealth = new MediaHealthService(media, config.ytdlpCookiesFile, overrides.log ?? console.log, Date.now, {
     potProviderUrl: config.ytdlpPotProviderUrl,
     kioskProfileDir: config.ytdlpKioskProfileDir,

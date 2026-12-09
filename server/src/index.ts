@@ -33,6 +33,21 @@ async function main() {
   void jukebox.revalidateYoutubeSpotifyUris().catch((err) => {
     console.warn(`[jkbox] falha no backfill de spotifyUri: ${(err as Error).message}`);
   });
+  if (config.coverBackfill) {
+    // Soft background backfill: repair playlist-contaminated covers and cache remote album art on disk (#124).
+    setTimeout(() => {
+      void jukebox
+        .reviewLibraryCovers()
+        .then(({ updated, downloaded, failed }) => {
+          if (updated + downloaded + failed > 0) {
+            writeStdout(
+              `[jkbox] capas revisadas no boot: ${updated} atualizadas, ${downloaded} baixadas localmente, ${failed} sem capa oficial`,
+            );
+          }
+        })
+        .catch((err) => console.warn(`[jkbox] falha na revisão inicial de capas: ${(err as Error).message}`));
+    }, 15_000).unref();
+  }
   if (config.lyricsPrefetch) {
     // Soft backfill: wait for startup to settle, then cache lyrics for offline parties (#64).
     setTimeout(() => {

@@ -23,6 +23,7 @@ import type {
   CatalogArtistDetail,
   CatalogCategory,
   CatalogSubcategory,
+  CoverReviewRequest,
   PlaylistDetail,
   PlaylistSummary,
   SearchResult,
@@ -162,6 +163,8 @@ export function CatalogBrowser({
     else onHistoryChange([{ kind: 'root' }]);
   };
 
+  const [localReloadKey, setLocalReloadKey] = useState(0);
+
   useEffect(() => {
     const categoryKey = route.kind === 'category' ? (route.uncategorized ? '__uncategorized__' : route.name) : null;
     if (prevCategoryKeyRef.current !== categoryKey) {
@@ -239,7 +242,7 @@ export function CatalogBrowser({
 
     void load();
     return () => controller.abort();
-  }, [route, tab, reloadKey]);
+  }, [route, tab, reloadKey, localReloadKey]);
 
   useEffect(() => {
     if (route.kind !== 'root' || (tab !== 'albums' && tab !== 'all')) return;
@@ -269,7 +272,7 @@ export function CatalogBrowser({
 
     void load();
     return () => controller.abort();
-  }, [route.kind, tab, filterQuery, karaoke, reloadKey]);
+  }, [route.kind, tab, filterQuery, karaoke, reloadKey, localReloadKey]);
 
   const filterTracksLocally = (items: SearchResult[]) => {
     if (!normalizedFilter) return items;
@@ -322,13 +325,45 @@ export function CatalogBrowser({
   }, [downloadQueueVersion, hasPendingInDetail, refreshPlaylistDetail]);
 
   const [reviewingCovers, setReviewingCovers] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    setSelectionMode(false);
+    setSelectedTrackIds([]);
+  }, [route, tab]);
+
+  const toggleTrackSelected = (trackId: string) => {
+    setSelectedTrackIds((prev) => (prev.includes(trackId) ? prev.filter((id) => id !== trackId) : [...prev, trackId]));
+  };
+
+  const handleReviewScopedCovers = async (payload: CoverReviewRequest, scopeLabel: string) => {
+    setReviewingCovers(true);
+    try {
+      const result = await api.reviewCovers(payload);
+      onToast?.(coverReviewMessage(result, scopeLabel));
+      if (result.updated > 0 || (result.downloaded ?? 0) > 0) {
+        setLocalReloadKey((n) => n + 1);
+        onPlaylistsChanged?.();
+      }
+      if (payload.scope === 'tracks') {
+        setSelectionMode(false);
+        setSelectedTrackIds([]);
+      }
+    } catch (err) {
+      onToast?.((err as Error).message, true);
+    } finally {
+      setReviewingCovers(false);
+    }
+  };
+
   const handleReviewPlaylistCovers = async () => {
     if (!playlistDetail) return;
     setReviewingCovers(true);
     try {
-      const result = await api.reviewPlaylistCovers(playlistDetail.id);
+      const result = await api.reviewPlaylistCovers(playlistDetail.id, { force: true });
       onToast?.(coverReviewMessage(result, `em "${playlistDetail.name}"`));
-      if (result.updated > 0) {
+      if (result.updated > 0 || (result.downloaded ?? 0) > 0) {
         await refreshPlaylistDetail();
         onPlaylistsChanged?.();
       }
@@ -337,6 +372,75 @@ export function CatalogBrowser({
     } finally {
       setReviewingCovers(false);
     }
+  };
+
+  const renderSelectionToolbar = (visibleItems: SearchResult[]) => {
+    if (!canEditMetadata) return null;
+    const selectableIds = visibleItems.map((t) => t.trackId).filter((id): id is string => Boolean(id));
+    if (selectableIds.length === 0) return null;
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectionMode((prev) => {
+                if (prev) setSelectedTrackIds([]);
+                return !prev;
+              });
+            }}
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-1.5 font-semibold transition ${
+              selectionMode
+                ? 'border-accent bg-accent/25 text-white'
+                : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15'
+            }`}
+          >
+            <ImageIcon className="h-3.5 w-3.5" />
+            <span>{selectionMode ? 'Sair da seleção' : 'Selecionar músicas para revisar capas'}</span>
+          </button>
+          {selectionMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSelectedTrackIds(selectableIds)}
+                className="inline-flex min-h-11 items-center rounded-lg bg-white/10 px-2.5 py-1.5 font-medium text-zinc-200 hover:bg-white/20"
+              >
+                Selecionar todas ({selectableIds.length})
+              </button>
+              {selectedTrackIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedTrackIds([])}
+                  className="inline-flex min-h-11 items-center rounded-lg bg-white/5 px-2.5 py-1.5 font-medium text-zinc-300 hover:bg-white/15"
+                >
+                  Limpar
+                </button>
+              )}
+            </>
+          )}
+        </div>
+        {selectionMode && (
+          <button
+            type="button"
+            disabled={reviewingCovers || selectedTrackIds.length === 0}
+            onClick={() =>
+              void handleReviewScopedCovers(
+                { scope: 'tracks', trackIds: selectedTrackIds, force: true },
+                `nas ${selectedTrackIds.length} selecionadas`,
+              )
+            }
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+          >
+            <ImageIcon className="h-3.5 w-3.5" />
+            <span>
+              {reviewingCovers
+                ? 'Baixando capas…'
+                : `Revisar e baixar capas (${selectedTrackIds.length})`}
+            </span>
+          </button>
+        )}
+      </div>
+    );
   };
 
   const handleSavePlaylistEdit = async (e: FormEvent) => {
@@ -429,6 +533,17 @@ export function CatalogBrowser({
         }
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+          {selectionMode && canEditMetadata && result.trackId && (
+            <label className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center">
+              <input
+                type="checkbox"
+                aria-label={`Selecionar ${display.title} para revisar capa`}
+                checked={selectedTrackIds.includes(result.trackId)}
+                onChange={() => toggleTrackSelected(result.trackId!)}
+                className="h-4 w-4 rounded border-white/25 accent-accent"
+              />
+            </label>
+          )}
           {showTrackNumber ? (
             <span className="w-6 shrink-0 text-right text-xs font-semibold tabular-nums text-zinc-400">
               {orderNum ?? '—'}
@@ -636,23 +751,53 @@ export function CatalogBrowser({
               route.uncategorized ? 'Sem Categoria' : route.subgenre ? `${route.name} · ${route.subgenre}` : route.name,
               'Acervo · Categorias',
             )}
-            {!route.uncategorized && canEditMetadata && onDiscoverSimilar && (
-              <button
-                type="button"
-                onClick={() =>
-                  onDiscoverSimilar({
-                    mode: 'category',
-                    category: route.name,
-                    subgenre: route.subgenre ?? null,
-                    label: route.subgenre ? `${route.name} · ${route.subgenre}` : route.name,
-                  })
-                }
-                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-purple-100 transition hover:bg-accent/30"
-              >
-                <SparkleIcon className="h-3.5 w-3.5 text-purple-300" />
-                <span>Popular semelhantes</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {canEditMetadata && detailTracks.length > 0 && (
+                <button
+                  type="button"
+                  disabled={reviewingCovers}
+                  onClick={() => {
+                    if (route.uncategorized) {
+                      const ids = detailTracks.map((t) => t.trackId).filter((id): id is string => Boolean(id));
+                      if (ids.length > 0) {
+                        void handleReviewScopedCovers(
+                          { scope: 'tracks', trackIds: ids, force: true },
+                          'em "Sem Categoria"',
+                        );
+                      }
+                    } else {
+                      const label = route.subgenre ? `${route.name} · ${route.subgenre}` : route.name;
+                      void handleReviewScopedCovers(
+                        { scope: 'category', category: route.name, subgenre: route.subgenre ?? null, force: true },
+                        `na categoria "${label}"`,
+                      );
+                    }
+                  }}
+                  title="Busca e baixa localmente as capas oficiais de todas as músicas desta categoria"
+                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span>{reviewingCovers ? 'Baixando capas…' : 'Revisar e baixar capas'}</span>
+                </button>
+              )}
+              {!route.uncategorized && canEditMetadata && onDiscoverSimilar && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onDiscoverSimilar({
+                      mode: 'category',
+                      category: route.name,
+                      subgenre: route.subgenre ?? null,
+                      label: route.subgenre ? `${route.name} · ${route.subgenre}` : route.name,
+                    })
+                  }
+                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-purple-100 transition hover:bg-accent/30"
+                >
+                  <SparkleIcon className="h-3.5 w-3.5 text-purple-300" />
+                  <span>Popular semelhantes</span>
+                </button>
+              )}
+            </div>
           </div>
           {!route.uncategorized && detailSubcategories.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar por subcategoria">
@@ -715,9 +860,12 @@ export function CatalogBrowser({
                 );
               }
               return (
-                <ul className="flex flex-col gap-2">
-                  {filtered.map((item, idx) => renderTrackRow(item, idx, false))}
-                </ul>
+                <>
+                  {renderSelectionToolbar(filtered)}
+                  <ul className="flex flex-col gap-2">
+                    {filtered.map((item, idx) => renderTrackRow(item, idx, false))}
+                  </ul>
+                </>
               );
             })()
           )}
@@ -768,23 +916,42 @@ export function CatalogBrowser({
                         </p>
                       </div>
                     </div>
-                    {canEnqueueAlbum && onAddAlbum && detailTracks.length > 1 && (
-                      <button
-                        type="button"
-                        disabled={addingAlbum}
-                        onClick={async () => {
-                          setAddingAlbum(true);
-                          try {
-                            await onAddAlbum(detailTracks, route.name);
-                          } finally {
-                            setAddingAlbum(false);
+                    <div className="flex flex-wrap items-center gap-2">
+                      {canEditMetadata && detailTracks.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={reviewingCovers}
+                          onClick={() =>
+                            void handleReviewScopedCovers(
+                              { scope: 'album', album: route.name, artist: albumArtist || undefined, force: true },
+                              `no álbum "${route.name}"`,
+                            )
                           }
-                        }}
-                        className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50 sm:text-sm"
-                      >
-                        {addingAlbum ? 'Enfileirando…' : `+ Álbum na fila (${detailTracks.length})`}
-                      </button>
-                    )}
+                          title="Busca e baixa localmente as capas oficiais deste álbum"
+                          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          <span>{reviewingCovers ? 'Baixando capas…' : 'Revisar capas'}</span>
+                        </button>
+                      )}
+                      {canEnqueueAlbum && onAddAlbum && detailTracks.length > 1 && (
+                        <button
+                          type="button"
+                          disabled={addingAlbum}
+                          onClick={async () => {
+                            setAddingAlbum(true);
+                            try {
+                              await onAddAlbum(detailTracks, route.name);
+                            } finally {
+                              setAddingAlbum(false);
+                            }
+                          }}
+                          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-50 sm:text-sm"
+                        >
+                          {addingAlbum ? 'Enfileirando…' : `+ Álbum na fila (${detailTracks.length})`}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {detailTracks.length === 0 ? (
@@ -818,15 +985,34 @@ export function CatalogBrowser({
             </div>
           ) : (
             <>
-              <div className="glass flex items-center gap-3 p-3 sm:p-4">
-                <Cover src={artistDetail.cover} alt={artistDetail.name} className="h-16 w-16 shrink-0 rounded-full shadow-lg sm:h-20 sm:w-20" />
-                <div className="min-w-0">
-                  <h4 className="truncate text-lg font-bold">{artistDetail.name}</h4>
-                  <p className="text-xs text-zinc-400">
-                    {artistDetail.albumCount > 0 ? `${formatAlbumCount(artistDetail.albumCount)} · ` : ''}
-                    {formatTrackCount(artistDetail.trackCount)}
-                  </p>
+              <div className="glass flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <Cover src={artistDetail.cover} alt={artistDetail.name} className="h-16 w-16 shrink-0 rounded-full shadow-lg sm:h-20 sm:w-20" />
+                  <div className="min-w-0">
+                    <h4 className="truncate text-lg font-bold">{artistDetail.name}</h4>
+                    <p className="text-xs text-zinc-400">
+                      {artistDetail.albumCount > 0 ? `${formatAlbumCount(artistDetail.albumCount)} · ` : ''}
+                      {formatTrackCount(artistDetail.trackCount)}
+                    </p>
+                  </div>
                 </div>
+                {canEditMetadata && artistDetail.tracks.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={reviewingCovers}
+                    onClick={() =>
+                      void handleReviewScopedCovers(
+                        { scope: 'artist', artist: artistDetail.name, force: true },
+                        `de "${artistDetail.name}"`,
+                      )
+                    }
+                    title="Busca e baixa localmente as capas oficiais das músicas deste artista"
+                    className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5" />
+                    <span>{reviewingCovers ? 'Baixando capas…' : 'Revisar e baixar capas'}</span>
+                  </button>
+                )}
               </div>
 
               {artistDetail.albums.length > 0 && (
@@ -1417,9 +1603,12 @@ export function CatalogBrowser({
           </p>
         </div>
       ) : (
-        <ul className="flex flex-col gap-2">
-          {allTracks.map((item, idx) => renderTrackRow(item, idx, false))}
-        </ul>
+        <div className="flex flex-col gap-2">
+          {renderSelectionToolbar(allTracks)}
+          <ul className="flex flex-col gap-2">
+            {allTracks.map((item, idx) => renderTrackRow(item, idx, false))}
+          </ul>
+        </div>
       )}
     </div>
   );

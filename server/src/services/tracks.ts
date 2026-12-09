@@ -60,6 +60,7 @@ interface TrackRow {
   track_number: number | null;
   duration_sec: number | null;
   thumbnail: string | null;
+  thumbnail_source?: string | null;
   youtube_id: string | null;
   spotify_uri: string | null;
   file_path: string | null;
@@ -85,6 +86,7 @@ function toTrack(row: TrackRow): Track {
     trackNumber: row.track_number ?? null,
     durationSec: row.duration_sec,
     thumbnail: row.thumbnail,
+    thumbnailSource: row.thumbnail_source ?? null,
     youtubeId: row.youtube_id,
     spotifyUri: row.spotify_uri,
     filePath: row.file_path,
@@ -141,11 +143,13 @@ export class TrackRepository {
         ? normalizeYoutubeMetadata({ title: result.title, artist: result.artist })
         : { title: result.title, artist: result.artist ?? '' };
     const id = randomUUID();
+    const initialThumb = result.thumbnail ?? null;
+    const initialSource = initialThumb && /^https?:\/\//i.test(initialThumb) ? initialThumb : null;
     this.db
       .prepare(
-        `INSERT INTO tracks (id, source, source_id, title, artist, album, duration_sec, thumbnail,
+        `INSERT INTO tracks (id, source, source_id, title, artist, album, duration_sec, thumbnail, thumbnail_source,
           youtube_id, spotify_uri, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
       )
       .run(
         id,
@@ -155,7 +159,8 @@ export class TrackRepository {
         normalized.artist,
         result.album ?? null,
         result.durationSec ?? null,
-        result.thumbnail ?? null,
+        initialThumb,
+        initialSource,
         result.source === 'youtube' ? result.sourceId : null,
         result.spotifyUri ?? null,
         Date.now(),
@@ -212,7 +217,17 @@ export class TrackRepository {
     patch: Partial<
       Pick<
         Track,
-        'status' | 'progress' | 'error' | 'filePath' | 'videoPath' | 'youtubeId' | 'spotifyUri' | 'durationSec' | 'thumbnail' | 'genreManual'
+        | 'status'
+        | 'progress'
+        | 'error'
+        | 'filePath'
+        | 'videoPath'
+        | 'youtubeId'
+        | 'spotifyUri'
+        | 'durationSec'
+        | 'thumbnail'
+        | 'thumbnailSource'
+        | 'genreManual'
       >
     > &
       TrackMetadataPatch,
@@ -227,6 +242,7 @@ export class TrackRepository {
       spotifyUri: 'spotify_uri',
       durationSec: 'duration_sec',
       thumbnail: 'thumbnail',
+      thumbnailSource: 'thumbnail_source',
       title: 'title',
       artist: 'artist',
       album: 'album',
@@ -248,13 +264,83 @@ export class TrackRepository {
     );
   }
 
-  /** Tracks whose cover comes from a remote source (Spotify/YouTube), for cover review (#85). */
+  /** Tracks whose cover comes from a remote source (Spotify/YouTube), for cover review (#85, #124). */
   listRemoteTracks(): Track[] {
     return (
       this.db
         .prepare("SELECT * FROM tracks WHERE source IN ('spotify', 'youtube') ORDER BY created_at ASC")
         .all() as unknown as TrackRow[]
     ).map(toTrack);
+  }
+
+  /** Remote tracks matching a category (and optional subgenre), regardless of download status (#124). */
+  listRemoteTracksByCategory(category: string, subgenre?: string | null): Track[] {
+    const params: string[] = [category];
+    let subFilter = '';
+    const trimmedSub = subgenre?.trim();
+    if (trimmedSub) {
+      subFilter = 'AND LOWER(TRIM(subgenre)) = LOWER(TRIM(?))';
+      params.push(trimmedSub);
+    }
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM tracks
+            WHERE source IN ('spotify', 'youtube')
+              AND LOWER(TRIM(genre)) = LOWER(TRIM(?)) ${subFilter}
+            ORDER BY created_at ASC`,
+        )
+        .all(...params) as unknown as TrackRow[]
+    ).map(toTrack);
+  }
+
+  /** Remote tracks matching an artist name, regardless of download status (#124). */
+  listRemoteTracksByArtist(artist: string): Track[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM tracks
+            WHERE source IN ('spotify', 'youtube')
+              AND LOWER(TRIM(artist)) = LOWER(TRIM(?))
+            ORDER BY created_at ASC`,
+        )
+        .all(artist) as unknown as TrackRow[]
+    ).map(toTrack);
+  }
+
+  /** Remote tracks matching an album (and optional artist), regardless of download status (#124). */
+  listRemoteTracksByAlbum(album: string, artist?: string | null): Track[] {
+    const params: string[] = [album];
+    let artistFilter = '';
+    const trimmedArtist = artist?.trim();
+    if (trimmedArtist) {
+      artistFilter = 'AND LOWER(TRIM(artist)) = LOWER(TRIM(?))';
+      params.push(trimmedArtist);
+    }
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM tracks
+            WHERE source IN ('spotify', 'youtube')
+              AND LOWER(TRIM(album)) = LOWER(TRIM(?)) ${artistFilter}
+            ORDER BY created_at ASC`,
+        )
+        .all(...params) as unknown as TrackRow[]
+    ).map(toTrack);
+  }
+
+  /** Fetches tracks by explicit ID list, deduplicated and preserving request order (#124). */
+  listByIds(ids: readonly string[]): Track[] {
+    const out: Track[] = [];
+    const seen = new Set<string>();
+    for (const rawId of ids) {
+      const id = rawId.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const track = this.get(id);
+      if (track) out.push(track);
+    }
+    return out;
   }
 
   /** True when the track's audio file is available on disk. */
