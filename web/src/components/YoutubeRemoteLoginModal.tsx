@@ -205,7 +205,7 @@ export function YoutubeRemoteLoginModal({ open, onClose, onCompleted, onToast }:
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/85 sm:items-center sm:p-4"
       onClick={handleClose}
     >
       <div
@@ -215,7 +215,7 @@ export function YoutubeRemoteLoginModal({ open, onClose, onCompleted, onToast }:
         aria-modal="true"
         aria-labelledby="youtube-remote-login-title"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[95dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-white/15 bg-panel shadow-2xl outline-none sm:rounded-3xl"
+        className="flex max-h-[95dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-white/15 bg-panel shadow-lg outline-none sm:rounded-3xl"
       >
         <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
           <div className="min-w-0">
@@ -308,7 +308,14 @@ export function YoutubeRemoteLoginModal({ open, onClose, onCompleted, onToast }:
               <button type="button" disabled={busy} onClick={() => send({ type: 'key', key: 'Tab' })} className={KEY_BUTTON}>
                 Tab
               </button>
-              <button type="button" disabled={busy} onClick={() => send({ type: 'key', key: 'Backspace' })} className={KEY_BUTTON}>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label="Apagar caractere"
+                title="Apagar (Backspace)"
+                onClick={() => send({ type: 'key', key: 'Backspace' })}
+                className={KEY_BUTTON}
+              >
                 ⌫
               </button>
               <button
@@ -322,7 +329,14 @@ export function YoutubeRemoteLoginModal({ open, onClose, onCompleted, onToast }:
               <button type="button" disabled={busy} onClick={() => send({ type: 'back' })} className={KEY_BUTTON}>
                 ← Voltar
               </button>
-              <button type="button" disabled={busy} onClick={() => send({ type: 'reload' })} className={KEY_BUTTON}>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label="Recarregar página de login"
+                title="Recarregar"
+                onClick={() => send({ type: 'reload' })}
+                className={KEY_BUTTON}
+              >
                 ↻
               </button>
             </div>

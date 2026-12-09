@@ -357,7 +357,9 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
       const sessionId = typeof msg.params.sessionId === 'number' ? msg.params.sessionId : null;
       const meta = (msg.params.metadata ?? {}) as { deviceWidth?: number; deviceHeight?: number };
       if (sessionId !== null) {
-        void this.sendCdp('Page.screencastFrameAck', { sessionId }).catch(() => {});
+        void this.sendCdp('Page.screencastFrameAck', { sessionId }).catch((err) => {
+          this.log(`[youtube-remote-login] aviso ao confirmar frame CDP: ${err instanceof Error ? err.message : String(err)}`);
+        });
       }
       if (data) {
         const frame: YoutubeRemoteLoginFrame = {
@@ -551,7 +553,9 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
   async cancelSession(message = 'Login cancelado.'): Promise<void> {
     await this.closeDedicatedTargetIfNeeded();
     this.cleanupCdpOnly();
-    await this.mediaHealth.cancelTvLogin().catch(() => {});
+    await this.mediaHealth.cancelTvLogin().catch((err) => {
+      this.log(`[youtube-remote-login] aviso ao encerrar janela de login: ${err instanceof Error ? err.message : String(err)}`);
+    });
     this.setStatus({
       active: false,
       phase: 'idle',
