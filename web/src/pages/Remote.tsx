@@ -269,14 +269,21 @@ export const Remote = ({
     };
   }, [isSpotifyFollow, activeSpotifyFollow]);
   const current = isSpotifyFollow ? followCurrentEntry : state.nowPlaying?.item;
-  const activePosition = isSpotifyFollow
-    ? wsSpotifyFollow
-      ? followPosition
-      : {
-          positionSec: activeSpotifyFollow?.nowPlaying?.positionSec ?? 0,
-          paused: activeSpotifyFollow?.nowPlaying?.paused ?? true,
-        }
-    : position;
+  const activePosition = useMemo(() => {
+    if (!isSpotifyFollow) return position;
+    if (wsSpotifyFollow) return followPosition;
+    return {
+      positionSec: activeSpotifyFollow?.nowPlaying?.positionSec ?? 0,
+      paused: activeSpotifyFollow?.nowPlaying?.paused ?? true,
+    };
+  }, [
+    isSpotifyFollow,
+    position,
+    wsSpotifyFollow,
+    followPosition,
+    activeSpotifyFollow?.nowPlaying?.positionSec,
+    activeSpotifyFollow?.nowPlaying?.paused,
+  ]);
   const duration = current?.track.durationSec ?? 0;
   const livePositionSec = useInterpolatedTime(activePosition, Boolean(current), connected, current?.track.durationSec);
   const queueRemainingSec = current ? (duration > 0 ? Math.max(0, duration - livePositionSec) : null) : 0;

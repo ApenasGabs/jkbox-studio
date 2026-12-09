@@ -315,14 +315,21 @@ export function Kiosk() {
       track,
     };
   }, [isSpotifyFollow, activeSpotifyFollow, followSyntheticId]);
-  const activePosition = isSpotifyFollow
-    ? wsSpotifyFollow
-      ? followPosition
-      : {
-          positionSec: activeSpotifyFollow?.nowPlaying?.positionSec ?? 0,
-          paused: activeSpotifyFollow?.nowPlaying?.paused ?? true,
-        }
-    : position;
+  const activePosition = useMemo(() => {
+    if (!isSpotifyFollow) return position;
+    if (wsSpotifyFollow) return followPosition;
+    return {
+      positionSec: activeSpotifyFollow?.nowPlaying?.positionSec ?? 0,
+      paused: activeSpotifyFollow?.nowPlaying?.paused ?? true,
+    };
+  }, [
+    isSpotifyFollow,
+    position,
+    wsSpotifyFollow,
+    followPosition,
+    activeSpotifyFollow?.nowPlaying?.positionSec,
+    activeSpotifyFollow?.nowPlaying?.paused,
+  ]);
   const nowPlaying = state.nowPlaying;
   const current = isSpotifyFollow ? followCurrentEntry : nowPlaying?.item;
   const spotifyTimeSec = useInterpolatedTime(
@@ -800,6 +807,25 @@ export function Kiosk() {
   const togglePlayRef = useRef(togglePlay);
   togglePlayRef.current = togglePlay;
 
+  const selectActiveStageMode = useCallback(
+    (next: StageMode) => {
+      if (isSpotifyFollow) setFollowStageOverride(next);
+      else setStageMode(next);
+    },
+    [isSpotifyFollow],
+  );
+  const toggleActiveVideoLyricsOverlay = useCallback(() => {
+    if (isSpotifyFollow) setFollowOverlayOverride((v) => !(v ?? true));
+    else setVideoLyricsOverlay((v) => !v);
+  }, [isSpotifyFollow]);
+  const setActiveVideoLyricsOverlay = useCallback(
+    (value: boolean) => {
+      if (isSpotifyFollow) setFollowOverlayOverride(value);
+      else setVideoLyricsOverlay(value);
+    },
+    [isSpotifyFollow],
+  );
+
   const kioskControlRef = useRef<(control: KioskControl) => void>(() => {});
   kioskControlRef.current = (control: KioskControl) => {
     switch (control.action) {
@@ -828,14 +854,14 @@ export function Kiosk() {
           setCinemaMode(true);
         } else {
           setCinemaMode(false);
-          setStageMode(control.value);
+          selectActiveStageMode(control.value);
         }
         return;
       case 'reactions':
         setReactionsEnabled(control.value);
         return;
       case 'videoLyricsOverlay':
-        setVideoLyricsOverlay(control.value);
+        setActiveVideoLyricsOverlay(control.value);
         return;
     }
   };
@@ -1470,10 +1496,18 @@ export function Kiosk() {
       if (action === 'CYCLE_STAGE') {
         const availableModes: StageMode[] =
           effectiveConfig?.videoMode === 'off' ? ['cover', 'lyrics'] : ['cover', 'lyrics', 'video'];
-        setStageMode((prev) => {
-          const idx = availableModes.indexOf(prev);
-          return availableModes[(idx + 1) % availableModes.length] ?? 'cover';
-        });
+        if (isSpotifyFollow) {
+          setFollowStageOverride((prev) => {
+            const currentMode = prev ?? 'video';
+            const idx = availableModes.indexOf(currentMode);
+            return availableModes[(idx + 1) % availableModes.length] ?? 'cover';
+          });
+        } else {
+          setStageMode((prev) => {
+            const idx = availableModes.indexOf(prev);
+            return availableModes[(idx + 1) % availableModes.length] ?? 'cover';
+          });
+        }
         return;
       }
 
@@ -1738,10 +1772,8 @@ export function Kiosk() {
                 videoMode={config?.videoMode}
                 videoLyricsOverlay={activeVideoLyricsOverlay}
                 spotifyBadge={spotifyBadge}
-                onSelectStageMode={(next) => (isSpotifyFollow ? setFollowStageOverride(next) : setStageMode(next))}
-                onToggleVideoLyrics={() =>
-                  isSpotifyFollow ? setFollowOverlayOverride((v) => !(v ?? true)) : setVideoLyricsOverlay((v) => !v)
-                }
+                onSelectStageMode={selectActiveStageMode}
+                onToggleVideoLyrics={toggleActiveVideoLyricsOverlay}
                 onOpenSettings={() => setSettingsOpen(true)}
                 onAddPlaylist={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
               />
@@ -1799,10 +1831,10 @@ export function Kiosk() {
                     effectiveStageMode={effectiveStageMode}
                     hasVideoAvailable={hasVideoAvailable}
                     videoMode={config?.videoMode}
-                    videoLyricsOverlay={videoLyricsOverlay}
+                    videoLyricsOverlay={activeVideoLyricsOverlay}
                     spotifyBadge={spotifyBadge}
-                    onSelectStageMode={setStageMode}
-                    onToggleVideoLyrics={() => setVideoLyricsOverlay((v) => !v)}
+                    onSelectStageMode={selectActiveStageMode}
+                    onToggleVideoLyrics={toggleActiveVideoLyricsOverlay}
                     onOpenSettings={() => setSettingsOpen(true)}
                     onAddPlaylist={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
                   />
