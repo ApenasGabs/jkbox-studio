@@ -214,9 +214,24 @@ export const createApp = ({
     }
   });
 
-  api.post('/system/youtube-tv-login/start', requireHost, requireMediaHealth, async (_req, res, next) => {
+  api.post('/system/youtube-tv-login/start', requireHost, requireMediaHealth, async (req, res, next) => {
     try {
-      res.json(await jukebox.mediaHealth!.startTvLogin());
+      const remote = req.body?.remote === true;
+      res.json(await jukebox.mediaHealth!.startTvLogin({ remote }));
+    } catch (err) {
+      if (err instanceof KioskLoginError) return void res.status(err.status).json({ error: err.message });
+      next(err);
+    }
+  });
+
+  api.post('/system/youtube-tv-login/cancel', requireHost, requireMediaHealth, async (_req, res, next) => {
+    try {
+      if (jukebox.youtubeRemoteLogin) {
+        await jukebox.youtubeRemoteLogin.cancelSession();
+        res.json(await jukebox.mediaHealth!.status());
+      } else {
+        res.json(await jukebox.mediaHealth!.cancelTvLogin());
+      }
     } catch (err) {
       if (err instanceof KioskLoginError) return void res.status(err.status).json({ error: err.message });
       next(err);
@@ -225,7 +240,11 @@ export const createApp = ({
 
   api.post('/system/youtube-tv-login/finish', requireHost, requireMediaHealth, async (_req, res, next) => {
     try {
-      res.json(await jukebox.mediaHealth!.finishTvLogin());
+      if (jukebox.youtubeRemoteLogin?.status.active) {
+        res.json(await jukebox.youtubeRemoteLogin.finishSession());
+      } else {
+        res.json(await jukebox.mediaHealth!.finishTvLogin());
+      }
     } catch (err) {
       if (err instanceof KioskLoginError) return void res.status(err.status).json({ error: err.message });
       next(err);

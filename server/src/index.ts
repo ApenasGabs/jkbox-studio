@@ -92,7 +92,7 @@ async function main() {
 
   const app = createApp({ config, jukebox, mdns, hostAuth, systemUpdate, version: installedVersion });
   listeners.attachApp(app);
-  attachRealtime(listeners.primaryServer, jukebox, { mdns });
+  attachRealtime(listeners.primaryServer, jukebox, { mdns, hostAuth });
   mdns.start();
   writeStdout(`[jkbox] ouvindo em http://0.0.0.0:${listeners.primaryPort}`);
   writeStdout(`[jkbox] dados em ${config.dataDir}`);

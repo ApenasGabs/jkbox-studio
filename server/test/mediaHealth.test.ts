@@ -163,6 +163,7 @@ describe('HTTP API /api/system/media + /api/system/youtube-cookies (#92)', () =>
         updatedAt: null,
         loginOpen: false,
         supported: true,
+        remoteInteractive: false,
       },
       cookies: { present: false, updatedAt: null, sizeBytes: null },
       youtube: null,

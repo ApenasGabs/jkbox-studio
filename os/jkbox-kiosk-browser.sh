@@ -10,14 +10,18 @@ DRY_RUN=0
 LOGIN_URL="${JKBOX_YOUTUBE_LOGIN_URL:-https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F}"
 LOGIN_PID_FILE="${JKBOX_YOUTUBE_LOGIN_PID_FILE:-/tmp/jkbox-youtube-login.pid}"
 PROFILE_DIR="${JKBOX_CHROMIUM_PROFILE_DIR:-${HOME}/.config/chromium/Default}"
+CDP_PORT="${JKBOX_YOUTUBE_LOGIN_CDP_PORT:-9223}"
+REMOTE_LOGIN=0
 
 usage() {
   cat <<'EOF'
-Uso: jkbox-kiosk-browser.sh [--dry-run] [--youtube-login [url]] [--youtube-close] [--youtube-logout]
+Uso: jkbox-kiosk-browser.sh [--dry-run] [--youtube-login [url]] [--remote-login] [--cdp-port <porta>] [--youtube-close] [--youtube-logout]
 
 Opções:
   --dry-run                Imprime KIOSK_URL / HEALTH_URL (ou comando de login) sem abrir o Chromium
-  --youtube-login [url]    Abre janela do YouTube/Google em tela cheia sobre o kiosk para login pela TV
+  --youtube-login [url]    Abre janela do YouTube/Google no perfil do kiosk para login
+  --remote-login           Inicia o login com CDP local (127.0.0.1) dimensionado para espelhamento no /remote
+  --cdp-port <porta>       Porta local (127.0.0.1) do Chrome DevTools Protocol para login remoto (padrão: 9223)
   --youtube-close          Fecha a janela temporária de login no YouTube e devolve o foco ao kiosk
   --youtube-logout         Fecha a janela de login e limpa os cookies do perfil Chromium do kiosk
   -h, --help               Exibe esta ajuda
@@ -38,6 +42,18 @@ while [ "$#" -gt 0 ]; do
       else
         shift
       fi
+      ;;
+    --remote-login)
+      REMOTE_LOGIN=1
+      shift
+      ;;
+    --cdp-port)
+      if [ "$#" -lt 2 ] || ! printf '%s' "${2:-}" | grep -Eq '^[0-9]+$'; then
+        printf '[jkbox-kiosk-browser] ERRO: --cdp-port exige uma porta numérica.\n' >&2
+        exit 2
+      fi
+      CDP_PORT="$2"
+      shift 2
       ;;
     --youtube-close)
       MODE="youtube-close"
@@ -167,8 +183,13 @@ if [ "$MODE" = "youtube-login" ]; then
     printf '[jkbox-kiosk-browser] ERRO: URL de login inválida (permitido apenas google.com/youtube.com): %s\n' "$LOGIN_URL" >&2
     exit 2
   fi
+  if ! printf '%s' "$CDP_PORT" | grep -Eq '^[0-9]+$' || [ "$CDP_PORT" -lt 1024 ] || [ "$CDP_PORT" -gt 65535 ]; then
+    printf '[jkbox-kiosk-browser] ERRO: porta CDP inválida: %s\n' "$CDP_PORT" >&2
+    exit 2
+  fi
   if [ "$DRY_RUN" -eq 1 ]; then
-    printf 'MODE=youtube-login\nLOGIN_URL=%s\nPROFILE_DIR=%s\n' "$LOGIN_URL" "$PROFILE_DIR"
+    printf 'MODE=youtube-login\nLOGIN_URL=%s\nPROFILE_DIR=%s\nREMOTE_LOGIN=%s\nCDP_PORT=%s\nREMOTE_DEBUGGING_ADDRESS=127.0.0.1\n' \
+      "$LOGIN_URL" "$PROFILE_DIR" "$REMOTE_LOGIN" "$CDP_PORT"
     exit 0
   fi
   BROWSER_BIN="$(find_browser || true)"
@@ -178,9 +199,22 @@ if [ "$MODE" = "youtube-login" ]; then
   fi
   ensure_display_env
   close_login_window
+  USER_DATA_DIR="$(dirname "$PROFILE_DIR")"
+  PROFILE_NAME="$(basename "$PROFILE_DIR")"
+  EXTRA_FLAGS=(
+    --user-data-dir="$USER_DATA_DIR"
+    --profile-directory="$PROFILE_NAME"
+    --remote-debugging-address=127.0.0.1
+    --remote-debugging-port="$CDP_PORT"
+  )
+  if [ "$REMOTE_LOGIN" -eq 1 ]; then
+    EXTRA_FLAGS+=(--window-size=480,760)
+  else
+    EXTRA_FLAGS+=(--start-fullscreen)
+  fi
   nohup "$BROWSER_BIN" \
     --new-window \
-    --start-fullscreen \
+    "${EXTRA_FLAGS[@]}" \
     --noerrdialogs \
     --disable-infobars \
     --disable-session-crashed-bubble \
@@ -248,6 +282,8 @@ while true; do
   clear_crash_flags
   "$BROWSER_BIN" \
     --kiosk \
+    --remote-debugging-address=127.0.0.1 \
+    --remote-debugging-port="$CDP_PORT" \
     --noerrdialogs \
     --disable-infobars \
     --disable-session-crashed-bubble \

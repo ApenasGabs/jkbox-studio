@@ -7,10 +7,12 @@ export interface YoutubeMediaPanelProps {
   reloadKey?: number;
   /** Optional initial state (tests / SSR). */
   initialStatus?: MediaStatus | null;
+  /** When provided (on `/remote`), opens the interactive phone login modal instead of TV-only login (#125). */
+  onOpenRemoteLogin?: () => void;
   /** Overridable transport for tests. */
   fetchStatus?: () => Promise<MediaStatus>;
   runCheck?: () => Promise<MediaStatus>;
-  startTvLogin?: () => Promise<MediaStatus>;
+  startTvLogin?: (options?: { remote?: boolean }) => Promise<MediaStatus>;
   finishTvLogin?: () => Promise<MediaStatus>;
   logoutTv?: () => Promise<MediaStatus>;
   uploadCookies?: (content: string) => Promise<MediaStatus>;
@@ -57,9 +59,10 @@ export function YoutubeMediaPanel({
   onToast,
   reloadKey = 0,
   initialStatus,
+  onOpenRemoteLogin,
   fetchStatus = () => api.mediaStatus(),
   runCheck = () => api.checkMedia(),
-  startTvLogin = () => api.startYoutubeTvLogin(),
+  startTvLogin = (opts) => api.startYoutubeTvLogin(opts),
   finishTvLogin = () => api.finishYoutubeTvLogin(),
   logoutTv = () => api.logoutYoutubeTv(),
   uploadCookies = (content) => api.uploadYoutubeCookies(content),
@@ -122,11 +125,15 @@ export function YoutubeMediaPanel({
   };
 
   const onStartTvLogin = async () => {
+    if (onOpenRemoteLogin) {
+      onOpenRemoteLogin();
+      return;
+    }
     setBusy('tv-start');
     try {
-      const next = await startTvLogin();
+      const next = await startTvLogin({ remote: true });
       setStatus(next);
-      onToast('Tela de login aberta na TV — entre com uma conta secundária e toque em "Concluir login na TV"');
+      onToast('QR Code exibido na TV — escaneie com o celular do Host para fazer login pelo /remote');
     } catch (err) {
       handleError(err, 'Falha ao abrir login na TV');
     } finally {
@@ -272,8 +279,10 @@ export function YoutubeMediaPanel({
 
           <p className="text-xs text-zinc-400">
             Se o YouTube pedir confirmação de robô na festa, toque em{' '}
-            <strong className="font-semibold text-zinc-200">Entrar no YouTube pela TV</strong>. Recomendamos usar uma{' '}
-            <strong className="font-semibold text-zinc-200">conta secundária</strong> do Google/YouTube.
+            <strong className="font-semibold text-zinc-200">
+              {onOpenRemoteLogin ? 'Entrar no YouTube pelo celular' : 'Entrar no YouTube pela TV'}
+            </strong>
+            . Recomendamos usar uma <strong className="font-semibold text-zinc-200">conta secundária</strong> do Google/YouTube.
           </p>
 
           <div className="flex flex-wrap gap-2">
@@ -291,7 +300,11 @@ export function YoutubeMediaPanel({
               disabled={busy !== null}
               className={`${BUTTON} bg-accent text-white hover:brightness-110`}
             >
-              {busy === 'tv-start' ? 'Abrindo na TV…' : 'Entrar no YouTube pela TV'}
+              {busy === 'tv-start'
+                ? 'Abrindo…'
+                : onOpenRemoteLogin
+                  ? 'Entrar no YouTube pelo celular'
+                  : 'Entrar no YouTube pela TV'}
             </button>
             {tvLoginOpen && (
               <button

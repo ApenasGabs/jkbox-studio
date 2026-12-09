@@ -41,6 +41,7 @@ import type {
 import { isCanonicalCategory, type AutocategorizeSummary, type ClassifierService } from './classifier.js';
 import { normalizeTrackDedupeKey, type DiscoveryService } from './discovery.js';
 import type { MediaHealthService } from './mediaHealth.js';
+import type { YoutubeRemoteLoginService } from './youtubeRemoteLogin.js';
 import { YtdlpError } from '../lib/ytdlpErrors.js';
 import { isDownloadPriority, type DownloadManager } from './downloads.js';
 import type { LyricsPrefetchSummary, LyricsService } from './lyrics.js';
@@ -236,6 +237,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   public lyricsPrefetchEnabled = true;
   /** yt-dlp/YouTube diagnostics and cookies management for the Host panel (#92). */
   public mediaHealth?: MediaHealthService;
+  /** Interactive YouTube login mirrored from TV Chromium to `/remote` via local CDP (#125). */
+  public youtubeRemoteLogin?: YoutubeRemoteLoginService;
   private lyricsBackfill: Promise<LyricsPrefetchSummary> | null = null;
 
   constructor(
@@ -2627,5 +2630,6 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     if (this.importTimer) clearInterval(this.importTimer);
     this.stopSpotifyPolling();
     this.stopSpotifyFollowPolling();
+    this.youtubeRemoteLogin?.stop();
   }
 }
