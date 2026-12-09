@@ -256,9 +256,29 @@ export interface SpotifyPlaybackState {
   track: SearchResult | null;
 }
 
+export interface SpotifyQueueState {
+  currentlyPlaying: SearchResult | null;
+  queue: SearchResult[];
+}
+
+export interface SpotifyFollowNowPlaying {
+  track: Track;
+  positionSec: number;
+  paused: boolean;
+  updatedAt: number;
+}
+
+export interface SpotifyFollowState {
+  active: boolean;
+  deviceName: string | null;
+  nowPlaying: SpotifyFollowNowPlaying | null;
+  upNext: Track[];
+}
+
 export type PlaybackOutput =
   | { type: 'local' }
-  | { type: 'spotify'; deviceId: string; deviceName: string };
+  | { type: 'spotify'; deviceId: string; deviceName: string }
+  | { type: 'spotify_follow'; deviceName: string | null };
 
 export type LyricsSource = 'lrclib' | 'local' | 'none';
 

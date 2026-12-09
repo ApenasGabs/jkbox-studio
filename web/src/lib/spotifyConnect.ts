@@ -41,16 +41,26 @@ export function spotifyDeviceLabel(type: string): string {
   return DEVICE_LABELS[type] ?? (type || 'Spotify Connect');
 }
 
-/** Formats the active output badge when playing via Spotify Connect, or null for local playback. */
+/** Formats the active output badge when playing via Spotify Connect or Follow mode, or null for local playback. */
 export function formatSpotifyOutputBadge(output: PlaybackOutput): string | null {
-  if (output.type !== 'spotify') return null;
-  return `🔊 ${output.deviceName} · Spotify Connect`;
+  if (output.type === 'spotify') {
+    return `🔊 ${output.deviceName} · Spotify Connect`;
+  }
+  if (output.type === 'spotify_follow') {
+    return output.deviceName ? `Acompanhando Spotify · ${output.deviceName}` : 'Acompanhando Spotify';
+  }
+  return null;
 }
 
-/** Formats a discrete stage badge indicating muted video is synced with Spotify Connect audio. */
+/** Formats a discrete stage badge indicating muted video is synced with Spotify audio. */
 export function formatSpotifyVideoSyncBadge(output: PlaybackOutput): string | null {
-  if (output.type !== 'spotify') return null;
-  return `🔊 ${output.deviceName} · Vídeo sincronizado`;
+  if (output.type === 'spotify') {
+    return `🔊 ${output.deviceName} · Vídeo sincronizado`;
+  }
+  if (output.type === 'spotify_follow') {
+    return output.deviceName ? `${output.deviceName} · Vídeo sincronizado` : 'Spotify · Vídeo sincronizado';
+  }
+  return null;
 }
 
 /** Normalizes Spotify Connect API errors into actionable messages and error codes. */

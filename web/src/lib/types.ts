@@ -220,14 +220,30 @@ export interface SpotifyDevice {
   supportsVolume: boolean;
 }
 
+export interface SpotifyFollowNowPlaying {
+  track: Track;
+  positionSec: number;
+  paused: boolean;
+  updatedAt: number;
+}
+
+export interface SpotifyFollowState {
+  active: boolean;
+  deviceName: string | null;
+  nowPlaying: SpotifyFollowNowPlaying | null;
+  upNext: Track[];
+}
+
 export type PlaybackOutput =
   | { type: 'local' }
-  | { type: 'spotify'; deviceId: string; deviceName: string };
+  | { type: 'spotify'; deviceId: string; deviceName: string }
+  | { type: 'spotify_follow'; deviceName: string | null };
 
 export interface SpotifyStatus {
   configured: boolean;
   connected: boolean;
   playbackAuthorized: boolean;
+  playbackReadAuthorized?: boolean;
   playlistId: string | null;
   playlistUrl: string | null;
   redirectUri: string | null;
@@ -318,6 +334,7 @@ export interface AppConfig {
   smartShuffle?: SmartShuffleState;
   smartShuffleEnabled?: boolean;
   playbackOutput: PlaybackOutput;
+  spotifyFollow?: SpotifyFollowState;
   kioskSettings?: KioskSettings;
   spotify: SpotifyStatus;
   mdns?: MdnsStatus | null;
@@ -386,10 +403,13 @@ export type ServerMessage =
       type: 'state';
       state: JukeboxState;
       playbackOutput?: PlaybackOutput;
+      spotifyFollow?: SpotifyFollowState;
       autoDj?: AutoDjConfig;
       smartShuffle?: SmartShuffleState;
       kioskSettings?: KioskSettings;
     }
+  | { type: 'spotify_follow'; spotifyFollow: SpotifyFollowState }
+  | { type: 'spotify_follow_progress'; positionSec: number; paused: boolean }
   | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
   | { type: 'kiosk_settings'; kioskSettings: KioskSettings }
   | { type: 'progress'; positionSec: number; paused: boolean }

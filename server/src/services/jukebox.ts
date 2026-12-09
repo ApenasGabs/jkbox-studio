@@ -30,6 +30,7 @@ import type {
   SmartShuffleState,
   SmartShuffleUpdateResponse,
   SpotifyDevice,
+  SpotifyFollowState,
   SpotifyPlaybackState,
   Track,
   TrackSource,
@@ -80,6 +81,8 @@ export interface EnqueueRequest {
 
 export interface JukeboxEvents {
   output: [output: PlaybackOutput];
+  follow: [state: SpotifyFollowState];
+  follow_progress: [positionSec: number, paused: boolean];
   /** `targetClientId` limits the toast to one guest (e.g. who requested a skipped track, #94). */
   notice: [message: string, error: boolean, targetClientId?: string];
   kiosk_control: [control: KioskControl];
@@ -102,6 +105,9 @@ function parsePlaylistPriority(raw: unknown, fallback: PlaylistDownloadPriority)
 }
 const DEFAULT_PLAYLIST_IMPORT_MAX_TRACKS = 500;
 const DEFAULT_SPOTIFY_POLL_MS = 2500;
+const DEFAULT_SPOTIFY_FOLLOW_IDLE_POLL_MS = 10_000;
+const SPOTIFY_FOLLOW_QUEUE_REFRESH_MS = 25_000;
+const SPOTIFY_FOLLOW_LOOKAHEAD_COUNT = 3;
 const SPOTIFY_START_GRACE_MS = 5000;
 /** Search results checked in parallel against the Spotify matcher, and how long search waits for them (#94). */
 const AVAILABILITY_CONCURRENCY = 4;
@@ -147,7 +153,11 @@ function errorDetail(err: unknown): string {
   return err instanceof YtdlpError ? `${err.kind}: ${err.detail}` : errorMessage(err);
 }
 
-function normalizePlaybackOutput(raw: unknown, spotifyConnected: boolean): PlaybackOutput {
+function normalizePlaybackOutput(
+  raw: unknown,
+  spotifyConnected: boolean,
+  spotifyReadAuthorized = true,
+): PlaybackOutput {
   if (!spotifyConnected || !raw || typeof raw !== 'object') return { type: 'local' };
   const candidate = raw as { type?: unknown; deviceId?: unknown; deviceName?: unknown };
   if (candidate.type === 'spotify' && typeof candidate.deviceId === 'string' && candidate.deviceId.trim()) {
@@ -160,6 +170,15 @@ function normalizePlaybackOutput(raw: unknown, spotifyConnected: boolean): Playb
           : 'Spotify Connect',
     };
   }
+  if (candidate.type === 'spotify_follow' && spotifyReadAuthorized) {
+    return {
+      type: 'spotify_follow',
+      deviceName:
+        typeof candidate.deviceName === 'string' && candidate.deviceName.trim()
+          ? candidate.deviceName.trim()
+          : null,
+    };
+  }
   return { type: 'local' };
 }
 
@@ -169,6 +188,18 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private spotifyPollTimer: NodeJS.Timeout | null = null;
   private spotifyPollIntervalMs = DEFAULT_SPOTIFY_POLL_MS;
   private spotifyPollInFlight = false;
+  private followPollTimer: NodeJS.Timeout | null = null;
+  private followPollInFlight = false;
+  private followIdlePollMs = DEFAULT_SPOTIFY_FOLLOW_IDLE_POLL_MS;
+  private followQueueRefreshMs = SPOTIFY_FOLLOW_QUEUE_REFRESH_MS;
+  private followNowPlayingTrackId: string | null = null;
+  private followNowPlayingUri: string | null = null;
+  private followPositionSec = 0;
+  private followPaused = true;
+  private followUpdatedAt = 0;
+  private followDeviceName: string | null = null;
+  private followUpNextTrackIds: string[] = [];
+  private followLastQueueFetchAtMs = 0;
   private spotifyPlaySeq = 0;
   private outputGen = 0;
   private outputSwitchChain: Promise<unknown> = Promise.resolve();
@@ -235,22 +266,41 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       this.settings?.set('autoDjMode', 'vibe');
       this.settings?.set('autoDjPlaylistId', null);
     }
-    this._playbackOutput = normalizePlaybackOutput(this.settings?.get<unknown>('playback_output'), spotify.connected);
+    this._playbackOutput = normalizePlaybackOutput(
+      this.settings?.get<unknown>('playback_output'),
+      spotify.connected,
+      spotify.playbackReadAuthorized,
+    );
     this._kioskSettings = normalizeKioskSettings(this.settings?.get<unknown>('kiosk_settings'));
     queue.setPlayablePredicate((track) => this.isTrackPlayable(track));
     downloads.on('ready', (track) => {
-      const advanced = queue.advanceIfIdle();
-      if (!advanced && queue.isIdleWithoutPlayable()) {
-        this.maybeEnqueueAutoDj();
-      } else if (!advanced && this.hasActiveTrack(new Set([track.id]))) {
-        this.scheduleUrgentPromotion();
+      if (this._playbackOutput.type !== 'spotify_follow') {
+        const advanced = queue.advanceIfIdle();
+        if (!advanced && queue.isIdleWithoutPlayable()) {
+          this.maybeEnqueueAutoDj();
+        } else if (!advanced && this.hasActiveTrack(new Set([track.id]))) {
+          this.scheduleUrgentPromotion();
+        }
+      } else if (this.isFollowTrackedId(track.id)) {
+        const isCurrent = track.id === this.followNowPlayingTrackId;
+        const isImmediateNext = track.id === this.followUpNextTrackIds[0];
+        this.downloads.prioritizeVideo(track.id, isCurrent || isImmediateNext ? 'urgent' : 'high', { front: isCurrent });
+        this.emit('follow', this.spotifyFollowState);
       }
       void this.classifyTrackInBackground(track.id);
       this.prefetchLyricsInBackground(track);
     });
+    downloads.on('video', (track) => {
+      if (this.isFollowTrackedId(track.id)) {
+        this.emit('follow', this.spotifyFollowState);
+      }
+    });
     downloads.on('failed', (track) => {
-      if (this.hasActiveTrack(new Set([track.id])) && queue.isIdleWithoutPlayable()) {
+      if (this._playbackOutput.type !== 'spotify_follow' && this.hasActiveTrack(new Set([track.id])) && queue.isIdleWithoutPlayable()) {
         this.maybeEnqueueAutoDj();
+      }
+      if (this.isFollowTrackedId(track.id)) {
+        this.emit('follow', this.spotifyFollowState);
       }
     });
     queue.on('started', (entry) => {
@@ -261,7 +311,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         this.resetSpotifyActiveState();
         void this.playCurrentOnSpotify(entry);
         this.ensureCurrentVideoForSpotify(entry.trackId);
-      } else {
+      } else if (this._playbackOutput.type === 'local') {
         this.downloads.prioritizeVideo(entry.trackId, 'urgent', { front: true });
       }
       if (this._smartShuffleEnabled) {
@@ -289,6 +339,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
     });
     queue.on('drained', () => {
+      if (this._playbackOutput.type === 'spotify_follow') return;
       const autoAdded = this.maybeEnqueueAutoDj();
       if (!autoAdded && this._playbackOutput.type === 'spotify') {
         if (this.activeSpotifyTrackUri) {
@@ -302,6 +353,46 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
   get playbackOutput(): PlaybackOutput {
     return this._playbackOutput;
+  }
+
+  get spotifyFollowState(): SpotifyFollowState {
+    if (this._playbackOutput.type !== 'spotify_follow') {
+      return { active: false, deviceName: null, nowPlaying: null, upNext: [] };
+    }
+    const currentTrack = this.followNowPlayingTrackId ? this.tracks.get(this.followNowPlayingTrackId) : null;
+    const upNext: Track[] = [];
+    for (const id of this.followUpNextTrackIds) {
+      const t = this.tracks.get(id);
+      if (t) upNext.push(t);
+    }
+    const nowMs = Date.now();
+    const elapsedSec =
+      !this.followPaused && this.followUpdatedAt > 0
+        ? Math.min(15, Math.max(0, (nowMs - this.followUpdatedAt) / 1000))
+        : 0;
+    const rawProjectedSec = this.followPositionSec + elapsedSec;
+    const projectedPositionSec =
+      currentTrack?.durationSec && currentTrack.durationSec > 0
+        ? Math.min(currentTrack.durationSec, rawProjectedSec)
+        : rawProjectedSec;
+    return {
+      active: true,
+      deviceName: this.followDeviceName ?? this._playbackOutput.deviceName,
+      nowPlaying: currentTrack
+        ? {
+            track: currentTrack,
+            positionSec: projectedPositionSec,
+            paused: this.followPaused,
+            updatedAt: nowMs,
+          }
+        : null,
+      upNext,
+    };
+  }
+
+  private isFollowTrackedId(trackId: string): boolean {
+    if (this._playbackOutput.type !== 'spotify_follow') return false;
+    return this.followNowPlayingTrackId === trackId || this.followUpNextTrackIds.includes(trackId);
   }
 
   get kioskSettings(): KioskSettings {
@@ -327,6 +418,16 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     }
   }
 
+  setSpotifyFollowPollIntervals(activeMs: number, idleMs?: number, queueRefreshMs?: number): void {
+    this.spotifyPollIntervalMs = Math.max(10, Math.round(activeMs));
+    if (idleMs !== undefined) this.followIdlePollMs = Math.max(10, Math.round(idleMs));
+    if (queueRefreshMs !== undefined) this.followQueueRefreshMs = Math.max(0, Math.round(queueRefreshMs));
+    if (this.followPollTimer) {
+      this.stopSpotifyFollowPolling();
+      this.scheduleSpotifyFollowPoll(this.followPaused ? this.followIdlePollMs : this.spotifyPollIntervalMs);
+    }
+  }
+
   async getSpotifyDevices(): Promise<{ devices: SpotifyDevice[]; playbackOutput: PlaybackOutput }> {
     const devices = await this.spotify.getDevices();
     return { devices, playbackOutput: this._playbackOutput };
@@ -337,7 +438,16 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       () => this.applyPlaybackOutput(deviceId),
       () => this.applyPlaybackOutput(deviceId),
     );
-    this.outputSwitchChain = run.catch(() => {});
+    this.outputSwitchChain = run.catch(() => undefined);
+    return run;
+  }
+
+  setSpotifyFollowMode(): Promise<PlaybackOutput> {
+    const run = this.outputSwitchChain.then(
+      () => this.applySpotifyFollowMode(),
+      () => this.applySpotifyFollowMode(),
+    );
+    this.outputSwitchChain = run.catch(() => undefined);
     return run;
   }
 
@@ -349,6 +459,11 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   }
 
   private commitSpotifyOutput(device: Pick<SpotifyDevice, 'id' | 'name'>): void {
+    const wasFollow = this._playbackOutput.type === 'spotify_follow';
+    this.stopSpotifyFollowPolling();
+    if (wasFollow) {
+      this.resetSpotifyFollowState();
+    }
     this._playbackOutput = { type: 'spotify', deviceId: device.id, deviceName: device.name };
     this.settings?.set('playback_output', this._playbackOutput);
     this.suppressedSpotifyUri = null;
@@ -358,6 +473,9 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       this.ensureCurrentVideoForSpotify(current.item.trackId);
     }
     this.emit('output', this._playbackOutput);
+    if (wasFollow) {
+      this.emit('follow', this.spotifyFollowState);
+    }
     this.queue.emit('change');
   }
 
@@ -367,10 +485,80 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     this.spotifySeenPlaying = false;
   }
 
+  private resetSpotifyFollowState(): void {
+    this.followNowPlayingTrackId = null;
+    this.followNowPlayingUri = null;
+    this.followPositionSec = 0;
+    this.followPaused = true;
+    this.followUpdatedAt = 0;
+    this.followDeviceName = null;
+    this.followUpNextTrackIds = [];
+    this.followLastQueueFetchAtMs = 0;
+  }
+
+  private stopSpotifyFollowPolling(): void {
+    if (this.followPollTimer) {
+      clearTimeout(this.followPollTimer);
+      this.followPollTimer = null;
+    }
+  }
+
+  private scheduleSpotifyFollowPoll(delayMs: number): void {
+    this.stopSpotifyFollowPolling();
+    if (this._playbackOutput.type !== 'spotify_follow') return;
+    this.followPollTimer = setTimeout(() => {
+      this.followPollTimer = null;
+      void this.pollSpotifyFollow();
+    }, Math.max(10, delayMs));
+    this.followPollTimer.unref();
+  }
+
+  private async applySpotifyFollowMode(): Promise<PlaybackOutput> {
+    if (!this.spotify.configured) {
+      throw new SpotifyError('Spotify não configurado (defina SPOTIFY_CLIENT_ID e SPOTIFY_CLIENT_SECRET)', 503);
+    }
+    if (!this.spotify.connected) {
+      throw new SpotifyError('Conecte uma conta Spotify primeiro', 409);
+    }
+    if (!this.spotify.playbackReadAuthorized) {
+      throw new SpotifyError(
+        'Permissão de leitura do playback ausente no token. Clique em Reconectar Spotify.',
+        403,
+        'INSUFFICIENT_SCOPE',
+      );
+    }
+
+    if (this._playbackOutput.type === 'spotify_follow') {
+      void this.pollSpotifyFollow();
+      return this._playbackOutput;
+    }
+
+    this.outputGen += 1;
+    this.spotifyPlaySeq += 1;
+    this.stopSpotifyPolling();
+    this.resetSpotifyActiveState();
+    this.suppressedSpotifyUri = null;
+    this.consecutiveSpotifyMisses = 0;
+    this.stopSpotifyFollowPolling();
+    this.resetSpotifyFollowState();
+
+    this._playbackOutput = { type: 'spotify_follow', deviceName: null };
+    this.settings?.set('playback_output', this._playbackOutput);
+    this.emit('output', this._playbackOutput);
+    this.emit('follow', this.spotifyFollowState);
+    this.queue.emit('change');
+
+    await this.pollSpotifyFollow();
+    return this._playbackOutput;
+  }
+
   private resetToLocalOutput(pauseDeviceId?: string): PlaybackOutput {
     this.outputGen += 1;
     this.spotifyPlaySeq += 1;
     this.stopSpotifyPolling();
+    this.stopSpotifyFollowPolling();
+    const wasFollow = this._playbackOutput.type === 'spotify_follow';
+    this.resetSpotifyFollowState();
     this._playbackOutput = { type: 'local' };
     this.settings?.set('playback_output', this._playbackOutput);
     this.resetSpotifyActiveState();
@@ -380,6 +568,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       void this.spotify.pausePlayback(pauseDeviceId).catch((err) => {
         this.log(`[spotify-connect] falha ao pausar dispositivo anterior: ${errorMessage(err)}`);
       });
+    }
+    if (wasFollow) {
+      const advanced = this.queue.advanceIfIdle();
+      if (!advanced && this._autoDjEnabled && this.queue.isIdleWithoutPlayable()) {
+        this.maybeEnqueueAutoDj();
+      }
     }
     const current = this.queue.state().nowPlaying;
     if (current) {
@@ -391,6 +585,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
     }
     this.emit('output', this._playbackOutput);
+    this.emit('follow', this.spotifyFollowState);
     this.queue.emit('change');
     return this._playbackOutput;
   }
@@ -413,29 +608,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     }
 
     const gen = ++this.outputGen;
-    const devices = await this.spotify.getDevices();
-    if (gen !== this.outputGen || !this.spotify.connected) {
-      return this._playbackOutput;
-    }
-
-    const device = devices.find((d) => d.id === deviceId);
-    if (!device) {
-      throw new SpotifyError('Dispositivo Spotify Connect não encontrado ou indisponível', 404, 'NO_ACTIVE_DEVICE');
-    }
-
-    if (prev.type === 'spotify' && prev.deviceId === device.id) {
-      if (prev.deviceName !== device.name) {
-        this.commitSpotifyOutput(device);
-      }
-      return this._playbackOutput;
-    }
-
-    const nowPlaying = this.queue.state().nowPlaying;
-    const shouldPlay = Boolean(nowPlaying && !nowPlaying.paused);
     const seq = ++this.spotifyPlaySeq;
-    this.stopSpotifyPolling();
-
     const restorePrevPollingIfNeeded = () => {
+      if (this._playbackOutput.type === 'spotify_follow') {
+        this.scheduleSpotifyFollowPoll(this.spotifyPollIntervalMs);
+        return;
+      }
       const current = this.queue.state().nowPlaying;
       if (
         this._playbackOutput.type === 'spotify' &&
@@ -448,6 +626,28 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     };
 
     try {
+      const devices = await this.spotify.getDevices();
+      if (gen !== this.outputGen || !this.spotify.connected) {
+        return this._playbackOutput;
+      }
+
+      const device = devices.find((d) => d.id === deviceId);
+      if (!device) {
+        throw new SpotifyError('Dispositivo Spotify Connect não encontrado ou indisponível', 404, 'NO_ACTIVE_DEVICE');
+      }
+
+      if (prev.type === 'spotify' && prev.deviceId === device.id) {
+        if (prev.deviceName !== device.name) {
+          this.commitSpotifyOutput(device);
+        }
+        return this._playbackOutput;
+      }
+
+      const nowPlaying = this.queue.state().nowPlaying;
+      const shouldPlay = Boolean(nowPlaying && !nowPlaying.paused);
+      this.stopSpotifyPolling();
+      this.stopSpotifyFollowPolling();
+
       if (prev.type === 'spotify' && shouldPlay && nowPlaying && this.activeSpotifyQueueId === nowPlaying.item.id) {
         await this.spotify.transferPlayback(device.id, true);
         if (seq !== this.spotifyPlaySeq || gen !== this.outputGen || this._playbackOutput.type !== 'spotify') {
@@ -554,7 +754,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
   disconnectSpotify(): void {
     this.spotify.disconnect();
-    if (this._playbackOutput.type === 'spotify') {
+    if (this._playbackOutput.type === 'spotify' || this._playbackOutput.type === 'spotify_follow') {
       this.resetToLocalOutput();
     }
   }
@@ -565,6 +765,10 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
   /** Resumes Spotify Connect playback/polling or starts Auto-DJ after a server restart when idle. */
   syncStartupPlayback(): void {
+    if (this._playbackOutput.type === 'spotify_follow') {
+      void this.pollSpotifyFollow();
+      return;
+    }
     this.queue.advanceIfIdle();
     this.promoteActiveQueueDownloads();
     if (this._smartShuffleEnabled) {
@@ -842,6 +1046,174 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     }
   }
 
+  private upsertSpotifyFollowTrack(result: SearchResult, fallbackUri?: string | null): Track {
+    const track = this.tracks.upsertFromResult(result);
+    const uri = result.spotifyUri ?? fallbackUri ?? (result.source === 'spotify' ? `spotify:track:${result.sourceId}` : null);
+    if (!track.spotifyUri && uri) {
+      this.tracks.update(track.id, { spotifyUri: uri });
+      return this.tracks.get(track.id) ?? track;
+    }
+    return track;
+  }
+
+  private prepareSpotifyFollowTrack(track: Track, isCurrent: boolean, lookaheadIndex = 0): void {
+    try {
+      if (isCurrent) {
+        if (!this.tracks.isVideoCached(track)) {
+          void this.downloads.ensureVideo(track.id).catch((err) => {
+            this.log(`[spotify-follow] falha ao baixar vídeo de "${track.title}": ${errorMessage(err)}`);
+          });
+        }
+        if (!this.tracks.isCached(track)) {
+          this.downloads.ensure(track.id, 'high');
+        } else if (!this.tracks.isVideoCached(track)) {
+          this.downloads.prioritizeVideo(track.id, 'urgent', { front: true });
+        }
+      } else {
+        const audioPriority: DownloadPriority = lookaheadIndex === 0 ? 'high' : 'normal';
+        const videoPriority: DownloadPriority = lookaheadIndex === 0 ? 'urgent' : 'high';
+        const cached = this.downloads.ensure(track.id, audioPriority);
+        if (cached && !this.tracks.isVideoCached(track)) {
+          this.downloads.prioritizeVideo(track.id, videoPriority);
+        }
+      }
+    } catch (err) {
+      this.log(`[spotify-follow] falha ao enfileirar download de "${track.title}": ${errorMessage(err)}`);
+    }
+    this.prefetchLyricsInBackground(track);
+  }
+
+  private async refreshSpotifyFollowQueue(gen: number, currentUri: string): Promise<boolean> {
+    this.followLastQueueFetchAtMs = Date.now();
+    try {
+      const queueState = await this.spotify.getPlaybackQueue();
+      if (gen !== this.outputGen || this._playbackOutput.type !== 'spotify_follow') {
+        return false;
+      }
+      const prevUpNextSet = new Set(this.followUpNextTrackIds);
+      const nextIds: string[] = [];
+      const seenUris = new Set<string>([currentUri]);
+      for (const candidate of queueState?.queue ?? []) {
+        if (nextIds.length >= SPOTIFY_FOLLOW_LOOKAHEAD_COUNT) break;
+        const candidateUri = candidate.spotifyUri ?? `spotify:track:${candidate.sourceId}`;
+        if (seenUris.has(candidateUri)) continue;
+        seenUris.add(candidateUri);
+        const track = this.upsertSpotifyFollowTrack(candidate, candidateUri);
+        nextIds.push(track.id);
+        const alreadyTracked = prevUpNextSet.has(track.id);
+        if (!alreadyTracked && track.status !== 'error') {
+          this.prepareSpotifyFollowTrack(track, false, nextIds.length - 1);
+        } else if (alreadyTracked && nextIds.length === 1 && this.tracks.isCached(track) && !this.tracks.isVideoCached(track)) {
+          this.downloads.prioritizeVideo(track.id, 'urgent');
+        }
+      }
+      const changed =
+        nextIds.length !== this.followUpNextTrackIds.length ||
+        nextIds.some((id, idx) => this.followUpNextTrackIds[idx] !== id);
+      this.followUpNextTrackIds = nextIds;
+      return changed;
+    } catch (err) {
+      this.log(`[spotify-follow] falha ao consultar fila do Spotify: ${errorMessage(err)}`);
+      return false;
+    }
+  }
+
+  /**
+   * Passively polls `GET /v1/me/player` (and `GET /v1/me/player/queue` on track changes / periodically)
+   * without ever issuing write/control commands to Spotify or mutating the Jukebox queue.
+   */
+  async pollSpotifyFollow(): Promise<void> {
+    if (this.followPollInFlight) return;
+    if (this._playbackOutput.type !== 'spotify_follow') {
+      this.stopSpotifyFollowPolling();
+      return;
+    }
+
+    const gen = this.outputGen;
+    this.followPollInFlight = true;
+    let nextDelayMs = this.followIdlePollMs;
+    try {
+      const playback = await this.spotify.getPlaybackState();
+      if (gen !== this.outputGen || this._playbackOutput.type !== 'spotify_follow') {
+        return;
+      }
+
+      if (!playback || !playback.track) {
+        const nextDeviceName = playback?.device?.name ?? null;
+        const hadState =
+          this.followNowPlayingTrackId !== null ||
+          this.followUpNextTrackIds.length > 0 ||
+          this.followDeviceName !== nextDeviceName;
+        this.followNowPlayingTrackId = null;
+        this.followNowPlayingUri = null;
+        this.followPositionSec = 0;
+        this.followPaused = true;
+        this.followUpdatedAt = Date.now();
+        this.followDeviceName = nextDeviceName;
+        this.followUpNextTrackIds = [];
+        if (this._playbackOutput.deviceName !== nextDeviceName) {
+          this._playbackOutput = { type: 'spotify_follow', deviceName: nextDeviceName };
+          this.emit('output', this._playbackOutput);
+        }
+        if (hadState) {
+          this.emit('follow', this.spotifyFollowState);
+        }
+        nextDelayMs = this.followIdlePollMs;
+        return;
+      }
+
+      const uri = playback.trackUri ?? playback.track.spotifyUri ?? `spotify:track:${playback.track.sourceId}`;
+      const track = this.upsertSpotifyFollowTrack(playback.track, uri);
+      const nextDeviceName = playback.device?.name ?? null;
+      const trackChanged = uri !== this.followNowPlayingUri || track.id !== this.followNowPlayingTrackId;
+      const pausedChanged = !playback.isPlaying !== this.followPaused;
+      const deviceChanged = nextDeviceName !== this.followDeviceName;
+
+      this.followNowPlayingTrackId = track.id;
+      this.followNowPlayingUri = uri;
+      this.followPositionSec = playback.progressMs / 1000;
+      this.followPaused = !playback.isPlaying;
+      this.followUpdatedAt = Date.now();
+      this.followDeviceName = nextDeviceName;
+
+      if (this._playbackOutput.deviceName !== nextDeviceName) {
+        this._playbackOutput = { type: 'spotify_follow', deviceName: nextDeviceName };
+        this.emit('output', this._playbackOutput);
+      }
+
+      if (trackChanged) {
+        this.prepareSpotifyFollowTrack(track, true);
+      }
+
+      let queueChanged = false;
+      const shouldRefreshQueue =
+        trackChanged ||
+        (playback.isPlaying && Date.now() - this.followLastQueueFetchAtMs >= this.followQueueRefreshMs);
+      if (shouldRefreshQueue) {
+        queueChanged = await this.refreshSpotifyFollowQueue(gen, uri);
+        if (gen !== this.outputGen || this._playbackOutput.type !== 'spotify_follow') {
+          return;
+        }
+      }
+
+      if (trackChanged || pausedChanged || deviceChanged || queueChanged) {
+        this.emit('follow', this.spotifyFollowState);
+      } else {
+        this.emit('follow_progress', this.followPositionSec, this.followPaused);
+      }
+
+      nextDelayMs = playback.isPlaying ? this.spotifyPollIntervalMs : this.followIdlePollMs;
+    } catch (err) {
+      this.log(`[spotify-follow] falha ao consultar estado do Spotify: ${errorMessage(err)}`);
+      nextDelayMs = this.followIdlePollMs;
+    } finally {
+      this.followPollInFlight = false;
+      if (gen === this.outputGen && this._playbackOutput.type === 'spotify_follow') {
+        this.scheduleSpotifyFollowPoll(nextDelayMs);
+      }
+    }
+  }
+
   get autoDjEnabled(): boolean {
     return this._autoDjEnabled;
   }
@@ -998,8 +1370,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
    * Replenishes Smart Shuffle recommendations in background when enabled and an active session exists.
    * Guarded against concurrent invocations (`smartShuffleInFlight`) and error retry storms.
    */
+  private isSpotifyFollowMode(): boolean {
+    return this._playbackOutput.type === 'spotify_follow';
+  }
+
   maybeReplenishSmartShuffle(): Promise<Track[]> {
-    if (!this._smartShuffleEnabled) return Promise.resolve([]);
+    if (!this._smartShuffleEnabled || this.isSpotifyFollowMode()) return Promise.resolve([]);
     if (this.smartShuffleInFlight) {
       this.smartShuffleNeedsRecheck = true;
       return this.smartShuffleInFlight;
@@ -1009,10 +1385,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       const addedAll: Track[] = [];
       do {
         this.smartShuffleNeedsRecheck = false;
+        if (this.isSpotifyFollowMode()) break;
         const batch = await this.replenishSmartShuffleOnce();
         addedAll.push(...batch);
       } while (
         this._smartShuffleEnabled &&
+        !this.isSpotifyFollowMode() &&
         this.smartShuffleNeedsRecheck &&
         Date.now() >= this.smartShuffleCooldownUntil
       );
@@ -1306,6 +1684,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   /** Enqueues a cached track when Auto-DJ is enabled and playback is idle with no playable tracks queued. */
   maybeEnqueueAutoDj(random?: () => number): Track | null {
     if (!this._autoDjEnabled) return null;
+    if (this._playbackOutput.type === 'spotify_follow') return null;
     if (this._playbackOutput.type === 'spotify' && this.consecutiveSpotifyMisses >= 5) return null;
     const { nowPlaying, queue: queued } = this.queue.state();
     if (nowPlaying || queued.some((entry) => this.isTrackPlayable(entry.track))) return null;
@@ -1878,6 +2257,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
    * Smart Shuffle picks further down the queue keep their `low` prefetch level.
    */
   promoteActiveQueueDownloads(): number {
+    if (this._playbackOutput.type === 'spotify_follow') return 0;
     const state = this.queue.state();
     let promoted = 0;
     const lift = (trackId: string) => {
@@ -2246,5 +2626,6 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   stop(): void {
     if (this.importTimer) clearInterval(this.importTimer);
     this.stopSpotifyPolling();
+    this.stopSpotifyFollowPolling();
   }
 }

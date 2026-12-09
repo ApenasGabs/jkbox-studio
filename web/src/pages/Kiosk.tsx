@@ -1,9 +1,10 @@
 import { QRCodeSVG } from 'qrcode.react';
-import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { CatalogBrowser, type DiscoverSimilarRequest } from '../components/CatalogBrowser';
 import { Cover } from '../components/Cover';
 import { DiscoveryModal, type DiscoveryRequestContext } from '../components/DiscoveryModal';
+import { DownloadIcon, EyeIcon, SlidersIcon } from '../components/Icons';
 import { GenreBadges } from '../components/GenreBadges';
 import { LyricsView } from '../components/LyricsView';
 import { MdnsHostnamePanel } from '../components/MdnsHostnamePanel';
@@ -16,6 +17,7 @@ import { QueueList } from '../components/QueueList';
 import { SmartShuffleToggle } from '../components/SmartShuffleToggle';
 import { SourceBadge } from '../components/SourceBadge';
 import { SpotifyConnectSelector } from '../components/SpotifyConnectSelector';
+import { SpotifyFollowSidebar } from '../components/SpotifyFollowSidebar';
 import { useToast } from '../components/Toast';
 import { TrackMetadataModal } from '../components/TrackMetadataModal';
 import { VideoLyricsOverlay } from '../components/VideoLyricsOverlay';
@@ -170,6 +172,8 @@ export function Kiosk() {
     state,
     playbackOutput: wsPlaybackOutput,
     livePlaybackOutput,
+    spotifyFollow: wsSpotifyFollow,
+    followPosition,
     autoDj,
     smartShuffle,
     setSmartShuffle,
@@ -199,6 +203,8 @@ export function Kiosk() {
   const [videoLyricsOverlay, setVideoLyricsOverlay] = useState<boolean>(() =>
     readInitialOverlay(readInitialDefaultView()),
   );
+  const [followStageOverride, setFollowStageOverride] = useState<StageMode | null>(null);
+  const [followOverlayOverride, setFollowOverlayOverride] = useState<boolean | null>(null);
   const [videoFailedQueueId, setVideoFailedQueueId] = useState<number | null>(null);
   const [embedSrc, setEmbedSrc] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -263,6 +269,7 @@ export function Kiosk() {
   const lastSpotifyEmbedSeekMsRef = useRef(0);
   const embedSyncRef = useRef<{ queueId: number; lastTimeSec: number; updatedAtMs: number; paused: boolean } | null>(null);
   const wasSpotifyOutputRef = useRef(false);
+  const followTrackSessionRef = useRef<{ trackId: string | null; id: number }>({ trackId: null, id: -1 });
   const toast = useToast();
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
@@ -272,31 +279,85 @@ export function Kiosk() {
   const listedQueue = queueReorder.orderedQueue;
 
   const playbackOutput = resolvePlaybackOutput(livePlaybackOutput, config, wsPlaybackOutput);
-  const isSpotifyOutput = playbackOutput.type === 'spotify';
+  const isSpotifyConnect = playbackOutput.type === 'spotify';
+  const isSpotifyFollow = playbackOutput.type === 'spotify_follow';
+  const isSpotifyOutput = isSpotifyConnect || isSpotifyFollow;
+  const activeSpotifyFollow = wsSpotifyFollow ?? config?.spotifyFollow ?? null;
+  const followSidebarState =
+    activeSpotifyFollow ??
+    (isSpotifyFollow
+      ? { active: true, deviceName: playbackOutput.deviceName, nowPlaying: null, upNext: [] }
+      : null);
   const spotifyBadge = formatSpotifyOutputBadge(playbackOutput);
   const spotifyVideoBadge = formatSpotifyVideoSyncBadge(playbackOutput);
-  const nowPlaying = state.nowPlaying;
-  const current = nowPlaying?.item;
-  const spotifyTimeSec = useInterpolatedTime(
+  const followTrack = isSpotifyFollow ? activeSpotifyFollow?.nowPlaying?.track ?? null : null;
+  if (followTrack?.id !== followTrackSessionRef.current.trackId) {
+    followTrackSessionRef.current = {
+      trackId: followTrack?.id ?? null,
+      id: followTrackSessionRef.current.id - 1,
+    };
+  }
+  const followSyntheticId = followTrackSessionRef.current.id;
+  const followCurrentEntry = useMemo<QueueEntry | undefined>(() => {
+    if (!isSpotifyFollow || !activeSpotifyFollow?.nowPlaying) return undefined;
+    const track = activeSpotifyFollow.nowPlaying.track;
+    return {
+      id: followSyntheticId,
+      trackId: track.id,
+      requesterId: 'spotify-follow',
+      requesterName: activeSpotifyFollow.deviceName ? `Spotify (${activeSpotifyFollow.deviceName})` : 'Spotify',
+      addedAt: activeSpotifyFollow.nowPlaying.updatedAt,
+      status: 'playing',
+      votes: 0,
+      voters: [],
+      pinnedByHost: false,
+      boostChance: 0,
+      track,
+    };
+  }, [isSpotifyFollow, activeSpotifyFollow, followSyntheticId]);
+  const activePosition = useMemo(() => {
+    if (!isSpotifyFollow) return position;
+    if (wsSpotifyFollow) return followPosition;
+    return {
+      positionSec: activeSpotifyFollow?.nowPlaying?.positionSec ?? 0,
+      paused: activeSpotifyFollow?.nowPlaying?.paused ?? true,
+    };
+  }, [
+    isSpotifyFollow,
     position,
+    wsSpotifyFollow,
+    followPosition,
+    activeSpotifyFollow?.nowPlaying?.positionSec,
+    activeSpotifyFollow?.nowPlaying?.paused,
+  ]);
+  const nowPlaying = state.nowPlaying;
+  const current = isSpotifyFollow ? followCurrentEntry : nowPlaying?.item;
+  const spotifyTimeSec = useInterpolatedTime(
+    activePosition,
     Boolean(current) && isSpotifyOutput,
     connected,
     current?.track.durationSec,
   );
   latestSpotifyTimeSecRef.current = spotifyTimeSec;
-  latestSpotifyPausedRef.current = position.paused;
+  latestSpotifyPausedRef.current = activePosition.paused;
   latestLocalTimeSecRef.current = time.current;
   latestLocalPlayingRef.current = playing;
-  const effectivePlaying = isSpotifyOutput ? !position.paused : playing;
+  const effectivePlaying = isSpotifyOutput ? !activePosition.paused : playing;
   const effectiveCurrentSec = isSpotifyOutput ? spotifyTimeSec : time.current;
   latestEmbedStartSecRef.current = isSpotifyOutput ? spotifyTimeSec : (audioRef.current?.currentTime ?? 0);
-  latestEmbedPlayingRef.current = isSpotifyOutput ? !position.paused : (audioRef.current ? !audioRef.current.paused : playing);
+  latestEmbedPlayingRef.current = isSpotifyOutput ? !activePosition.paused : (audioRef.current ? !audioRef.current.paused : playing);
   const videoAvailableInCache =
     config?.videoMode === 'cache' && Boolean(current?.track.videoPath) && videoFailedQueueId !== current?.id;
-  const videoAvailableInEmbed = config?.videoMode === 'embed' && Boolean(current?.track.youtubeId);
+  const videoAvailableInEmbed = !isSpotifyFollow && config?.videoMode === 'embed' && Boolean(current?.track.youtubeId);
   const hasVideoAvailable = Boolean(current) && (videoAvailableInCache || videoAvailableInEmbed);
+  const activeStagePreference: StageMode = isSpotifyFollow ? (followStageOverride ?? 'video') : stageMode;
+  const activeVideoLyricsOverlay = isSpotifyFollow ? (followOverlayOverride ?? true) : videoLyricsOverlay;
   const effectiveStageMode: StageMode =
-    stageMode === 'video' && !hasVideoAvailable ? (videoLyricsOverlay ? 'lyrics' : 'cover') : stageMode;
+    activeStagePreference === 'video' && !hasVideoAvailable
+      ? activeVideoLyricsOverlay
+        ? 'lyrics'
+        : 'cover'
+      : activeStagePreference;
   const mediaTargets = resolveKioskMediaTargets({
     isSpotifyOutput,
     hasConfig: Boolean(config),
@@ -501,6 +562,11 @@ export function Kiosk() {
     }
   }, [mediaTargets.videoQueueId, mediaTargets.videoTrackId, isSpotifyOutput, clearMediaElement]);
 
+  useEffect(() => {
+    setFollowStageOverride(null);
+    setFollowOverlayOverride(null);
+  }, [isSpotifyFollow]);
+
   // Continuously sync muted `<video>` play/pause & drift against `<audio>` (local) or Spotify Connect.
   useEffect(() => {
     const video = videoRef.current;
@@ -516,7 +582,7 @@ export function Kiosk() {
       : audio && audio.readyState >= 1
         ? audio.currentTime
         : time.current;
-    const targetPaused = isSpotifyOutput ? position.paused : audio ? audio.paused : !playing;
+    const targetPaused = isSpotifyOutput ? activePosition.paused : audio ? audio.paused : !playing;
     const nowMs = performance.now();
 
     const plan = planMutedVideoSync({
@@ -554,7 +620,7 @@ export function Kiosk() {
     current?.id,
     current?.track.durationSec,
     spotifyTimeSec,
-    position.paused,
+    activePosition.paused,
     time.current,
     playing,
   ]);
@@ -652,19 +718,20 @@ export function Kiosk() {
   }, [effectivePlaying, embedSrc, current?.id, current?.track.durationSec]);
 
   useEffect(() => {
+    const syncState = embedSyncRef.current;
     if (
-      !isSpotifyOutput ||
+      !isSpotifyConnect ||
       effectiveStageMode !== 'video' ||
       videoAvailableInCache ||
       !embedSrc ||
       !current ||
       !embedIframeRef.current?.contentWindow ||
-      embedSyncRef.current?.queueId !== current.id
+      !syncState ||
+      syncState.queueId !== current.id
     ) {
       return;
     }
     const nowMs = performance.now();
-    const syncState = embedSyncRef.current;
     const elapsedMs = syncState.paused ? 0 : Math.max(0, nowMs - syncState.updatedAtMs);
     const estimatedEmbedSec = interpolatePlaybackSec(
       syncState.lastTimeSec,
@@ -695,7 +762,7 @@ export function Kiosk() {
         paused: position.paused,
       };
     }
-  }, [isSpotifyOutput, effectiveStageMode, videoAvailableInCache, embedSrc, current?.id, current?.track.durationSec, spotifyTimeSec, position.paused]);
+  }, [isSpotifyConnect, effectiveStageMode, videoAvailableInCache, embedSrc, current?.id, current?.track.durationSec, spotifyTimeSec, position.paused]);
 
   useEffect(() => {
     if (isSpotifyOutput || !playing) return;
@@ -727,8 +794,8 @@ export function Kiosk() {
   };
 
   const togglePlay = () => {
-    if (!current) return;
-    if (isSpotifyOutput) {
+    if (!current || isSpotifyFollow) return;
+    if (isSpotifyConnect) {
       void run(effectivePlaying ? api.spotifyPause : api.spotifyResume);
       return;
     }
@@ -737,6 +804,27 @@ export function Kiosk() {
     if (media.paused) playLocalAudio(media);
     else media.pause();
   };
+  const togglePlayRef = useRef(togglePlay);
+  togglePlayRef.current = togglePlay;
+
+  const selectActiveStageMode = useCallback(
+    (next: StageMode) => {
+      if (isSpotifyFollow) setFollowStageOverride(next);
+      else setStageMode(next);
+    },
+    [isSpotifyFollow],
+  );
+  const toggleActiveVideoLyricsOverlay = useCallback(() => {
+    if (isSpotifyFollow) setFollowOverlayOverride((v) => !(v ?? true));
+    else setVideoLyricsOverlay((v) => !v);
+  }, [isSpotifyFollow]);
+  const setActiveVideoLyricsOverlay = useCallback(
+    (value: boolean) => {
+      if (isSpotifyFollow) setFollowOverlayOverride(value);
+      else setVideoLyricsOverlay(value);
+    },
+    [isSpotifyFollow],
+  );
 
   const kioskControlRef = useRef<(control: KioskControl) => void>(() => {});
   kioskControlRef.current = (control: KioskControl) => {
@@ -744,9 +832,9 @@ export function Kiosk() {
       case 'play':
       case 'pause':
       case 'toggle': {
-        if (!current) return;
+        if (!current || isSpotifyFollow) return;
         const wantPlay = control.action === 'toggle' ? !effectivePlaying : control.action === 'play';
-        if (isSpotifyOutput) {
+        if (isSpotifyConnect) {
           if (wantPlay !== effectivePlaying) void run(wantPlay ? api.spotifyResume : api.spotifyPause);
           return;
         }
@@ -757,7 +845,8 @@ export function Kiosk() {
         return;
       }
       case 'volume':
-        if (isSpotifyOutput) applyStageSpotifyVolume(control.value, true);
+        if (isSpotifyFollow) return;
+        if (isSpotifyConnect) applyStageSpotifyVolume(control.value, true);
         else setVolume(Math.round(control.value) / 100);
         return;
       case 'stage':
@@ -765,14 +854,14 @@ export function Kiosk() {
           setCinemaMode(true);
         } else {
           setCinemaMode(false);
-          setStageMode(control.value);
+          selectActiveStageMode(control.value);
         }
         return;
       case 'reactions':
         setReactionsEnabled(control.value);
         return;
       case 'videoLyricsOverlay':
-        setVideoLyricsOverlay(control.value);
+        setActiveVideoLyricsOverlay(control.value);
         return;
     }
   };
@@ -928,10 +1017,26 @@ export function Kiosk() {
   const progressPct = effectiveDuration > 0 ? Math.min(100, (effectiveCurrentSec / effectiveDuration) * 100) : 0;
   const remainingSec = effectiveDuration > 0 ? Math.max(0, effectiveDuration - effectiveCurrentSec) : Number.POSITIVE_INFINITY;
   const queueRemainingSec = current ? (effectiveDuration > 0 ? Math.max(0, effectiveDuration - effectiveCurrentSec) : null) : 0;
-  const nextUp =
-    (isSpotifyOutput
-      ? state.queue[0]
-      : state.queue.find((entry) => entry.track.status === 'ready') ?? state.queue[0]) ?? null;
+  const followNextTrack = isSpotifyFollow ? activeSpotifyFollow?.upNext[0] ?? null : null;
+  const nextUp: QueueEntry | null = isSpotifyFollow
+    ? followNextTrack
+      ? {
+          id: -999999,
+          trackId: followNextTrack.id,
+          requesterId: 'spotify-follow',
+          requesterName: followNextTrack.videoPath ? 'Spotify · Vídeo pronto' : 'Spotify · Preparando vídeo',
+          addedAt: 0,
+          status: 'queued',
+          votes: 0,
+          voters: [],
+          pinnedByHost: false,
+          boostChance: 0,
+          track: followNextTrack,
+        }
+      : null
+    : (isSpotifyConnect
+        ? state.queue[0]
+        : state.queue.find((entry) => entry.track.status === 'ready') ?? state.queue[0]) ?? null;
   const showUpNextBanner = Boolean(
     current && nextUp && effectiveDuration > 0 && remainingSec <= UP_NEXT_WINDOW_SEC && dismissedUpNextId !== current.id,
   );
@@ -1263,13 +1368,13 @@ export function Kiosk() {
       }
 
       if (command === 'SKIP') {
-        if (current) void run(api.skip);
+        if (current && !isSpotifyFollow) void run(api.skip);
         return;
       }
 
       if (command === 'PLAY') {
         if (current) {
-          togglePlay();
+          togglePlayRef.current();
         } else {
           const candidates = getActiveScopeElements();
           const currentEl = focusedElRef.current;
@@ -1317,6 +1422,7 @@ export function Kiosk() {
       queueDrawerOpen,
       cinemaMode,
       current,
+      isSpotifyFollow,
       getActiveScopeElements,
       focusDefaultInScope,
       setKioskFocus,
@@ -1362,7 +1468,8 @@ export function Kiosk() {
       }
 
       if (action === 'VOL_UP') {
-        if (isSpotifyOutput) {
+        if (isSpotifyFollow) return;
+        if (isSpotifyConnect) {
           applyStageSpotifyVolume(spotifyVolume + 10, true);
         } else {
           setVolume((v) => Math.min(1, Math.round((v + 0.1) * 100) / 100));
@@ -1371,7 +1478,8 @@ export function Kiosk() {
       }
 
       if (action === 'VOL_DOWN') {
-        if (isSpotifyOutput) {
+        if (isSpotifyFollow) return;
+        if (isSpotifyConnect) {
           applyStageSpotifyVolume(spotifyVolume - 10, true);
         } else {
           setVolume((v) => Math.max(0, Math.round((v - 0.1) * 100) / 100));
@@ -1388,10 +1496,18 @@ export function Kiosk() {
       if (action === 'CYCLE_STAGE') {
         const availableModes: StageMode[] =
           effectiveConfig?.videoMode === 'off' ? ['cover', 'lyrics'] : ['cover', 'lyrics', 'video'];
-        setStageMode((prev) => {
-          const idx = availableModes.indexOf(prev);
-          return availableModes[(idx + 1) % availableModes.length] ?? 'cover';
-        });
+        if (isSpotifyFollow) {
+          setFollowStageOverride((prev) => {
+            const currentMode = prev ?? 'video';
+            const idx = availableModes.indexOf(currentMode);
+            return availableModes[(idx + 1) % availableModes.length] ?? 'cover';
+          });
+        } else {
+          setStageMode((prev) => {
+            const idx = availableModes.indexOf(prev);
+            return availableModes[(idx + 1) % availableModes.length] ?? 'cover';
+          });
+        }
         return;
       }
 
@@ -1413,7 +1529,8 @@ export function Kiosk() {
     },
     [
       unlocked,
-      isSpotifyOutput,
+      isSpotifyFollow,
+      isSpotifyConnect,
       applyStageSpotifyVolume,
       spotifyVolume,
       effectiveConfig?.videoMode,
@@ -1602,12 +1719,19 @@ export function Kiosk() {
                   type="button"
                   aria-expanded={queueDrawerOpen}
                   onClick={() => setQueueDrawerOpen((v) => !v)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition sm:text-sm ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition sm:text-sm ${
                     queueDrawerOpen ? 'bg-accent text-white shadow' : 'bg-white/10 hover:bg-white/20'
                   }`}
-                  title="Abrir fila de músicas e QR Code"
+                  title={isSpotifyFollow ? 'Ver próximas faixas do Spotify' : 'Abrir fila de músicas e QR Code'}
                 >
-                  📋 Fila ({listedQueue.length})
+                  {isSpotifyFollow ? (
+                    <>
+                      <EyeIcon className="h-3.5 w-3.5" />
+                      <span>A seguir ({activeSpotifyFollow?.upNext.length ?? 0})</span>
+                    </>
+                  ) : (
+                    `📋 Fila (${listedQueue.length})`
+                  )}
                 </button>
               )}
               <button
@@ -1646,10 +1770,10 @@ export function Kiosk() {
                 effectiveStageMode={effectiveStageMode}
                 hasVideoAvailable={hasVideoAvailable}
                 videoMode={config?.videoMode}
-                videoLyricsOverlay={videoLyricsOverlay}
+                videoLyricsOverlay={activeVideoLyricsOverlay}
                 spotifyBadge={spotifyBadge}
-                onSelectStageMode={setStageMode}
-                onToggleVideoLyrics={() => setVideoLyricsOverlay((v) => !v)}
+                onSelectStageMode={selectActiveStageMode}
+                onToggleVideoLyrics={toggleActiveVideoLyricsOverlay}
                 onOpenSettings={() => setSettingsOpen(true)}
                 onAddPlaylist={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
               />
@@ -1707,10 +1831,10 @@ export function Kiosk() {
                     effectiveStageMode={effectiveStageMode}
                     hasVideoAvailable={hasVideoAvailable}
                     videoMode={config?.videoMode}
-                    videoLyricsOverlay={videoLyricsOverlay}
+                    videoLyricsOverlay={activeVideoLyricsOverlay}
                     spotifyBadge={spotifyBadge}
-                    onSelectStageMode={setStageMode}
-                    onToggleVideoLyrics={() => setVideoLyricsOverlay((v) => !v)}
+                    onSelectStageMode={selectActiveStageMode}
+                    onToggleVideoLyrics={toggleActiveVideoLyricsOverlay}
                     onOpenSettings={() => setSettingsOpen(true)}
                     onAddPlaylist={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
                   />
@@ -1839,7 +1963,7 @@ export function Kiosk() {
                   {spotifyVideoBadge}
                 </div>
               )}
-              {effectiveStageMode === 'video' && videoLyricsOverlay && (
+              {effectiveStageMode === 'video' && activeVideoLyricsOverlay && (
                 <VideoLyricsOverlay
                   lyrics={lyrics}
                   loading={lyricsLoading}
@@ -1881,65 +2005,88 @@ export function Kiosk() {
                       : 'opacity-100'
                 }`}
               >
-                <button
-                  type="button"
-                  data-kiosk-default="true"
-                  onClick={togglePlay}
-                  className="h-14 w-14 rounded-full bg-white text-2xl text-zinc-900 hover:scale-105"
-                  aria-label={effectivePlaying ? 'Pausar' : 'Tocar'}
-                >
-                  {effectivePlaying ? '❚❚' : '▶'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => run(api.skip)}
-                  className="h-12 w-12 rounded-full bg-white/10 text-xl hover:bg-white/20"
-                  aria-label="Pular"
-                >
-                  ⏭
-                </button>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      isSpotifyOutput
-                        ? applyStageSpotifyVolume(spotifyVolume - 10, true)
-                        : setVolume((v) => Math.max(0, Math.round((v - 0.1) * 100) / 100))
-                    }
-                    aria-label="Diminuir volume"
-                    className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-xs font-bold hover:bg-white/20"
+                {isSpotifyFollow ? (
+                  <div
+                    data-testid="kiosk-follow-readonly-bar"
+                    className="flex flex-wrap items-center justify-center gap-2 rounded-full border border-emerald-400/30 bg-black/75 px-4 py-2 text-xs font-medium text-emerald-200"
                   >
-                    🔉-
-                  </button>
-                  <input
-                    type="range"
-                    data-kiosk-focus="skip"
-                    min={0}
-                    max={isSpotifyOutput ? 100 : 1}
-                    step={isSpotifyOutput ? 5 : 0.05}
-                    value={isSpotifyOutput ? spotifyVolume : volume}
-                    onChange={(e) =>
-                      isSpotifyOutput ? applyStageSpotifyVolume(Number(e.target.value), false) : setVolume(Number(e.target.value))
-                    }
-                    className={`w-24 sm:w-28 ${isSpotifyOutput ? 'accent-green-400' : 'accent-accent'}`}
-                    aria-label={isSpotifyOutput ? 'Volume do Spotify Connect' : 'Volume'}
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      isSpotifyOutput
-                        ? applyStageSpotifyVolume(spotifyVolume + 10, true)
-                        : setVolume((v) => Math.min(1, Math.round((v + 0.1) * 100) / 100))
-                    }
-                    aria-label="Aumentar volume"
-                    className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-xs font-bold hover:bg-white/20"
-                  >
-                    🔊+
-                  </button>
-                </div>
+                    <span className="inline-flex items-center gap-1.5">
+                      <EyeIcon className="h-3.5 w-3.5" />
+                      <span>
+                        {effectivePlaying ? 'Acompanhando Spotify' : 'Pausado no Spotify'}
+                        {activeSpotifyFollow?.deviceName ? ` · ${activeSpotifyFollow.deviceName}` : ''}
+                      </span>
+                    </span>
+                    {!videoAvailableInCache && config?.videoMode === 'cache' && current.track.status !== 'error' && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] text-amber-200">
+                        <DownloadIcon className="h-3 w-3" />
+                        <span>Baixando videoclipe…</span>
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      data-kiosk-default="true"
+                      onClick={togglePlay}
+                      className="h-14 w-14 rounded-full bg-white text-2xl text-zinc-900 hover:scale-105"
+                      aria-label={effectivePlaying ? 'Pausar' : 'Tocar'}
+                    >
+                      {effectivePlaying ? '❚❚' : '▶'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => run(api.skip)}
+                      className="h-12 w-12 rounded-full bg-white/10 text-xl hover:bg-white/20"
+                      aria-label="Pular"
+                    >
+                      ⏭
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isSpotifyConnect
+                            ? applyStageSpotifyVolume(spotifyVolume - 10, true)
+                            : setVolume((v) => Math.max(0, Math.round((v - 0.1) * 100) / 100))
+                        }
+                        aria-label="Diminuir volume"
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-xs font-bold hover:bg-white/20"
+                      >
+                        🔉-
+                      </button>
+                      <input
+                        type="range"
+                        data-kiosk-focus="skip"
+                        min={0}
+                        max={isSpotifyConnect ? 100 : 1}
+                        step={isSpotifyConnect ? 5 : 0.05}
+                        value={isSpotifyConnect ? spotifyVolume : volume}
+                        onChange={(e) =>
+                          isSpotifyConnect ? applyStageSpotifyVolume(Number(e.target.value), false) : setVolume(Number(e.target.value))
+                        }
+                        className={`w-24 sm:w-28 ${isSpotifyConnect ? 'accent-green-400' : 'accent-accent'}`}
+                        aria-label={isSpotifyConnect ? 'Volume do Spotify Connect' : 'Volume'}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isSpotifyConnect
+                            ? applyStageSpotifyVolume(spotifyVolume + 10, true)
+                            : setVolume((v) => Math.min(1, Math.round((v + 0.1) * 100) / 100))
+                        }
+                        aria-label="Aumentar volume"
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-xs font-bold hover:bg-white/20"
+                      >
+                        🔊+
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
               {isDesktopImmersive && unlocked && (
-                <KioskShortcutFooter controlsHidden={controlsHidden} />
+                <KioskShortcutFooter controlsHidden={controlsHidden} isSpotifyFollow={isSpotifyFollow} />
               )}
             </div>
           </>
@@ -1952,19 +2099,42 @@ export function Kiosk() {
                 className="mb-4 px-3 py-1"
               />
             )}
-            <p className="text-6xl">🎶</p>
-            <h1 className="mt-4 text-4xl font-bold">Nada tocando ainda</h1>
-            <p className="mt-2 text-lg text-zinc-400">
-              {listedQueue.length > 0 ? 'Baixando a próxima música…' : 'Escaneie o QR Code ou escolha uma música no acervo local!'}
-            </p>
-            <button
-              type="button"
-              data-kiosk-default="true"
-              onClick={() => setCatalogOpen(true)}
-              className="mt-5 rounded-2xl bg-accent px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-accent/25 transition hover:brightness-110 sm:text-base"
-            >
-              📚 Explorar Acervo Local
-            </button>
+            {isSpotifyFollow ? (
+              <>
+                <span className="flex h-16 w-16 items-center justify-center rounded-2xl border border-emerald-400/30 bg-emerald-500/10 text-emerald-300">
+                  <EyeIcon className="h-9 w-9" />
+                </span>
+                <h1 className="mt-4 text-4xl font-bold">Aguardando Spotify…</h1>
+                <p className="mt-2 max-w-lg text-lg text-zinc-400">
+                  Dê play em qualquer dispositivo na sua conta Spotify — os videoclipes e letras sincronizadas aparecerão aqui automaticamente, sem interferir na reprodução.
+                </p>
+                <button
+                  type="button"
+                  data-kiosk-default="true"
+                  onClick={() => setSettingsOpen(true)}
+                  className="mt-5 inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20 sm:text-base"
+                >
+                  <SlidersIcon className="h-4 w-4" />
+                  <span>Trocar modo de saída</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="text-6xl">🎶</p>
+                <h1 className="mt-4 text-4xl font-bold">Nada tocando ainda</h1>
+                <p className="mt-2 text-lg text-zinc-400">
+                  {listedQueue.length > 0 ? 'Baixando a próxima música…' : 'Escaneie o QR Code ou escolha uma música no acervo local!'}
+                </p>
+                <button
+                  type="button"
+                  data-kiosk-default="true"
+                  onClick={() => setCatalogOpen(true)}
+                  className="mt-5 rounded-2xl bg-accent px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-accent/25 transition hover:brightness-110 sm:text-base"
+                >
+                  📚 Explorar Acervo Local
+                </button>
+              </>
+            )}
           </div>
         )}
         </div>
@@ -1993,42 +2163,51 @@ export function Kiosk() {
         )}
 
         {!isDesktopImmersive && unlocked && (
-          <KioskShortcutFooter controlsHidden={controlsHidden} />
+          <KioskShortcutFooter controlsHidden={controlsHidden} isSpotifyFollow={isSpotifyFollow} />
         )}
       </main>
 
       {/* Sidebar: QR + queue (collapsed in Modo Cinema or Desktop Immersive Clipe/Letra, replaced by discrete corner mini QR + Queue drawer) */}
       {!sidebarCollapsed ? (
         <aside ref={asideRef} className="relative z-10 flex w-full flex-col gap-4 border-t border-white/10 bg-black/30 p-5 sm:p-6 lg:w-[420px] lg:border-l lg:border-t-0">
-          <QueueSidebarContent
-            accessTargets={accessTargets}
-            publicUrlWarning={publicUrlWarning}
-            onSelectQrMode={handleSelectQrMode}
-            onToggleQrMode={handleToggleQrMode}
-            qrSize={112}
-            queue={queueReorder.orderedQueue}
-            downloads={downloads}
-            currentRemainingSec={queueRemainingSec}
-            smartShuffleEnabled={smartShuffleEnabled}
-            smartShuffleBusy={smartShuffleBusy}
-            onToggleSmartShuffle={toggleSmartShuffle}
-            onVote={(entry) => run(() => api.vote(entry.id))}
-            onRemove={remove}
-            onRetry={retryEntry}
-            retryingTrackIds={retryingIds}
-            canManageFailed
-            onRetryAllFailed={retryAllFailed}
-            onClearFailed={clearFailed}
-            batchRetryBusy={batchRetryBusy}
-            batchClearBusy={batchClearBusy}
-            canReorder={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
-            reorderBusy={queueReorder.reorderBusy}
-            onPlayNext={queueReorder.playNextEntry}
-            onReorder={queueReorder.reorderEntries}
-            onMoveItem={queueReorder.moveEntry}
-            drag={queueReorder.dragProps}
-            isSpotifyOutput={isSpotifyOutput}
-          />
+          {isSpotifyFollow && followSidebarState ? (
+            <SpotifyFollowSidebar
+              follow={followSidebarState}
+              downloads={downloads}
+              preservedQueueCount={listedQueue.length}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+          ) : (
+            <QueueSidebarContent
+              accessTargets={accessTargets}
+              publicUrlWarning={publicUrlWarning}
+              onSelectQrMode={handleSelectQrMode}
+              onToggleQrMode={handleToggleQrMode}
+              qrSize={112}
+              queue={queueReorder.orderedQueue}
+              downloads={downloads}
+              currentRemainingSec={queueRemainingSec}
+              smartShuffleEnabled={smartShuffleEnabled}
+              smartShuffleBusy={smartShuffleBusy}
+              onToggleSmartShuffle={toggleSmartShuffle}
+              onVote={(entry) => run(() => api.vote(entry.id))}
+              onRemove={remove}
+              onRetry={retryEntry}
+              retryingTrackIds={retryingIds}
+              canManageFailed
+              onRetryAllFailed={retryAllFailed}
+              onClearFailed={clearFailed}
+              batchRetryBusy={batchRetryBusy}
+              batchClearBusy={batchClearBusy}
+              canReorder={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
+              reorderBusy={queueReorder.reorderBusy}
+              onPlayNext={queueReorder.playNextEntry}
+              onReorder={queueReorder.reorderEntries}
+              onMoveItem={queueReorder.moveEntry}
+              drag={queueReorder.dragProps}
+              isSpotifyOutput={isSpotifyOutput}
+            />
+          )}
         </aside>
       ) : (
         <div
@@ -2077,7 +2256,11 @@ export function Kiosk() {
             className="flex h-full w-full max-w-md flex-col gap-4 border-l border-white/10 bg-panel p-5 shadow-2xl sm:p-6"
           >
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-xl font-bold">Fila ({listedQueue.length})</h2>
+              <h2 className="text-xl font-bold">
+                {isSpotifyFollow
+                  ? `A seguir no Spotify (${activeSpotifyFollow?.upNext.length ?? 0})`
+                  : `Fila (${listedQueue.length})`}
+              </h2>
               <button
                 type="button"
                 data-kiosk-default="true"
@@ -2088,35 +2271,47 @@ export function Kiosk() {
                 ✕
               </button>
             </div>
-            <QueueSidebarContent
-              accessTargets={accessTargets}
-              publicUrlWarning={publicUrlWarning}
-              onSelectQrMode={handleSelectQrMode}
-              onToggleQrMode={handleToggleQrMode}
-              qrSize={84}
-              queue={queueReorder.orderedQueue}
-              downloads={downloads}
-              currentRemainingSec={queueRemainingSec}
-              smartShuffleEnabled={smartShuffleEnabled}
-              smartShuffleBusy={smartShuffleBusy}
-              onToggleSmartShuffle={toggleSmartShuffle}
-              onVote={(entry) => run(() => api.vote(entry.id))}
-              onRemove={remove}
-              onRetry={retryEntry}
-              retryingTrackIds={retryingIds}
-              canManageFailed
-              onRetryAllFailed={retryAllFailed}
-              onClearFailed={clearFailed}
-              batchRetryBusy={batchRetryBusy}
-              batchClearBusy={batchClearBusy}
-              canReorder={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
-              reorderBusy={queueReorder.reorderBusy}
-              onPlayNext={queueReorder.playNextEntry}
-              onReorder={queueReorder.reorderEntries}
-              onMoveItem={queueReorder.moveEntry}
-              drag={queueReorder.dragProps}
-              isSpotifyOutput={isSpotifyOutput}
-            />
+            {isSpotifyFollow && followSidebarState ? (
+              <SpotifyFollowSidebar
+                follow={followSidebarState}
+                downloads={downloads}
+                preservedQueueCount={listedQueue.length}
+                onOpenSettings={() => {
+                  setQueueDrawerOpen(false);
+                  setSettingsOpen(true);
+                }}
+              />
+            ) : (
+              <QueueSidebarContent
+                accessTargets={accessTargets}
+                publicUrlWarning={publicUrlWarning}
+                onSelectQrMode={handleSelectQrMode}
+                onToggleQrMode={handleToggleQrMode}
+                qrSize={84}
+                queue={queueReorder.orderedQueue}
+                downloads={downloads}
+                currentRemainingSec={queueRemainingSec}
+                smartShuffleEnabled={smartShuffleEnabled}
+                smartShuffleBusy={smartShuffleBusy}
+                onToggleSmartShuffle={toggleSmartShuffle}
+                onVote={(entry) => run(() => api.vote(entry.id))}
+                onRemove={remove}
+                onRetry={retryEntry}
+                retryingTrackIds={retryingIds}
+                canManageFailed
+                onRetryAllFailed={retryAllFailed}
+                onClearFailed={clearFailed}
+                batchRetryBusy={batchRetryBusy}
+                batchClearBusy={batchClearBusy}
+                canReorder={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
+                reorderBusy={queueReorder.reorderBusy}
+                onPlayNext={queueReorder.playNextEntry}
+                onReorder={queueReorder.reorderEntries}
+                onMoveItem={queueReorder.moveEntry}
+                drag={queueReorder.dragProps}
+                isSpotifyOutput={isSpotifyOutput}
+              />
+            )}
           </div>
         </div>
       )}
@@ -2450,7 +2645,13 @@ function StageTabsControls({
   );
 }
 
-function KioskShortcutFooter({ controlsHidden }: { controlsHidden: boolean }) {
+function KioskShortcutFooter({
+  controlsHidden,
+  isSpotifyFollow = false,
+}: {
+  controlsHidden: boolean;
+  isSpotifyFollow?: boolean;
+}) {
   return (
     <footer
       aria-label="Atalhos de navegação"
@@ -2462,12 +2663,20 @@ function KioskShortcutFooter({ controlsHidden }: { controlsHidden: boolean }) {
       <span>↑↓←→ Navegar</span>
       <span>·</span>
       <span>Enter Escolher</span>
-      <span>·</span>
-      <span>Espaço Tocar</span>
+      {!isSpotifyFollow && (
+        <>
+          <span>·</span>
+          <span>Espaço Tocar</span>
+        </>
+      )}
       <span className="hidden sm:inline">·</span>
       <span className="hidden sm:inline">Esc / Segurar Enter Voltar</span>
-      <span className="hidden md:inline">·</span>
-      <span className="hidden md:inline">Segurar Espaço Pular</span>
+      {!isSpotifyFollow && (
+        <>
+          <span className="hidden md:inline">·</span>
+          <span className="hidden md:inline">Segurar Espaço Pular</span>
+        </>
+      )}
       <span className="hidden md:inline">·</span>
       <span className="hidden md:inline">←+→ Menu</span>
     </footer>

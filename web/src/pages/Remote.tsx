@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { CatalogBrowser, type DiscoverSimilarRequest } from '../components/CatalogBrowser';
 import { Cover } from '../components/Cover';
@@ -8,6 +8,7 @@ import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/H
 import {
   CloseIcon,
   DownloadIcon,
+  EyeIcon,
   EditIcon,
   HistoryIcon,
   LibraryIcon,
@@ -167,6 +168,8 @@ export const Remote = ({
     state: liveState,
     playbackOutput: wsPlaybackOutput,
     livePlaybackOutput,
+    spotifyFollow: wsSpotifyFollow,
+    followPosition,
     autoDj,
     smartShuffle,
     setSmartShuffle,
@@ -239,6 +242,8 @@ export const Remote = ({
   );
   const playbackOutput = resolvePlaybackOutput(livePlaybackOutput, config, wsPlaybackOutput);
   const isSpotifyOutput = playbackOutput.type === 'spotify';
+  const isSpotifyFollow = playbackOutput.type === 'spotify_follow';
+  const activeSpotifyFollow = wsSpotifyFollow ?? config?.spotifyFollow ?? null;
   const visibleQueue = resolveVisibleQueue(state.queue, state.nowPlaying);
   const queueReorder = useQueueReorder(visibleQueue, toast.show);
   const listedQueue = queueReorder.orderedQueue;
@@ -246,9 +251,41 @@ export const Remote = ({
   const runtimeHref = locationHref ?? (typeof window !== 'undefined' ? window.location.href : '');
   const [latchedReturnToKiosk] = useState(() => !embedded && shouldShowReturnToKiosk(runtimeHref));
   const showReturnToKiosk = !embedded && (latchedReturnToKiosk || shouldShowReturnToKiosk(runtimeHref));
-  const current = state.nowPlaying?.item;
+  const followCurrentEntry = useMemo<QueueEntry | undefined>(() => {
+    if (!isSpotifyFollow || !activeSpotifyFollow?.nowPlaying) return undefined;
+    const track = activeSpotifyFollow.nowPlaying.track;
+    return {
+      id: -1,
+      trackId: track.id,
+      requesterId: 'spotify-follow',
+      requesterName: activeSpotifyFollow.deviceName ? `Spotify (${activeSpotifyFollow.deviceName})` : 'Spotify',
+      addedAt: activeSpotifyFollow.nowPlaying.updatedAt,
+      status: 'playing',
+      votes: 0,
+      voters: [],
+      pinnedByHost: false,
+      boostChance: 0,
+      track,
+    };
+  }, [isSpotifyFollow, activeSpotifyFollow]);
+  const current = isSpotifyFollow ? followCurrentEntry : state.nowPlaying?.item;
+  const activePosition = useMemo(() => {
+    if (!isSpotifyFollow) return position;
+    if (wsSpotifyFollow) return followPosition;
+    return {
+      positionSec: activeSpotifyFollow?.nowPlaying?.positionSec ?? 0,
+      paused: activeSpotifyFollow?.nowPlaying?.paused ?? true,
+    };
+  }, [
+    isSpotifyFollow,
+    position,
+    wsSpotifyFollow,
+    followPosition,
+    activeSpotifyFollow?.nowPlaying?.positionSec,
+    activeSpotifyFollow?.nowPlaying?.paused,
+  ]);
   const duration = current?.track.durationSec ?? 0;
-  const livePositionSec = useInterpolatedTime(position, Boolean(current), connected, current?.track.durationSec);
+  const livePositionSec = useInterpolatedTime(activePosition, Boolean(current), connected, current?.track.durationSec);
   const queueRemainingSec = current ? (duration > 0 ? Math.max(0, duration - livePositionSec) : null) : 0;
   const { lyrics, setLyrics, loading: lyricsLoading, error: lyricsError, reload: reloadLyrics } = useTrackLyrics(
     current?.trackId,
@@ -315,7 +352,7 @@ export const Remote = ({
   }, [canEditMetadata]);
   usePwaAccessSync({ hasHostAccess: canEditMetadata, embedded });
   const spotifyBadge = formatSpotifyOutputBadge(playbackOutput);
-  const cardToggleLabel = formatPlaybackToggleLabel(playbackOutput, position.paused);
+  const cardToggleLabel = formatPlaybackToggleLabel(playbackOutput, activePosition.paused);
   const runCardPlayback = async (action: () => Promise<unknown>) => {
     if (cardPlaybackBusy) return;
     setCardPlaybackBusy(true);
@@ -844,7 +881,7 @@ export const Remote = ({
                 <div className="min-w-0 flex-1">
                   <p className="flex items-start gap-1.5 text-sm font-semibold leading-snug">
                     <span className="mt-0.5 text-purple-300" aria-hidden="true">
-                      {position.paused ? <PauseIcon className="h-3.5 w-3.5" /> : <PlayIcon className="h-3.5 w-3.5" />}
+                      {activePosition.paused ? <PauseIcon className="h-3.5 w-3.5" /> : <PlayIcon className="h-3.5 w-3.5" />}
                     </span>
                     <span className="min-w-0 flex-1 line-clamp-2">{currentDisplay.title}</span>
                   </p>
@@ -853,6 +890,14 @@ export const Remote = ({
                     <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-green-300">
                       <SpeakerIcon className="h-3 w-3" />
                       <span className="truncate">{playbackOutput.deviceName} · Spotify Connect</span>
+                    </p>
+                  )}
+                  {playbackOutput.type === 'spotify_follow' && (
+                    <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-emerald-300">
+                      <EyeIcon className="h-3 w-3 shrink-0" />
+                      <span className="truncate">
+                        {playbackOutput.deviceName ? `Acompanhando · ${playbackOutput.deviceName}` : 'Acompanhando Spotify'}
+                      </span>
                     </p>
                   )}
                   <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
@@ -867,30 +912,34 @@ export const Remote = ({
                   role="group"
                   aria-label="Controles do Host na faixa atual"
                 >
-                  <button
-                    type="button"
-                    data-testid="remote-card-play-pause"
-                    disabled={cardPlaybackBusy}
-                    onClick={() => void runCardPlayback(() => toggleActivePlayback(playbackOutput, position.paused))}
-                    aria-label={cardToggleLabel}
-                    title={cardToggleLabel}
-                    className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-50 sm:flex-initial"
-                  >
-                    {position.paused ? <PlayIcon className="h-3.5 w-3.5" /> : <PauseIcon className="h-3.5 w-3.5" />}
-                    <span className="sm:hidden">{position.paused ? 'Tocar' : 'Pausar'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="remote-card-skip"
-                    disabled={cardPlaybackBusy}
-                    onClick={() => void runCardPlayback(api.skip)}
-                    aria-label="Pular faixa atual"
-                    title="Pular faixa atual"
-                    className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50 sm:flex-initial"
-                  >
-                    <SkipIcon className="h-3.5 w-3.5" />
-                    <span className="sm:hidden">Pular</span>
-                  </button>
+                  {!isSpotifyFollow && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="remote-card-play-pause"
+                        disabled={cardPlaybackBusy}
+                        onClick={() => void runCardPlayback(() => toggleActivePlayback(playbackOutput, position.paused))}
+                        aria-label={cardToggleLabel}
+                        title={cardToggleLabel}
+                        className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-50 sm:flex-initial"
+                      >
+                        {position.paused ? <PlayIcon className="h-3.5 w-3.5" /> : <PauseIcon className="h-3.5 w-3.5" />}
+                        <span className="sm:hidden">{position.paused ? 'Tocar' : 'Pausar'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="remote-card-skip"
+                        disabled={cardPlaybackBusy}
+                        onClick={() => void runCardPlayback(api.skip)}
+                        aria-label="Pular faixa atual"
+                        title="Pular faixa atual"
+                        className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50 sm:flex-initial"
+                      >
+                        <SkipIcon className="h-3.5 w-3.5" />
+                        <span className="sm:hidden">Pular</span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
@@ -1448,7 +1497,7 @@ export const Remote = ({
         <RemoteHostPanel
           config={config}
           playbackOutput={playbackOutput}
-          paused={position.paused}
+          paused={activePosition.paused}
           currentTitle={current?.track.title ?? null}
           spotifyVolume={spotifyVolume}
           onSpotifyVolumeChange={setSpotifyVolume}

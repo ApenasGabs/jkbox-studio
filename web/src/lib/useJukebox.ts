@@ -14,6 +14,7 @@ import {
   type PlaybackOutput,
   type ServerMessage,
   type SmartShuffleState,
+  type SpotifyFollowState,
   type TrackStatus,
 } from './types';
 import {
@@ -113,6 +114,8 @@ export function useJukebox() {
   const [state, setState] = useState<JukeboxState>({ nowPlaying: null, queue: [] });
   const [playbackOutput, setPlaybackOutput] = useState<PlaybackOutput>({ type: 'local' });
   const [livePlaybackOutput, setLivePlaybackOutput] = useState<PlaybackOutput | null>(null);
+  const [spotifyFollow, setSpotifyFollow] = useState<SpotifyFollowState | null>(null);
+  const [followPosition, setFollowPosition] = useState({ positionSec: 0, paused: true });
   const [autoDj, setAutoDj] = useState<AutoDjConfig | null>(null);
   const [smartShuffle, setSmartShuffle] = useState<SmartShuffleState | null>(null);
   const [kioskSettings, setKioskSettings] = useState<KioskSettings | null>(null);
@@ -176,10 +179,25 @@ export function useJukebox() {
             setPlaybackOutput(msg.playbackOutput);
             setLivePlaybackOutput(msg.playbackOutput);
           }
+          if (msg.spotifyFollow) {
+            setSpotifyFollow(msg.spotifyFollow);
+            setFollowPosition({
+              positionSec: msg.spotifyFollow.nowPlaying?.positionSec ?? 0,
+              paused: msg.spotifyFollow.nowPlaying?.paused ?? true,
+            });
+          }
           if (msg.autoDj) setAutoDj(msg.autoDj);
           if (msg.smartShuffle) setSmartShuffle(msg.smartShuffle);
           if (msg.kioskSettings) setKioskSettings(msg.kioskSettings);
           setPosition({ positionSec: msg.state.nowPlaying?.positionSec ?? 0, paused: msg.state.nowPlaying?.paused ?? false });
+        } else if (msg.type === 'spotify_follow') {
+          setSpotifyFollow(msg.spotifyFollow);
+          setFollowPosition({
+            positionSec: msg.spotifyFollow.nowPlaying?.positionSec ?? 0,
+            paused: msg.spotifyFollow.nowPlaying?.paused ?? true,
+          });
+        } else if (msg.type === 'spotify_follow_progress') {
+          setFollowPosition({ positionSec: msg.positionSec, paused: msg.paused });
         } else if (msg.type === 'smart_shuffle') {
           if (msg.smartShuffle && typeof msg.smartShuffle.enabled === 'boolean') {
             setSmartShuffle({ enabled: msg.smartShuffle.enabled });
@@ -266,6 +284,8 @@ export function useJukebox() {
     state,
     playbackOutput,
     livePlaybackOutput,
+    spotifyFollow,
+    followPosition,
     autoDj,
     smartShuffle,
     setSmartShuffle,

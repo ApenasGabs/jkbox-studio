@@ -6,7 +6,7 @@ import {
 } from '../lib/spotifyConnect';
 import type { AppConfig, PlaybackOutput, SpotifyDevice } from '../lib/types';
 import { useSpotifyVolumeControl } from '../lib/useSpotifyVolume';
-import { MonitorIcon, RefreshIcon, SpeakerIcon, VolumeDownIcon, VolumeUpIcon } from './Icons';
+import { EyeIcon, MonitorIcon, RefreshIcon, SpeakerIcon, VolumeDownIcon, VolumeUpIcon } from './Icons';
 
 interface SpotifyConnectSelectorProps {
   config: AppConfig | null;
@@ -34,6 +34,9 @@ export function SpotifyConnectSelector({
 
   const spotify = config?.spotify;
   const canQueryDevices = Boolean(spotify?.configured && spotify.connected && spotify.playbackAuthorized);
+  const canFollowSpotify = Boolean(
+    spotify?.configured && spotify.connected && (spotify.playbackReadAuthorized ?? spotify.playbackAuthorized),
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -92,6 +95,21 @@ export function SpotifyConnectSelector({
       if (canQueryDevices) {
         void loadDevices();
       }
+    } catch (err) {
+      const info = describeSpotifyConnectError(err);
+      setErrorInfo(info);
+      onToast?.(info.message, true);
+    } finally {
+      setSwitchingId(null);
+    }
+  };
+
+  const selectFollowMode = async () => {
+    setSwitchingId('spotify_follow');
+    setErrorInfo(null);
+    try {
+      await api.setSpotifyFollow();
+      onToast?.('Modo Acompanhar Spotify ativado — exibindo vídeos e baixando sem interferir');
     } catch (err) {
       const info = describeSpotifyConnectError(err);
       setErrorInfo(info);
@@ -204,6 +222,37 @@ export function SpotifyConnectSelector({
             </span>
           )}
         </button>
+
+        {canFollowSpotify && (
+          <button
+            type="button"
+            data-testid="spotify-follow-button"
+            onClick={() => void selectFollowMode()}
+            disabled={switchingId !== null}
+            className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+              playbackOutput.type === 'spotify_follow'
+                ? 'border-emerald-400/70 bg-emerald-500/20 text-white'
+                : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10'
+            } disabled:opacity-50`}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <EyeIcon className="h-5 w-5 text-emerald-300" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold">Acompanhar Spotify (Espelho)</p>
+                <p className="text-[11px] text-zinc-400">
+                  {playbackOutput.type === 'spotify_follow' && playbackOutput.deviceName
+                    ? `Observando ${playbackOutput.deviceName} · baixa vídeo + áudio sem interferir`
+                    : 'Observa qualquer dispositivo, baixa vídeo + áudio e exibe clipes sem interferir'}
+                </p>
+              </div>
+            </div>
+            {playbackOutput.type === 'spotify_follow' && (
+              <span className="shrink-0 rounded-full bg-emerald-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-zinc-950">
+                Ativo
+              </span>
+            )}
+          </button>
+        )}
 
         {canQueryDevices &&
           devices.map((device) => {

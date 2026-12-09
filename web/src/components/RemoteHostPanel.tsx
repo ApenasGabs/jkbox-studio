@@ -26,7 +26,7 @@ import {
   toggleActivePlayback,
 } from './HostControls';
 import { HostPinPanel } from './HostPinPanel';
-import { CloseIcon, EditIcon, LibraryIcon, SkipIcon, SlidersIcon, SpeakerIcon, SparkleIcon } from './Icons';
+import { CloseIcon, EditIcon, EyeIcon, LibraryIcon, SkipIcon, SlidersIcon, SpeakerIcon, SparkleIcon } from './Icons';
 import { KioskRemoteControls } from './KioskRemoteControls';
 import { MdnsHostnamePanel } from './MdnsHostnamePanel';
 import { DownloadQueuePanel } from './DownloadQueuePanel';
@@ -270,28 +270,39 @@ export function RemoteHostPanel({
               {currentTitle && (
                 <section className="glass flex flex-col gap-2 p-3">
                   <p className="truncate text-xs text-zinc-400">
-                    Tocando agora: <span className="font-semibold text-white">{currentTitle}</span>
+                    {playbackOutput.type === 'spotify_follow' ? 'Acompanhando agora: ' : 'Tocando agora: '}
+                    <span className="font-semibold text-white">{currentTitle}</span>
                   </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={playbackBusy}
-                      data-testid="host-panel-play-pause"
-                      onClick={() => playback(() => toggleActivePlayback(playbackOutput, paused, kioskSend))}
-                      className="min-h-[44px] min-w-0 flex-1 basis-auto rounded-xl bg-white px-3 py-2 text-xs font-semibold text-zinc-900 disabled:opacity-50"
+                  {playbackOutput.type === 'spotify_follow' ? (
+                    <p
+                      data-testid="host-panel-follow-readonly"
+                      className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
                     >
-                      {formatPlaybackToggleLabel(playbackOutput, paused)}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={playbackBusy}
-                      onClick={() => playback(api.skip)}
-                      className="inline-flex min-h-[44px] min-w-0 shrink-0 items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50"
-                    >
-                      <SkipIcon className="h-3.5 w-3.5" />
-                      <span>Pular faixa</span>
-                    </button>
-                  </div>
+                      <EyeIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span>Modo Espelho ativo — controle a reprodução diretamente no app do Spotify.</span>
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={playbackBusy}
+                        data-testid="host-panel-play-pause"
+                        onClick={() => playback(() => toggleActivePlayback(playbackOutput, paused, kioskSend))}
+                        className="min-h-[44px] min-w-0 flex-1 basis-auto rounded-xl bg-white px-3 py-2 text-xs font-semibold text-zinc-900 disabled:opacity-50"
+                      >
+                        {formatPlaybackToggleLabel(playbackOutput, paused)}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={playbackBusy}
+                        onClick={() => playback(api.skip)}
+                        className="inline-flex min-h-[44px] min-w-0 shrink-0 items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50"
+                      >
+                        <SkipIcon className="h-3.5 w-3.5" />
+                        <span>Pular faixa</span>
+                      </button>
+                    </div>
+                  )}
                   <div className="flex flex-col gap-1.5">
                     {onEditCurrentTrack && (
                       <button
