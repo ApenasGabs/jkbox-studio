@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { getClientId } from '../lib/api';
 import { computeQueueEtas, formatEta } from '../lib/eta';
 import { formatTime, splitDisplayTrackTitle } from '../lib/format';
@@ -5,7 +6,7 @@ import { moveQueueItem, type QueueListDragProps } from '../lib/queueReorder';
 import { SMART_SHUFFLE_REQUESTER_ID, type QueueEntry } from '../lib/types';
 import type { DownloadInfo } from '../lib/useJukebox';
 import { Cover } from './Cover';
-import { ChevronDownIcon, ChevronUpIcon, CloseIcon, GripIcon, RefreshIcon, SkipIcon } from './Icons';
+import { ChevronDownIcon, ChevronUpIcon, GripIcon, HeartIcon, MoreHorizontalIcon, RefreshIcon, SkipIcon, TrashIcon } from './Icons';
 
 interface Props {
   queue: QueueEntry[];
@@ -81,6 +82,79 @@ function DownloadStatus({
       <span className="text-[10px] text-zinc-400">
         {status === 'pending' ? 'na fila de download' : `baixando ${Math.round(progress * 100)}%`}
       </span>
+    </div>
+  );
+}
+
+function QueueEntryMenu({
+  title,
+  showPlayNext,
+  reorderBusy,
+  onPlayNext,
+  showRemove,
+  onRemove,
+}: {
+  title: string;
+  showPlayNext: boolean;
+  reorderBusy: boolean;
+  onPlayNext?: () => void;
+  showRemove: boolean;
+  onRemove?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!showPlayNext && !showRemove) return null;
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        aria-label={`Mais ações para ${title}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-200 transition hover:bg-white/15 hover:text-white"
+      >
+        <MoreHorizontalIcon className="h-4 w-4" />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label={`Ações de ${title}`}
+          className="absolute right-0 top-12 z-30 flex min-w-44 flex-col gap-1 rounded-xl border border-white/15 bg-zinc-900/95 p-1.5 shadow-xl backdrop-blur"
+        >
+          {showPlayNext && onPlayNext && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={reorderBusy}
+              aria-label={`Tocar a seguir ${title}`}
+              onClick={() => {
+                setOpen(false);
+                onPlayNext();
+              }}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-amber-100 hover:bg-amber-400/15 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <SkipIcon className="h-4 w-4 text-amber-300" />
+              <span>Tocar a seguir</span>
+            </button>
+          )}
+          {showRemove && onRemove && (
+            <button
+              type="button"
+              role="menuitem"
+              aria-label={`Remover ${title} da fila`}
+              onClick={() => {
+                setOpen(false);
+                onRemove();
+              }}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-red-200 hover:bg-red-500/15"
+            >
+              <TrashIcon className="h-4 w-4 text-red-300" />
+              <span>Remover da fila</span>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -318,28 +392,12 @@ export function QueueList({
               <div
                 className={
                   canReorder
-                    ? `flex shrink-0 flex-wrap items-center justify-end gap-1 border-t border-white/10 pt-1.5 ${
-                        compact ? '' : 'sm:border-t-0 sm:pt-0 sm:gap-1.5'
+                    ? `flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-white/10 pt-1.5 ${
+                        compact ? '' : 'sm:border-t-0 sm:pt-0'
                       }`
-                    : 'flex shrink-0 items-center gap-1 sm:gap-2'
+                    : 'flex shrink-0 items-center gap-2'
                 }
               >
-                {canReorder && index > 0 && hasPlayNextHandler && (
-                  <button
-                    type="button"
-                    disabled={reorderBusy}
-                    onClick={() => {
-                      if (onPlayNext) void onPlayNext(entry);
-                      else if (onMoveItem) void onMoveItem(entry, 0);
-                      else if (onReorder) void onReorder(moveQueueItem(displayQueue, index, 0).map((x) => x.id));
-                    }}
-                    title="Tocar a seguir"
-                    aria-label={`Tocar a seguir ${displayTrack.title}`}
-                    className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-amber-300/30 bg-amber-400/15 px-2.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <SkipIcon className="h-4 w-4" />
-                  </button>
-                )}
                 {canReorder && hasPositionHandlers && (
                   <>
                     <button
@@ -381,22 +439,29 @@ export function QueueList({
                       voted ? 'bg-accent text-white' : 'bg-white/10 hover:bg-white/20'
                     }`}
                   >
-                    <ChevronUpIcon className="h-3.5 w-3.5" />
+                    <HeartIcon filled={voted} className="h-3.5 w-3.5" />
                     <span className="font-semibold tabular-nums">{entry.votes}</span>
                   </button>
                 ) : (
-                  entry.votes > 0 && <span className="shrink-0 text-xs font-semibold text-purple-300">▲ {entry.votes}</span>
+                  entry.votes > 0 && (
+                    <span className="inline-flex items-center gap-1 shrink-0 text-xs font-semibold text-purple-300">
+                      <HeartIcon filled className="h-3.5 w-3.5" />
+                      <span>{entry.votes}</span>
+                    </span>
+                  )
                 )}
-                {onRemove && (canRemove?.(entry) ?? true) && (
-                  <button
-                    type="button"
-                    onClick={() => onRemove(entry)}
-                    aria-label="Remover da fila"
-                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-red-300"
-                  >
-                    <CloseIcon className="h-4 w-4" />
-                  </button>
-                )}
+                <QueueEntryMenu
+                  title={displayTrack.title}
+                  showPlayNext={canReorder && index > 0 && hasPlayNextHandler}
+                  reorderBusy={reorderBusy}
+                  onPlayNext={() => {
+                    if (onPlayNext) void onPlayNext(entry);
+                    else if (onMoveItem) void onMoveItem(entry, 0);
+                    else if (onReorder) void onReorder(moveQueueItem(displayQueue, index, 0).map((x) => x.id));
+                  }}
+                  showRemove={Boolean(onRemove && (canRemove?.(entry) ?? true))}
+                  onRemove={() => onRemove?.(entry)}
+                />
               </div>
             </li>
           );

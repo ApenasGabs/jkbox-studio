@@ -248,9 +248,12 @@ describe('QueueList, Remote & CatalogBrowser — Badges (👑 / 🔥 %) e Contro
     expect(hostHtml).toContain('touch-action:none');
     expect(hostHtml).toContain('data-dragging="true"');
     expect(hostHtml).toContain('Soltar em #2');
-    // Item #1 (index 0) não mostra botão "⏭" (já está no topo)
+    // Ações secundárias (Tocar a seguir / Remover) ficam agrupadas no menu "..."
+    // Sem onRemove, item #1 (index 0) não tem ações extras no menu
+    expect(hostHtml).not.toContain('aria-label="Mais ações para Hino do Host"');
+    expect(hostHtml).toContain('aria-label="Mais ações para Pedida Votada"');
+    expect(hostHtml).toContain('aria-label="Mais ações para Música Normal"');
     expect(hostHtml).not.toContain('aria-label="Tocar a seguir Hino do Host"');
-    expect(hostHtml).toContain('aria-label="Tocar a seguir Música Normal"');
 
     // Verifica que touch-none / touchAction: 'none' está APENAS nas alças ⠿, nunca em <ol> ou <li>
     const tree = QueueList({
@@ -276,7 +279,6 @@ describe('QueueList, Remote & CatalogBrowser — Badges (👑 / 🔥 %) e Contro
       expect(handle.props.style).toEqual({ touchAction: 'none' });
     }
 
-    const playNextBtn = buttons.find((b) => b.props['aria-label'] === 'Tocar a seguir Pedida Votada')!;
     const moveUpFirst = buttons.find((b) => b.props['aria-label'] === 'Mover Hino do Host para cima')!;
     const moveDownLast = buttons.find((b) => b.props['aria-label'] === 'Mover Música Normal para baixo')!;
     const moveUpSecond = buttons.find((b) => b.props['aria-label'] === 'Mover Pedida Votada para cima')!;
@@ -285,7 +287,16 @@ describe('QueueList, Remote & CatalogBrowser — Badges (👑 / 🔥 %) e Contro
     expect(moveUpFirst.props.disabled).toBe(true);
     expect(moveDownLast.props.disabled).toBe(true);
 
-    await (playNextBtn.props.onClick as () => void)();
+    // QueueEntryMenu recebe showPlayNext=false para o item #1 e showPlayNext=true para os demais
+    const menus = findElements(
+      tree,
+      (el) => typeof el.type === 'function' && (el.type as { name?: string }).name === 'QueueEntryMenu',
+    );
+    expect(menus).toHaveLength(3);
+    expect(menus[0]!.props.showPlayNext).toBe(false);
+    expect(menus[1]!.props.showPlayNext).toBe(true);
+    await (menus[1]!.props.onPlayNext as () => void)();
+
     await (moveUpSecond.props.onClick as () => void)();
     await (moveDownSecond.props.onClick as () => void)();
 
