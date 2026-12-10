@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
+import { formatUserError } from '../lib/errors';
 import { DOWNLOAD_PRIORITY_LABEL } from '../lib/playlistImport';
 import type { DownloadInfo } from '../lib/useJukebox';
 import type { DownloadPriority, DownloadQueueEntry } from '../lib/types';
@@ -44,6 +45,7 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
   const [playlistFilter, setPlaylistFilter] = useState('');
   const [limit, setLimit] = useState(PAGE);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [retryingAll, setRetryingAll] = useState(false);
   const requestSeq = useRef(0);
 
   const load = useCallback(async () => {
@@ -98,6 +100,24 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
     }
   };
 
+  const retryAllFailed = async () => {
+    setRetryingAll(true);
+    try {
+      const res = await api.retryFailedDownloads();
+      onToast(
+        res.requeued > 0
+          ? `${res.requeued} ${res.requeued === 1 ? 'download recolocado' : 'downloads recolocados'} na fila`
+          : 'Nenhum download com erro para tentar de novo',
+      );
+      await load();
+      onChanged?.();
+    } catch (err) {
+      onToast(formatUserError(err, 'Não foi possível recolocar os downloads na fila.'), true);
+    } finally {
+      setRetryingAll(false);
+    }
+  };
+
   return (
     <section ref={sectionRef} id="download-queue" className="glass flex flex-col gap-3 p-4" aria-labelledby="download-queue-title">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -123,7 +143,18 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
           <p className="text-xs text-zinc-300" aria-live="polite">
             {running} baixando · {waiting} na espera{failed > 0 ? ` · ${failed} com erro` : ''}
           </p>
-          {playlists.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {failed > 0 && (
+              <button
+                type="button"
+                disabled={retryingAll}
+                onClick={() => void retryAllFailed()}
+                className="min-h-11 shrink-0 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 disabled:opacity-50"
+              >
+                {retryingAll ? 'Recolocando…' : 'Tentar todos de novo'}
+              </button>
+            )}
+            {playlists.length > 0 && (
             <label className="flex items-center gap-1.5 text-xs text-zinc-400">
               Playlist
               <select
@@ -144,6 +175,7 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
               </select>
             </label>
           )}
+          </div>
         </div>
       )}
 
@@ -193,7 +225,9 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
                       </span>
                     </div>
                     {isFailed && entry.error && (
-                      <p className="mt-0.5 line-clamp-2 text-[11px] text-red-300">{entry.error}</p>
+                      <p className="mt-0.5 line-clamp-2 text-[11px] text-red-300">
+                        {formatUserError(entry.error, 'Não foi possível baixar esta faixa agora.')}
+                      </p>
                     )}
                   </div>
                 </div>

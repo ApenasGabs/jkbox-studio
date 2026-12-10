@@ -4,7 +4,7 @@ export function ToastBanner({ text, error = false }: { text: string; error?: boo
   return (
     <div
       role="status"
-      className={`pointer-events-none fixed top-4 left-1/2 z-[60] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl px-4 py-2 text-center text-sm shadow-lg sm:top-6 ${
+      className={`pointer-events-none fixed bottom-20 left-1/2 z-[60] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl px-4 py-2 text-center text-sm shadow-lg sm:bottom-6 ${
         error ? 'bg-red-600 text-white' : 'bg-white text-zinc-900'
       }`}
     >

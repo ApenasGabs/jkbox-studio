@@ -47,7 +47,7 @@ export function HostPinPanel({ remoteUrl, onToast, onChanged }: HostPinPanelProp
     setBusy(false);
     if (!ok) return onToast('PIN incorreto', true);
     setDraft('');
-    onToast('PIN salvo — Modo Controlador Principal ativo');
+    onToast('PIN salvo — Modo Host ativo');
     await load();
     onChanged?.();
   };
@@ -70,8 +70,8 @@ export function HostPinPanel({ remoteUrl, onToast, onChanged }: HostPinPanelProp
 
   if (locked) {
     return (
-      <section className="glass flex flex-col gap-2 p-4" aria-label="PIN do Controlador Principal">
-        <h3 className="font-semibold">PIN do Controlador Principal</h3>
+      <section className="glass flex flex-col gap-2 p-4" aria-label="PIN do Host">
+        <h3 className="font-semibold">PIN do Host</h3>
         <p className="text-xs text-zinc-400">Digite o PIN do Host (exibido no log do servidor ou no .env) para liberar os controles.</p>
         <form onSubmit={unlock} className="flex gap-2">
           <input
@@ -96,10 +96,10 @@ export function HostPinPanel({ remoteUrl, onToast, onChanged }: HostPinPanelProp
   const hostUrl = status.pin ? buildHostControllerUrl(remoteUrl, status.pin) : '';
 
   return (
-    <section className="glass flex flex-col gap-3 p-4" aria-label="QR Code do Controlador Principal">
+    <section className="glass flex flex-col gap-3 p-4" aria-label="QR Code do Host">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="font-semibold">QR Code do Controlador Principal</h3>
+          <h3 className="font-semibold">QR Code do Host</h3>
           <p className="text-xs text-zinc-400">
             Convidados usam o QR padrão (Modo Convidado). Este QR dá controle total da jukebox pelo celular.
           </p>
@@ -140,7 +140,7 @@ export function HostPinPanel({ remoteUrl, onToast, onChanged }: HostPinPanelProp
           <div className="flex flex-wrap items-center gap-3">
             {revealed ? (
               <div className="shrink-0 rounded-xl bg-white p-1.5">
-                <QRCodeSVG value={hostUrl} size={96} aria-label="QR Code do Controlador Principal" />
+                <QRCodeSVG value={hostUrl} size={96} aria-label="QR Code do Host" />
               </div>
             ) : null}
             <div className="flex min-w-0 flex-1 flex-col gap-1">

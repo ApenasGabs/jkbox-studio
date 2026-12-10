@@ -439,7 +439,8 @@ describe('/remote estados da fila por saída ativa e consistência da contagem (
     );
 
     expect(html).toContain('Evidências');
-    expect(html).toContain('Home Theater 2 · Spotify Connect');
+    expect(html).toContain('Tocando no Spotify');
+    expect(html).not.toContain('Home Theater 2 · Spotify Connect');
     expect(html).toContain('<span class="text-xs text-zinc-400">áudio via Spotify Connect (sem vídeo/offline)</span>');
     expect(html).not.toContain('falha no download');
     expect(html).not.toContain('class="text-xs text-red-300"');

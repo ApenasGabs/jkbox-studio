@@ -54,7 +54,7 @@ import type { CoverCacheService } from './coverCache.js';
 import { normalizeTrackDedupeKey, type DiscoveryService } from './discovery.js';
 import type { MediaHealthService } from './mediaHealth.js';
 import type { YoutubeRemoteLoginService } from './youtubeRemoteLogin.js';
-import { YtdlpError } from '../lib/ytdlpErrors.js';
+import { sanitizeYtdlpError, YtdlpError } from '../lib/ytdlpErrors.js';
 import { isDownloadPriority, type DownloadManager } from './downloads.js';
 import type { LyricsPrefetchSummary, LyricsService } from './lyrics.js';
 import { PlaylistError, type PlaylistRepository } from './playlists.js';
@@ -2687,7 +2687,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         thumbnail: track.thumbnail,
         status: track.status,
         progress: track.progress,
-        error: track.error,
+        error: sanitizeYtdlpError(track.error),
         priority,
         queuePosition,
         playlistIds: lists.map((p) => p.id),
@@ -2716,6 +2716,19 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     const result = this.downloads.setPriority(trackId, rawPriority, { retryFailed });
     if (result === 'retried' || result === 'ready') this.queue.emit('change');
     return { trackId, priority: rawPriority, result };
+  }
+
+  /** Re-enqueues all failed downloads (up to 50) preserving their stored priority (Host). */
+  retryFailedDownloads(): { requeued: number } {
+    const failed = this.tracks.listFailedDownloads(50);
+    let requeued = 0;
+    for (const track of failed) {
+      const priority = this.tracks.getDownloadPriority(track.id) ?? 'normal';
+      const result = this.downloads.setPriority(track.id, priority, { retryFailed: true });
+      if (result === 'retried') requeued++;
+    }
+    if (requeued > 0) this.queue.emit('change');
+    return { requeued };
   }
 
   /** Changes the download level of every pending (and optionally failed) track of a playlist (Host). */

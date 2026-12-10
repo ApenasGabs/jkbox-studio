@@ -424,10 +424,10 @@ describe('Host vs Convidado no /remote', () => {
     expect(expandedGesturesHtml).not.toContain('560 ms');
     expect(expandedGesturesHtml).not.toContain('Mini-HUD');
 
-    // Toast posicionado no topo para não cobrir controles do rodapé
+    // Toast posicionado na base acima da barra mobile para não cobrir o logo do cabeçalho
     const toastHtml = renderToStaticMarkup(<ToastBanner text="Salvo" />);
-    expect(toastHtml).toContain('top-4');
+    expect(toastHtml).toContain('bottom-20');
     expect(toastHtml).toContain('pointer-events-none');
-    expect(toastHtml).not.toContain('bottom-6');
+    expect(toastHtml).not.toContain('top-4');
   });
 });

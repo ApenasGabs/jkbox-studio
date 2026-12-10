@@ -33,14 +33,42 @@ describe('unified search UI (#95)', () => {
       playable: true,
     };
 
-    const html = renderToStaticMarkup(
+    const hostHtml = renderToStaticMarkup(
+      <Remote
+        initialView="search"
+        initialResults={[card]}
+        initialHostVerified
+        initialConfig={{
+          publicUrl: null,
+          hostPinRequired: true,
+          audioFormat: 'm4a',
+          videoMode: 'cache',
+          autoDjEnabled: false,
+          playbackOutput: { type: 'local' },
+          spotify: {
+            configured: true,
+            connected: false,
+            playbackAuthorized: false,
+            playlistId: null,
+            playlistUrl: null,
+            redirectUri: null,
+          },
+        }}
+        clientId="host-1"
+      />,
+    );
+    expect(hostHtml).toContain('Evidências');
+    expect(hostHtml).toContain('Chitãozinho &amp; Xororó');
+    expect(hostHtml).toContain('Spotify');
+    expect(hostHtml).toContain('YouTube');
+    expect(hostHtml.match(/\+ Fila/g)).toHaveLength(1);
+
+    const guestHtml = renderToStaticMarkup(
       <Remote initialView="search" initialResults={[card]} clientId="guest-1" />,
     );
-    expect(html).toContain('Evidências');
-    expect(html).toContain('Chitãozinho &amp; Xororó');
-    expect(html).toContain('Spotify');
-    expect(html).toContain('YouTube');
-    expect(html.match(/\+ Fila/g)).toHaveLength(1);
+    expect(guestHtml).toContain('Evidências');
+    expect(guestHtml).not.toContain('>Spotify<');
+    expect(guestHtml).not.toContain('>YouTube<');
   });
 
   it('Remote renders "Nenhum resultado para \'…\'" after an empty search and keeps the initial hint before searching', () => {

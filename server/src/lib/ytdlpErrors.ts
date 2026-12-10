@@ -20,12 +20,28 @@ const PATTERNS: ReadonlyArray<readonly [YtdlpErrorKind, RegExp]> = [
 
 const MESSAGES: Record<YtdlpErrorKind, string> = {
   bot_check:
-    'O YouTube bloqueou o download de músicas novas agora. O acervo continua tocando normalmente; o Host pode liberar novos downloads em Config → Acervo & Rede.',
-  outdated: 'O YouTube mudou e o yt-dlp desta jukebox está desatualizado. Atualize o sistema em Config → Acervo & Rede.',
+    'O YouTube bloqueou o download de músicas novas agora. O acervo continua tocando normalmente; o Host pode liberar novos downloads em Config → Acervo.',
+  outdated: 'O YouTube mudou e o yt-dlp desta jukebox está desatualizado. Atualize o sistema em Config → Acervo.',
   missing: 'O yt-dlp não está instalado nesta jukebox. Reinicie o serviço com internet para instalá-lo automaticamente.',
   unavailable: 'Este vídeo não está disponível (privado, removido ou bloqueado na região).',
   network: 'Sem conexão com o YouTube agora. Verifique a internet da jukebox e tente de novo.',
   unknown: 'Não foi possível acessar o YouTube agora. Tente de novo em instantes.',
+};
+
+const RAW_STDERR_OR_URL_RE =
+  /https?:\/\/\S+|^\s*ERROR:|\[youtube\]|yt-dlp|spawn\s+\S*yt-dlp|ENOENT|exit code|saiu com código/i;
+
+/**
+ * Ensures any persisted or runtime yt-dlp error string is 100% human PT-BR,
+ * stripping raw stderr lines and FAQ URLs.
+ */
+export const sanitizeYtdlpError = (raw: string | null | undefined): string | null => {
+  if (!raw || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  if (PATTERNS.some(([, re]) => re.test(trimmed)) || RAW_STDERR_OR_URL_RE.test(trimmed)) {
+    return ytdlpErrorMessage(classifyYtdlpError(trimmed));
+  }
+  return trimmed.replace(/\bAcervo & Rede\b/g, 'Acervo').replace(/https?:\/\/\S+/g, '').trim() || ytdlpErrorMessage('unknown');
 };
 
 /** Classifies raw yt-dlp stderr into an actionable category. */

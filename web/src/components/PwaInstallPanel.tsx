@@ -106,7 +106,7 @@ export function PwaInstallPanel({
           <p className="mt-0.5 text-xs text-zinc-400">
             {snapshot.installed
               ? 'Executando como aplicativo instalado em tela cheia.'
-              : 'Instale o Controlador Principal na tela inicial em tela cheia (exclusivo para Host).'}
+              : 'Instale o painel Host na tela inicial em tela cheia (exclusivo para Host).'}
           </p>
         </div>
 

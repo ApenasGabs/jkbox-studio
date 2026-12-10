@@ -587,13 +587,15 @@ export function CatalogBrowser({
               {formatTime(result.durationSec)}
             </p>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <SourceBadge source={result.source} cached={result.cached} unavailable={result.playable === false} />
+              {canEditMetadata && (
+                <SourceBadge source={result.source} cached={result.cached} unavailable={result.playable === false} />
+              )}
               {result.genre && (
                 <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-zinc-300">
                   {result.genre}
                 </span>
               )}
-              {result.subgenre && (
+              {canEditMetadata && result.subgenre && (
                 <span className="rounded-full border border-accent/30 bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-purple-200">
                   {result.subgenre}
                 </span>
@@ -1194,7 +1196,7 @@ export function CatalogBrowser({
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h4 className="truncate text-lg font-bold leading-tight">{playlistDetail.name}</h4>
-                            {playlistDetail.source && <SourceBadge source={playlistDetail.source} />}
+                            {canEditMetadata && playlistDetail.source && <SourceBadge source={playlistDetail.source} />}
                           </div>
                           {playlistDetail.description && (
                             <p className="mt-0.5 line-clamp-2 text-xs text-zinc-300">{playlistDetail.description}</p>
@@ -1503,7 +1505,7 @@ export function CatalogBrowser({
                       )}
                     </div>
                     <div className="relative z-10 mt-2 flex flex-col gap-1.5 pr-12">
-                      {pl.source && (
+                      {canEditMetadata && pl.source && (
                         <div>
                           <SourceBadge source={pl.source} />
                         </div>

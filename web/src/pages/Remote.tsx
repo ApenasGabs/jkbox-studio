@@ -99,6 +99,7 @@ import { useModalDialog } from '../lib/useModalDialog';
 import { useQueueReorder } from '../lib/queueReorder';
 import { canRetryQueueEntry, resolveVisibleQueue, useQueueRetryActions } from '../lib/queueRetry';
 import { evaluateGuestLimit, getVisibleSearchTabs } from '../lib/guestLimits';
+import { buildGuestHistory } from '../lib/remoteGuestHistory';
 import {
   buildGuestOrders,
   formatGuestWaitMessage,
@@ -556,10 +557,10 @@ export const Remote = ({
           if (cancelled) return;
           if (ok) {
             setHostVerified(true);
-            toast.show('Modo Controlador Principal ativado 🎛');
+            toast.show('Modo Host ativado 🎛');
             return;
           }
-          toast.show('PIN do Controlador Principal inválido — entrando como convidado', true);
+          toast.show('PIN do Host inválido — entrando como convidado', true);
         }
         if (getHostPin()) {
           api
@@ -974,7 +975,7 @@ export const Remote = ({
         setPendingYoutubeLogin(false);
         setYoutubeLoginModalOpen(true);
       }
-      toast.show('Modo Controlador Principal ativado');
+      toast.show('Modo Host ativado');
     } catch (err) {
       setHostPin(previous);
       setPinError(formatUserError(err, 'Não foi possível validar o PIN agora.'));
@@ -1092,13 +1093,13 @@ export const Remote = ({
               <button
                 type="button"
                 data-remote-settings-btn="true"
-                aria-label="Abrir configurações do Controlador Principal"
+                aria-label="Abrir configurações do Host"
                 onClick={(e) => {
                   hostPanelTriggerRef.current = e.currentTarget;
                   setHostPanelTab('player');
                   setHostPanelOpen(true);
                 }}
-                title="Configurações do Controlador Principal: Instalar app, Player & TV, Auto-DJ, Spotify, Acervo & Rede"
+                title="Configurações do Host: Instalar app, Player & TV, Auto-DJ, Spotify, Acervo"
                 className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${
                   spotifyBadge
                     ? 'border-green-400/50 bg-green-500/20 text-green-200 hover:bg-green-500/30'
@@ -1117,7 +1118,7 @@ export const Remote = ({
                     setHostPin('');
                     setHostVerified(false);
                     setHostPanelOpen(false);
-                    toast.show('Modo Controlador Principal bloqueado — você está como convidado');
+                    toast.show('Modo Host bloqueado — você está como convidado');
                   } else {
                     hostPinTriggerRef.current = e.currentTarget;
                     setPinInput('');
@@ -1163,18 +1164,10 @@ export const Remote = ({
                     <span className="min-w-0 flex-1 line-clamp-2">{currentDisplay.title}</span>
                   </p>
                   <p className="truncate text-xs text-zinc-400">{currentDisplay.artist || '—'}</p>
-                  {!canEditMetadata && playbackOutput.type === 'spotify' && (
-                    <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-green-300">
-                      <SpeakerIcon className="h-3 w-3" />
-                      <span className="truncate">{playbackOutput.deviceName} · Spotify Connect</span>
-                    </p>
-                  )}
-                  {!canEditMetadata && playbackOutput.type === 'spotify_follow' && (
+                  {!canEditMetadata && (playbackOutput.type === 'spotify' || playbackOutput.type === 'spotify_follow') && (
                     <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-emerald-300">
-                      <EyeIcon className="h-3 w-3 shrink-0" />
-                      <span className="truncate">
-                        {playbackOutput.deviceName ? `Acompanhando · ${playbackOutput.deviceName}` : 'Acompanhando Spotify'}
-                      </span>
+                      <SpeakerIcon className="h-3 w-3 shrink-0" />
+                      <span className="truncate">Tocando no Spotify</span>
                     </p>
                   )}
                   <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
@@ -1580,12 +1573,14 @@ export const Remote = ({
             />
           ) : (
             <>
-              {Object.entries(errors).map(([src, message]) => (
-                <div key={src} role="alert" className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2.5 text-xs text-red-200">
-                  <span className="font-semibold text-red-100">{formatSourceDisplayName(src)}:</span>{' '}
-                  {formatSearchSourceError(src, message)}
-                </div>
-              ))}
+              {Object.entries(errors)
+                .filter(([src]) => canEditMetadata || src !== 'spotify')
+                .map(([src, message]) => (
+                  <div key={src} role="alert" className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2.5 text-xs text-red-200">
+                    <span className="font-semibold text-red-100">{formatSourceDisplayName(src)}:</span>{' '}
+                    {formatSearchSourceError(src, message)}
+                  </div>
+                ))}
 
               {loading && results.length === 0 && <p className="py-8 text-center text-sm text-zinc-400">Buscando…</p>}
               {!loading && results.length === 0 && (
@@ -1635,18 +1630,20 @@ export const Remote = ({
                             {display.artist || '—'} · {formatTime(result.durationSec)}
                           </p>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <SourceBadge
-                              source={result.source}
-                              sources={result.availableSources}
-                              cached={result.cached}
-                              unavailable={result.playable === false}
-                            />
+                            {canEditMetadata && (
+                              <SourceBadge
+                                source={result.source}
+                                sources={result.availableSources}
+                                cached={result.cached}
+                                unavailable={result.playable === false}
+                              />
+                            )}
                             {cachedInLibrary && (
                               <span className="whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                                 toca na hora
                               </span>
                             )}
-                            <GenreBadges genre={result.genre} subgenre={result.subgenre} />
+                            <GenreBadges genre={result.genre} subgenre={canEditMetadata ? result.subgenre : null} />
                           </div>
                         </div>
                       </div>
@@ -1804,13 +1801,13 @@ export const Remote = ({
                     </button>
                   </div>
                 ) : (
-                  name.trim() && (
+                  (canEditMetadata || name.trim()) && (
                     <button
                       type="button"
                       onClick={() => setNameEditorOpen(true)}
                       className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-purple-200/80 hover:bg-white/10 hover:text-white"
                     >
-                      <span>{name.trim()}</span>
+                      <span>{canEditMetadata ? (name.trim() ? `Host · ${name.trim()}` : 'Host') : name.trim()}</span>
                       <EditIcon className="h-3 w-3" />
                     </button>
                   )
@@ -2038,11 +2035,12 @@ export const Remote = ({
             </div>
           ) : (
             <ul className="flex flex-col gap-2">
-              {history.map((entry) => {
+              {(canEditMetadata ? history : buildGuestHistory(history)).map((entry) => {
                 const key = `${entry.track.source}:${entry.track.sourceId}`;
                 const busy = adding === key || addingNext === key;
                 const playedAt = formatPlayedAt(entry.finishedAt);
                 const display = splitDisplayTrackTitle(entry.track.title, entry.track.artist);
+                const block = getGuestBlockReason(trackToSearchResult(entry.track));
                 return (
                   <li
                     key={entry.id}
@@ -2057,13 +2055,18 @@ export const Remote = ({
                       <div className="min-w-0 flex-1">
                         <p className="line-clamp-2 font-medium leading-snug">{display.title}</p>
                         <p className="truncate text-xs text-zinc-400">
-                          {display.artist || '—'} · {formatTime(entry.track.durationSec)} · por {entry.requesterName}
-                          {playedAt ? ` · ${playedAt}` : ''}
+                          {display.artist || '—'} · {formatTime(entry.track.durationSec)}
                         </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <SourceBadge source={entry.track.source} cached={entry.track.status === 'ready'} />
-                          <GenreBadges genre={entry.track.genre} subgenre={entry.track.subgenre} />
-                        </div>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-zinc-400">
+                          <span className="break-words text-zinc-300">por {entry.requesterName}</span>
+                          {playedAt && <span>· {playedAt}</span>}
+                        </p>
+                        {(canEditMetadata || entry.track.genre) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {canEditMetadata && <SourceBadge source={entry.track.source} cached={entry.track.status === 'ready'} />}
+                            <GenreBadges genre={entry.track.genre} subgenre={canEditMetadata ? entry.track.subgenre : null} />
+                          </div>
+                        )}
                       </div>
                     </div>
                     <div className="relative flex shrink-0 flex-wrap items-center justify-end gap-2">
@@ -2089,10 +2092,16 @@ export const Remote = ({
                       <button
                         type="button"
                         onClick={() => void add(trackToSearchResult(entry.track))}
-                        disabled={busy}
-                        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50"
+                        disabled={busy || Boolean(block)}
+                        title={block?.title}
+                        aria-label={block ? `${display.title} indisponível: ${block.title}` : canEditMetadata ? undefined : `Pedir de novo ${display.title}`}
+                        className={
+                          canEditMetadata
+                            ? 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50'
+                            : 'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50'
+                        }
                       >
-                        {adding === key ? '…' : '+ Fila'}
+                        {adding === key ? '…' : block ? block.buttonLabel : canEditMetadata ? '+ Fila' : 'Pedir de novo'}
                       </button>
                       {canEditMetadata && (
                         <div className="relative">
@@ -2527,7 +2536,7 @@ export function HostPinDialog({
       >
         <div className="flex items-center justify-between gap-2">
           <h2 id="host-pin-title" className="text-base font-bold">
-            Controlador Principal
+            Host
           </h2>
           <button
             type="button"
@@ -2540,7 +2549,7 @@ export function HostPinDialog({
           </button>
         </div>
         <p className="text-xs text-zinc-400">
-          Informe o PIN do Controlador Principal (exibido no painel Host da TV) para liberar Player &amp; TV, Auto-DJ,
+          Informe o PIN do Host (exibido no painel Host da TV) para liberar Player &amp; TV, Auto-DJ,
           Spotify e Acervo.
         </p>
         <form onSubmit={onSubmit} className="flex flex-col gap-3">

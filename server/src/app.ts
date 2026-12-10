@@ -817,6 +817,10 @@ export const createApp = ({
     res.json({ downloads: jukebox.downloadQueue(), activeCount: downloads.activeCount });
   });
 
+  api.post('/downloads/retry-failed', requireHost, (_req, res) => {
+    res.json({ ok: true, ...jukebox.retryFailedDownloads() });
+  });
+
   api.patch('/downloads/:trackId/priority', requireHost, (req, res, next) => {
     try {
       const body = req.body ?? {};
