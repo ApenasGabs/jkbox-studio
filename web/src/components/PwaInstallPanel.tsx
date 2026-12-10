@@ -11,6 +11,8 @@ export interface PwaInstallPanelProps {
   allowed?: boolean;
   /** Optional compact variant for tight mobile headers/cards. */
   compact?: boolean;
+  /** Demotes the install CTA to a secondary button so recurring controls keep visual priority. */
+  secondary?: boolean;
   /** Overrides for deterministic SSR / unit tests. */
   initialSnapshot?: PwaInstallSnapshot;
   onPromptInstall?: () => Promise<PwaInstallOutcome>;
@@ -26,6 +28,7 @@ export function PwaInstallPanel({
   onToast,
   allowed = true,
   compact = false,
+  secondary = false,
   initialSnapshot,
   onPromptInstall,
   onApplyUpdate,
@@ -113,7 +116,11 @@ export function PwaInstallPanel({
             disabled={busy}
             data-pwa-install-btn="true"
             onClick={() => void handleInstallClick()}
-            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white shadow-md shadow-accent/25 transition hover:brightness-110 active:scale-95 disabled:opacity-50 sm:text-sm"
+            className={`inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold transition active:scale-95 disabled:opacity-50 sm:text-sm ${
+              secondary
+                ? 'border border-white/15 bg-white/10 text-zinc-100 hover:bg-white/20'
+                : 'bg-accent font-bold text-white shadow-md shadow-accent/25 hover:brightness-110'
+            }`}
           >
             {busy ? 'Instalando…' : 'Instalar'}
           </button>

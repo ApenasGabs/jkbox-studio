@@ -105,7 +105,6 @@ export function RemoteHostPanel({
   onConfigChanged,
   onCatalogChanged,
   onPlaylistsChanged,
-  onOpenCatalog,
   onOpenPlaylistsTab,
   onDiscoverVibe,
   onEditCurrentTrack,
@@ -255,7 +254,6 @@ export function RemoteHostPanel({
         <div ref={tabPanelRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" role="tabpanel">
           {tab === 'player' && (
             <>
-              <PwaInstallPanel compact onToast={onToast} />
               {currentTitle && (playbackOutput.type === 'spotify_follow' || onEditCurrentTrack) && (
                 <section className="glass flex flex-col gap-2 p-3">
                   <p className="truncate text-xs text-zinc-400">
@@ -292,14 +290,12 @@ export function RemoteHostPanel({
                 onVolumeChange={onLocalVolumeChange}
                 send={kioskSend}
               />
-              <GestureControlPanel settings={effectiveGesture} onChange={handleGestureChange} />
-              <SpotifyConnectSelector
-                config={config}
-                playbackOutput={playbackOutput}
-                volume={spotifyVolume}
-                onVolumeChange={onSpotifyVolumeChange}
-                onToast={onToast}
+              <GestureControlPanel
+                settings={effectiveGesture}
+                onChange={handleGestureChange}
+                defaultExpanded={false}
               />
+              <PwaInstallPanel compact secondary onToast={onToast} />
             </>
           )}
 
@@ -332,7 +328,6 @@ export function RemoteHostPanel({
             <>
               <LibraryMaintenancePanel
                 onCatalogChanged={onCatalogChanged}
-                onOpenCatalog={onOpenCatalog}
                 run={run}
               />
               <DownloadQueuePanel
@@ -408,7 +403,7 @@ export function RemoteHostPanel({
                   </p>
                 )}
               </section>
-              <PwaInstallPanel onToast={onToast} />
+              <PwaInstallPanel secondary onToast={onToast} />
               <SystemUpdatePanel onToast={onToast} reloadKey={reloadKey} />
             </>
           )}

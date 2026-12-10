@@ -1084,7 +1084,7 @@ export const Remote = ({
                     data-testid="remote-output-shortcut"
                     onClick={(e) => {
                       hostPanelTriggerRef.current = e.currentTarget;
-                      setHostPanelTab(config?.spotify.configured ? 'spotify' : 'player');
+                      setHostPanelTab('spotify');
                       setHostPanelOpen(true);
                     }}
                     aria-label={`Saída de áudio ativa: ${

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import {
   describeSpotifyConnectError,
+  spotifyDeviceDisambiguator,
   spotifyDeviceLabel,
 } from '../lib/spotifyConnect';
 import type { AppConfig, PlaybackOutput, SpotifyDevice } from '../lib/types';
@@ -257,13 +258,15 @@ export function SpotifyConnectSelector({
         {canQueryDevices &&
           devices.map((device) => {
             const isSelected = playbackOutput.type === 'spotify' && playbackOutput.deviceId === device.id;
+            const disambiguator = spotifyDeviceDisambiguator(device, devices);
+            const displayName = disambiguator ? `${device.name} (${disambiguator})` : device.name;
             return (
               <button
                 key={device.id}
                 type="button"
                 disabled={device.isRestricted || switchingId !== null}
                 title={device.isRestricted ? 'Este dispositivo não permite controle remoto' : undefined}
-                onClick={() => void selectDevice(device.id, device.name)}
+                onClick={() => void selectDevice(device.id, displayName)}
                 className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
                   isSelected
                     ? 'border-green-400/70 bg-green-500/20 text-white'
@@ -273,9 +276,10 @@ export function SpotifyConnectSelector({
                 <div className="flex min-w-0 items-center gap-2.5">
                   <SpeakerIcon className="h-5 w-5 text-green-300" />
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{device.name}</p>
+                    <p className="truncate text-sm font-semibold">{displayName}</p>
                     <p className="truncate text-[11px] text-zinc-400">
                       {spotifyDeviceLabel(device.type)}
+                      {disambiguator ? ` · ID ${disambiguator}` : ''}
                       {device.volumePercent != null ? ` · ${device.volumePercent}%` : ''}
                       {device.isRestricted ? ' · Restrito' : ''}
                     </p>
