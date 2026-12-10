@@ -12,6 +12,7 @@ import type {
   DiscoveryTarget,
   DownloadPriority,
   DownloadQueueEntry,
+  DownloadTrackOutcome,
   JukeboxState,
   MdnsStatus,
   PlaybackOutput,
@@ -201,6 +202,8 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
+  downloadTrackToLibrary: (input: { result?: SearchResult; url?: string; priority?: DownloadPriority }) =>
+    post<DownloadTrackOutcome>('/api/tracks/download', input),
   /** `force` (Host only) enqueues even when the active output can't play the track (409 `unavailable_on_output`). */
   enqueue: (result: SearchResult, options?: { playNext?: boolean; force?: boolean }) =>
     post<{ item: QueueEntry; duplicate: boolean; cached: boolean }>('/api/queue', {

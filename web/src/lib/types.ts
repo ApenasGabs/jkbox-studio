@@ -55,6 +55,17 @@ export interface TrackMetadataPatch {
   trackNumber?: number | null;
 }
 
+export interface TrackLinksPatch {
+  youtubeId?: string | null;
+  spotifyUri?: string | null;
+  updateSpotifyMetadata?: boolean;
+}
+
+export interface DownloadTrackOutcome {
+  track: Track;
+  cached: boolean;
+}
+
 export interface CatalogSubcategory {
   name: string;
   trackCount: number;
