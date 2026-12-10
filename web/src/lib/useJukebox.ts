@@ -131,6 +131,7 @@ export function useJukebox() {
     version: 0,
     activeCount: null,
   });
+  const [libraryVersion, setLibraryVersion] = useState(0);
   const [lyricsOffset, setLyricsOffset] = useState<LyricsOffsetEvent | null>(null);
   const [mdns, setMdns] = useState<MdnsStatus | null>(null);
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
@@ -224,6 +225,8 @@ export function useJukebox() {
           setDownloads((prev) => ({ ...prev, [msg.trackId]: { status: msg.status, progress: msg.progress, error: msg.error } }));
         } else if (msg.type === 'download_queue') {
           setDownloadQueue((prev) => ({ version: prev.version + 1, activeCount: msg.activeCount }));
+        } else if (msg.type === 'library_updated') {
+          setLibraryVersion((v) => v + 1);
         } else if (msg.type === 'lyrics_offset') {
           offsetSeqRef.current += 1;
           setLyricsOffset({ trackId: msg.trackId, offsetMs: msg.offsetMs, seq: offsetSeqRef.current });
@@ -313,6 +316,7 @@ export function useJukebox() {
     position,
     downloads,
     downloadQueue,
+    libraryVersion,
     lyricsOffset,
     mdns,
     setMdns,

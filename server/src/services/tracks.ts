@@ -106,6 +106,33 @@ export class TrackRepository {
     return row ? toTrack(row) : null;
   }
 
+  getMany(ids: string[]): Track[] {
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(`SELECT * FROM tracks WHERE id IN (${placeholders})`)
+      .all(...ids) as unknown as TrackRow[];
+    return rows.map(toTrack);
+  }
+
+  delete(id: string): boolean {
+    const result = this.db.prepare('DELETE FROM tracks WHERE id = ?').run(id);
+    return Number(result.changes) > 0;
+  }
+
+  deleteMany(ids: string[]): number {
+    if (ids.length === 0) return 0;
+    const placeholders = ids.map(() => '?').join(', ');
+    const result = this.db.prepare(`DELETE FROM tracks WHERE id IN (${placeholders})`).run(...ids);
+    return Number(result.changes);
+  }
+
+  /** Returns true when at least one track row still references the given file/cover path. */
+  isPathReferenced(column: 'file_path' | 'video_path' | 'thumbnail', value: string): boolean {
+    const row = this.db.prepare(`SELECT 1 FROM tracks WHERE ${column} = ? LIMIT 1`).get(value);
+    return row !== undefined;
+  }
+
   findBySource(source: TrackSource, sourceId: string): Track | null {
     const row = this.db
       .prepare('SELECT * FROM tracks WHERE source = ? AND source_id = ?')

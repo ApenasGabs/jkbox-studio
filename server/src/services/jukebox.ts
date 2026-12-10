@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import path from 'node:path';
 import type { KioskControl } from '../lib/kioskControl.js';
 import {
   type GuestLimitsConfig,
@@ -103,6 +104,7 @@ export interface JukeboxEvents {
   kiosk_settings: [settings: KioskSettings];
   guest_limits: [limits: GuestLimitsConfig];
   smart_shuffle: [state: SmartShuffleState];
+  library_deleted: [trackIds: string[]];
 }
 
 const MAX_BATCH = 50;
@@ -310,6 +312,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   public youtubeRemoteLogin?: YoutubeRemoteLoginService;
   /** Local disk cache for downloaded album covers (`/api/covers/...`) (#124). */
   public coverCache?: CoverCacheService;
+  /** Root data directory; disk deletions on track removal are strictly confined inside this path (#150). */
+  public dataDir?: string;
   private lyricsBackfill: Promise<LyricsPrefetchSummary> | null = null;
 
   constructor(
@@ -2243,6 +2247,71 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     return { track: this.tracks.get(track.id)! };
   }
 
+  /**
+   * Permanently deletes tracks from the database (cancelling active/pending downloads, skipping `nowPlaying`
+   * if needed, cascading queue/history/playlists/lyrics) and removes associated files strictly inside `dataDir`.
+   */
+  deleteTracks(rawTrackIds: string[]): { deletedCount: number; trackIds: string[] } {
+    const uniqueIds = Array.from(
+      new Set(rawTrackIds.map((id) => (typeof id === 'string' ? id.trim() : '')).filter(Boolean)),
+    );
+    if (uniqueIds.length === 0) return { deletedCount: 0, trackIds: [] };
+
+    const existing = this.tracks.getMany(uniqueIds);
+    if (existing.length === 0) return { deletedCount: 0, trackIds: [] };
+
+    const targetIds = existing.map((t) => t.id);
+    const targetSet = new Set(targetIds);
+
+    for (const id of targetIds) {
+      this.downloads.cancel(id);
+    }
+
+    // Remove queued occurrences first so skipping a deleted nowPlaying track cannot advance into another deleted track.
+    this.queue.removeQueuedByTrackIds(targetIds);
+
+    const nowPlaying = this.queue.state().nowPlaying?.item ?? null;
+    let skippedNowPlaying = false;
+    if (nowPlaying && targetSet.has(nowPlaying.track.id)) {
+      this.queue.remove(nowPlaying.id, nowPlaying.requesterId, true);
+      skippedNowPlaying = true;
+    }
+
+    const deletedCount = this.tracks.deleteMany(targetIds);
+
+    if (this.dataDir) {
+      const rootDir = this.dataDir;
+      for (const track of existing) {
+        if (track.filePath && !this.tracks.isPathReferenced('file_path', track.filePath)) {
+          safeUnlinkWithinDir(track.filePath, rootDir);
+        }
+        if (track.videoPath && !this.tracks.isPathReferenced('video_path', track.videoPath)) {
+          safeUnlinkWithinDir(track.videoPath, rootDir);
+        }
+        if (
+          track.thumbnail &&
+          this.coverCache?.isLocalUrl(track.thumbnail) &&
+          !this.tracks.isPathReferenced('thumbnail', track.thumbnail)
+        ) {
+          const filename = track.thumbnail.slice('/api/covers/'.length);
+          const coverPath = this.coverCache.resolveFilePath(filename);
+          if (coverPath) {
+            safeUnlinkWithinDir(coverPath, rootDir);
+          }
+        }
+      }
+    }
+
+    if (deletedCount > 0) {
+      if (!skippedNowPlaying) {
+        this.queue.emit('change');
+      }
+      this.emit('library_deleted', targetIds);
+    }
+
+    return { deletedCount, trackIds: targetIds };
+  }
+
   /** Retries downloading a track and updates connected clients / advances idle playback. */
   retryTrack(trackId: string): { cached: boolean } {
     const track = this.tracks.get(trackId);
@@ -3135,4 +3204,24 @@ function normalizeSpotifyUriInput(value: unknown): string | null {
   if (parsed.kind === 'spotify-track') return `spotify:track:${parsed.id}`;
   if (SPOTIFY_TRACK_ID_RE.test(trimmed)) return `spotify:track:${trimmed}`;
   throw new QueueError('spotifyUri inválido', 400);
+}
+
+/** Unlinks `candidatePath` only when its resolved and real paths stay strictly inside `rootDir`. */
+function safeUnlinkWithinDir(candidatePath: string, rootDir: string): boolean {
+  const trimmed = candidatePath.trim();
+  if (!trimmed) return false;
+  try {
+    const resolvedRoot = fs.existsSync(rootDir) ? fs.realpathSync(rootDir) : path.resolve(rootDir);
+    const resolvedCandidate = path.resolve(trimmed);
+    if (!resolvedCandidate.startsWith(resolvedRoot + path.sep)) return false;
+    if (!fs.existsSync(resolvedCandidate)) return false;
+    const realCandidate = fs.realpathSync(resolvedCandidate);
+    if (!realCandidate.startsWith(resolvedRoot + path.sep)) return false;
+    const stat = fs.lstatSync(resolvedCandidate);
+    if (stat.isDirectory()) return false;
+    fs.unlinkSync(resolvedCandidate);
+    return true;
+  } catch {
+    return false;
+  }
 }

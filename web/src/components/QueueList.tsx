@@ -30,6 +30,7 @@ interface Props {
   onReorder?: (orderedIds: number[]) => void | Promise<unknown>;
   onMoveItem?: (entry: QueueEntry, toIndex: number) => void | Promise<unknown>;
   onMatchTrack?: (entry: QueueEntry) => void;
+  onDeleteTrack?: (entry: QueueEntry) => void;
   drag?: QueueListDragProps;
   compact?: boolean;
   /** True when Spotify Connect is the active audio output (YouTube failures only affect the video clip, never audio). */
@@ -98,6 +99,8 @@ function QueueEntryMenu({
   onMatchTrack,
   showRemove,
   onRemove,
+  showDeleteTrack,
+  onDeleteTrack,
 }: {
   title: string;
   showPlayNext: boolean;
@@ -107,9 +110,11 @@ function QueueEntryMenu({
   onMatchTrack?: () => void;
   showRemove: boolean;
   onRemove?: () => void;
+  showDeleteTrack: boolean;
+  onDeleteTrack?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  if (!showPlayNext && !showRemove && !showMatchTrack) return null;
+  if (!showPlayNext && !showRemove && !showMatchTrack && !showDeleteTrack) return null;
 
   return (
     <div className="relative">
@@ -175,6 +180,21 @@ function QueueEntryMenu({
               <span>Remover da fila</span>
             </button>
           )}
+          {showDeleteTrack && onDeleteTrack && (
+            <button
+              type="button"
+              role="menuitem"
+              aria-label={`Excluir ${title} do acervo`}
+              onClick={() => {
+                setOpen(false);
+                onDeleteTrack();
+              }}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-red-200 hover:bg-red-500/15"
+            >
+              <TrashIcon className="h-4 w-4 text-red-400" />
+              <span>Excluir do acervo</span>
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -203,6 +223,7 @@ export function QueueList({
   onReorder,
   onMoveItem,
   onMatchTrack,
+  onDeleteTrack,
   drag,
   compact,
   isSpotifyOutput = false,
@@ -493,6 +514,8 @@ export function QueueList({
                   onMatchTrack={onMatchTrack ? () => onMatchTrack(entry) : undefined}
                   showRemove={Boolean(onRemove && (canRemove?.(entry) ?? true))}
                   onRemove={() => onRemove?.(entry)}
+                  showDeleteTrack={Boolean(onDeleteTrack)}
+                  onDeleteTrack={onDeleteTrack ? () => onDeleteTrack(entry) : undefined}
                 />
               </div>
             </li>
