@@ -15,6 +15,7 @@ import {
   LockIcon,
   MicIcon,
   MonitorIcon,
+  MoreHorizontalIcon,
   PauseIcon,
   PlayIcon,
   QueueIcon,
@@ -233,6 +234,7 @@ export const Remote = ({
   const [hostPinOpen, setHostPinOpen] = useState(false);
   const [hostPanelOpen, setHostPanelOpen] = useState(initialHostPanelOpen);
   const [youtubeLoginModalOpen, setYoutubeLoginModalOpen] = useState(false);
+  const [openCardMenuKey, setOpenCardMenuKey] = useState<string | null>(null);
   const [pendingYoutubeLogin, setPendingYoutubeLogin] = useState(() =>
     embedded ? false : takeYoutubeLoginParamFromUrl(locationHref),
   );
@@ -1034,8 +1036,7 @@ export const Remote = ({
                     title="Adicionar faixa tocando agora a uma playlist"
                     className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
                   >
-                    <span className="sm:hidden">+ PL</span>
-                    <span className="hidden sm:inline">+ Playlist</span>
+                    + Playlist
                   </button>
                 </div>
 
@@ -1234,6 +1235,7 @@ export const Remote = ({
                   ? 'Filtrar no acervo'
                   : 'Música, artista ou link'
               }
+              aria-label={source === 'local' ? 'Filtrar no acervo' : 'Buscar música, artista ou link'}
               enterKeyHint="search"
               className="min-h-11 min-w-0 flex-1 rounded-xl bg-white/10 px-4 py-2.5 text-base placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent sm:text-sm"
             />
@@ -1254,38 +1256,60 @@ export const Remote = ({
             />
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            {tabs.map((tab) => (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Fonte da busca">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={source === tab.id}
+                  onClick={() => {
+                    setSource(tab.id);
+                    if (tab.id !== 'local' && query.trim() && !detectPlaylistLink(query)) {
+                      void runSearch(applyKaraokeFilter(query, karaoke), tab.id, query.trim());
+                    }
+                  }}
+                  className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border px-3.5 py-2 text-sm font-medium transition ${
+                    source === tab.id
+                      ? 'border-white bg-white font-semibold text-zinc-900 shadow-sm'
+                      : 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-300">
+                <MicIcon className="h-4 w-4 text-accent-2" />
+                <span className="truncate font-medium text-zinc-200">Modo Karaokê</span>
+                <span className="hidden text-zinc-400 sm:inline">· prioriza versões karaokê no YouTube</span>
+              </div>
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => {
-                  setSource(tab.id);
-                  if (tab.id !== 'local' && query.trim() && !detectPlaylistLink(query)) {
-                    void runSearch(applyKaraokeFilter(query, karaoke), tab.id, query.trim());
-                  }
-                }}
-                className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-3.5 py-2 text-sm font-medium transition ${
-                  source === tab.id ? 'bg-accent text-white' : 'bg-white/10 text-zinc-200 hover:bg-white/15'
-                }`}
+                role="switch"
+                data-testid="search-karaoke-toggle"
+                aria-checked={karaoke}
+                aria-label="Karaokê"
+                onClick={toggleKaraoke}
+                title="Adicionar filtro karaokê na busca do YouTube"
+                className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-1.5 text-xs font-semibold text-zinc-200 transition hover:text-white"
               >
-                {tab.label}
+                <span>Karaokê</span>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
+                    karaoke ? 'bg-accent-2' : 'bg-white/20'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                      karaoke ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
               </button>
-            ))}
-            <button
-              type="button"
-              aria-pressed={karaoke}
-              onClick={toggleKaraoke}
-              title="Adicionar filtro karaokê na busca do YouTube"
-              className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition ${
-                karaoke
-                  ? 'border-accent bg-accent/25 text-white shadow-sm'
-                  : 'border-white/10 bg-white/10 text-zinc-200 hover:bg-white/15 hover:text-white'
-              }`}
-            >
-              <MicIcon className="h-3.5 w-3.5" />
-              <span>Karaokê</span>
-            </button>
+            </div>
           </div>
 
           <PlaylistImportFeedback
@@ -1388,30 +1412,7 @@ export const Remote = ({
                           </div>
                         </div>
                       </div>
-                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-                        {editable && (
-                          <button
-                            type="button"
-                            onClick={() => setEditingTrack(editable)}
-                            aria-label={`Editar metadados de ${display.title}`}
-                            title="Editar categoria, álbum ou metadados"
-                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
-                          >
-                            <EditIcon className="h-4 w-4" />
-                          </button>
-                        )}
-                        {playlistTrack && (
-                          <button
-                            type="button"
-                            onClick={() => setPlaylistPickerTrack(playlistTrack)}
-                            aria-label={`Adicionar ${display.title} à playlist`}
-                            title="Adicionar à playlist"
-                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
-                          >
-                            <span className="sm:hidden">+ PL</span>
-                            <span className="hidden sm:inline">+ Playlist</span>
-                          </button>
-                        )}
+                      <div className="relative flex shrink-0 flex-wrap items-center justify-end gap-2">
                         {canEditMetadata && (
                           <button
                             type="button"
@@ -1439,6 +1440,57 @@ export const Remote = ({
                         >
                           {adding === key ? '…' : '+ Fila'}
                         </button>
+                        {(editable || playlistTrack) && (
+                          <div className="relative">
+                            <button
+                              type="button"
+                              aria-label={`Mais ações para ${display.title}`}
+                              aria-haspopup="menu"
+                              aria-expanded={openCardMenuKey === `search:${key}`}
+                              onClick={() =>
+                                setOpenCardMenuKey((cur) => (cur === `search:${key}` ? null : `search:${key}`))
+                              }
+                              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                            >
+                              <MoreHorizontalIcon className="h-4 w-4" />
+                            </button>
+                            {openCardMenuKey === `search:${key}` && (
+                              <div
+                                role="menu"
+                                aria-label={`Ações de ${display.title}`}
+                                className="absolute right-0 top-12 z-30 flex min-w-48 flex-col gap-1 rounded-xl border border-white/15 bg-zinc-900/95 p-1.5 shadow-xl backdrop-blur"
+                              >
+                                {editable && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenCardMenuKey(null);
+                                      setEditingTrack(editable);
+                                    }}
+                                    className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
+                                  >
+                                    <EditIcon className="h-4 w-4 text-zinc-300" />
+                                    <span>Editar metadados</span>
+                                  </button>
+                                )}
+                                {playlistTrack && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenCardMenuKey(null);
+                                      setPlaylistPickerTrack(playlistTrack);
+                                    }}
+                                    className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
+                                  >
+                                    <span>Adicionar à playlist</span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </li>
                   );
@@ -1615,30 +1667,7 @@ export const Remote = ({
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-                      {canEditMetadata && entry.track.status === 'ready' && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setEditingTrack(editableFromTrack(entry.track))}
-                            aria-label={`Editar metadados de ${display.title}`}
-                            title="Editar categoria, álbum ou metadados"
-                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
-                          >
-                            <EditIcon className="h-4 w-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPlaylistPickerTrack(playlistTrackFromTrack(entry.track))}
-                            aria-label={`Adicionar ${display.title} à playlist`}
-                            title="Adicionar à playlist"
-                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
-                          >
-                            <span className="sm:hidden">+ PL</span>
-                            <span className="hidden sm:inline">+ Playlist</span>
-                          </button>
-                        </>
-                      )}
+                    <div className="relative flex shrink-0 flex-wrap items-center justify-end gap-2">
                       {canEditMetadata && (
                         <button
                           type="button"
@@ -1666,6 +1695,55 @@ export const Remote = ({
                       >
                         {adding === key ? '…' : '+ Fila'}
                       </button>
+                      {canEditMetadata && entry.track.status === 'ready' && (
+                        <div className="relative">
+                          <button
+                            type="button"
+                            aria-label={`Mais ações para ${display.title}`}
+                            aria-haspopup="menu"
+                            aria-expanded={openCardMenuKey === `history:${entry.id}`}
+                            onClick={() =>
+                              setOpenCardMenuKey((cur) =>
+                                cur === `history:${entry.id}` ? null : `history:${entry.id}`,
+                              )
+                            }
+                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                          >
+                            <MoreHorizontalIcon className="h-4 w-4" />
+                          </button>
+                          {openCardMenuKey === `history:${entry.id}` && (
+                            <div
+                              role="menu"
+                              aria-label={`Ações de ${display.title}`}
+                              className="absolute right-0 top-12 z-30 flex min-w-48 flex-col gap-1 rounded-xl border border-white/15 bg-zinc-900/95 p-1.5 shadow-xl backdrop-blur"
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenCardMenuKey(null);
+                                  setEditingTrack(editableFromTrack(entry.track));
+                                }}
+                                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
+                              >
+                                <EditIcon className="h-4 w-4 text-zinc-300" />
+                                <span>Editar metadados</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenCardMenuKey(null);
+                                  setPlaylistPickerTrack(playlistTrackFromTrack(entry.track));
+                                }}
+                                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
+                              >
+                                <span>Adicionar à playlist</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </li>
                 );
@@ -1876,7 +1954,7 @@ interface HostPinDialogProps {
   onSubmit: (e: FormEvent) => void;
 }
 
-function HostPinDialog({
+export function HostPinDialog({
   pinInput,
   pinBusy,
   pinError,
@@ -1931,6 +2009,7 @@ function HostPinDialog({
             type="password"
             inputMode="numeric"
             autoFocus
+            aria-label="PIN do host"
             placeholder="PIN do host"
             className="min-h-11 rounded-xl bg-white/10 px-3 py-2 text-base text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent sm:text-sm"
           />

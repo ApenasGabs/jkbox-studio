@@ -55,4 +55,14 @@ describe('unified search UI (#95)', () => {
     expect(initialHtml).toContain('Busque por nome ou cole um link');
     expect(initialHtml).not.toContain('Nenhum resultado para');
   });
+
+  it('distinguishes source filter chips from the Buscar CTA and separates Karaokê as a switch modifier', () => {
+    const html = renderToStaticMarkup(<Remote initialView="search" clientId="guest-1" />);
+    expect(html).toContain('role="group" aria-label="Fonte da busca"');
+    expect(html).toContain('data-testid="search-karaoke-toggle"');
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('aria-checked="false"');
+    // Active source chip uses white pill (bg-white text-zinc-900) instead of competing with solid bg-accent Buscar CTA
+    expect(html).toContain('border-white bg-white font-semibold text-zinc-900');
+  });
 });

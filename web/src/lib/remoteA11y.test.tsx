@@ -2,7 +2,7 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { QueueList } from '../components/QueueList';
-import { Remote } from '../pages/Remote';
+import { HostPinDialog, Remote } from '../pages/Remote';
 import type { AppConfig, JukeboxState, SearchResult } from './types';
 
 const CONFIG: AppConfig = {
@@ -213,5 +213,43 @@ describe('/remote a11y, microcopy & human errors (#99)', () => {
     expect(headerHtml).not.toContain('role="tablist"');
     expect(html).toContain('gap-2');
     expect(html).toContain('aria-label="Abas do controle remoto"');
+  });
+
+  it('provides accessible labels on search and PIN inputs and avoids opaque + PL acronym in cards', () => {
+    const searchHtml = renderToStaticMarkup(
+      <Remote
+        initialView="search"
+        initialConfig={CONFIG}
+        initialHostVerified={true}
+        initialResults={[
+          {
+            source: 'youtube',
+            sourceId: 'yt-1',
+            title: 'Evidências',
+            artist: 'Chitãozinho & Xororó',
+            durationSec: 279,
+            cached: true,
+            trackId: 'tr-1',
+          },
+        ]}
+        clientId="host-1"
+      />,
+    );
+    expect(searchHtml).toContain('aria-label="Buscar música, artista ou link"');
+    expect(searchHtml).not.toContain('>+ PL<');
+    expect(searchHtml).toContain('aria-label="Mais ações para Evidências"');
+
+    const pinDialogHtml = renderToStaticMarkup(
+      <HostPinDialog
+        pinInput=""
+        pinError={null}
+        pinBusy={false}
+        returnFocusTo={null}
+        onPinChange={() => {}}
+        onSubmit={(e) => e.preventDefault()}
+        onClose={() => {}}
+      />,
+    );
+    expect(pinDialogHtml).toContain('aria-label="PIN do host"');
   });
 });

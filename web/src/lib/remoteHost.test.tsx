@@ -103,39 +103,15 @@ describe('Host vs Convidado no /remote', () => {
     onClose: () => {},
   };
 
-  it('organiza o painel do Controlador Principal em abas Player & TV, Auto-DJ, Spotify e Acervo & Rede', () => {
+  it('organiza o painel do Controlador Principal em abas Player & TV, Auto-DJ, Spotify e Acervo & Rede sem duplicar controles do player principal', () => {
     const html = renderToStaticMarkup(<RemoteHostPanel {...baseProps} />);
     for (const tab of REMOTE_HOST_TABS) expect(html).toContain(tab.label.replace('&', '&amp;'));
-    expect(html).toContain('Pausar (TV · Player local)');
-    expect(html).not.toContain('Play / Pause na TV');
+    expect(html).not.toContain('data-testid="host-panel-play-pause"');
+    expect(html).not.toContain('Pular faixa');
+    expect(html).not.toContain('+ Playlist na faixa atual');
     expect(html).toContain('Volume do player local da TV');
     for (const view of ['Capa', 'Letra', 'Clipe', 'Cinema']) expect(html).toContain(`>${view}<`);
     expect(html).toContain('Reações ao vivo na TV');
-    expect(html).toContain('Pular faixa');
-  });
-
-  it('exibe um único botão play/pause rotulado pela saída ativa (Spotify Connect ou TV local)', () => {
-    const spotifyPlaying = renderToStaticMarkup(
-      <RemoteHostPanel
-        {...baseProps}
-        playbackOutput={{ type: 'spotify', deviceId: 'dev-1', deviceName: 'Home Theater 2' }}
-        paused={false}
-      />,
-    );
-    expect(spotifyPlaying).toContain('Pausar (Spotify · Home Theater 2)');
-    expect(spotifyPlaying).not.toContain('Play / Pause na TV');
-    expect(spotifyPlaying).not.toContain('Pausar Spotify');
-    expect(spotifyPlaying.match(/data-testid="host-panel-play-pause"/g)).toHaveLength(1);
-
-    const spotifyPaused = renderToStaticMarkup(
-      <RemoteHostPanel
-        {...baseProps}
-        playbackOutput={{ type: 'spotify', deviceId: 'dev-1', deviceName: 'Home Theater 2' }}
-        paused={true}
-      />,
-    );
-    expect(spotifyPaused).toContain('Tocar (Spotify · Home Theater 2)');
-    expect(spotifyPaused.match(/data-testid="host-panel-play-pause"/g)).toHaveLength(1);
   });
 
   it('expõe Auto-DJ completo, gestão do Spotify e acervo nas demais abas', () => {
@@ -144,6 +120,8 @@ describe('Host vs Convidado no /remote', () => {
       expect(autodj).toContain(mode);
     }
     expect(autodj).toContain('aria-label="Ativar Auto-DJ"');
+    expect(autodj).toContain('Completar fila na vibe atual');
+    expect(autodj).not.toContain('Mistura IA');
 
     const spotify = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="spotify" />);
     expect(spotify).toContain('Vincular');
@@ -155,7 +133,7 @@ describe('Host vs Convidado no /remote', () => {
     expect(library).toContain('Reescanear acervo');
     expect(library).toContain('Auto-categorizar acervo');
     expect(library).toContain('Forçar recategorização');
-    expect(library).toContain('Popular semelhantes');
+    expect(library).not.toContain('Popular semelhantes');
     expect(library).toContain('Atualização do Sistema');
     expect(library).toContain('Procurar atualizações');
     expect(library).toContain('QR Code do Controle Remoto (TV)');
