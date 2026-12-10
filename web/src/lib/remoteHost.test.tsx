@@ -324,4 +324,60 @@ describe('Host vs Convidado no /remote', () => {
     expect(tabAtEnd.preventDefault).toHaveBeenCalledTimes(1);
     expect((first as unknown as { focus: ReturnType<typeof vi.fn> }).focus).toHaveBeenCalledTimes(1);
   });
+
+  it('expõe volume da saída ativa, atalho de saída e estado claro do ícone Host no player principal', () => {
+    const state: JukeboxState = {
+      nowPlaying: {
+        item: {
+          id: 10,
+          trackId: 't-10',
+          requesterId: 'host-1',
+          requesterName: 'Host',
+          addedAt: 1,
+          votes: 0,
+          voters: [],
+          pinnedByHost: false,
+          boostChance: 0,
+          track: {
+            id: 't-10',
+            source: 'youtube',
+            sourceId: 'yt-10',
+            title: 'Evidências',
+            artist: 'Chitãozinho & Xororó',
+            album: null,
+            durationSec: 279,
+            thumbnail: null,
+            status: 'ready',
+            progress: 1,
+            error: null,
+          },
+        },
+        startedAt: 1,
+        positionSec: 12,
+        paused: false,
+      },
+      queue: [],
+    };
+
+    const lockedHtml = renderToStaticMarkup(
+      <Remote initialView="queue" initialState={state} initialConfig={config} initialHostVerified={false} clientId="g-1" />,
+    );
+    expect(lockedHtml).toContain('data-host-state="locked"');
+    expect(lockedHtml).not.toContain('data-testid="remote-output-shortcut"');
+
+    const spotifyConfig: AppConfig = {
+      ...config,
+      playbackOutput: { type: 'spotify', deviceId: 'dev-1', deviceName: 'todo lugar' },
+    };
+    const unlockedHtml = renderToStaticMarkup(
+      <Remote initialView="queue" initialState={state} initialConfig={spotifyConfig} initialHostVerified={true} clientId="h-1" />,
+    );
+    expect(unlockedHtml).toContain('data-host-state="unlocked"');
+    expect(unlockedHtml).toContain('M8 11V6a4 4 0 0 1 7.2-2.4');
+    expect(unlockedHtml).toContain('data-testid="remote-output-shortcut"');
+    expect(unlockedHtml).toContain('todo lugar');
+    expect(unlockedHtml).toContain('Volume da saída Spotify Connect');
+    expect(unlockedHtml).toContain('Diminuir volume da saída ativa');
+    expect(unlockedHtml).toContain('Aumentar volume da saída ativa');
+  });
 });

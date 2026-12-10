@@ -29,6 +29,8 @@ interface KioskRemoteControlsProps {
   kioskSettings?: KioskSettings | null;
   videoMode?: VideoMode;
   onUpdateKioskSettings?: (patch: KioskSettingsPatch) => Promise<unknown>;
+  volume?: number;
+  onVolumeChange?: (volume: number) => void;
   /** Overrides the transport (tests). */
   send?: (control: KioskControl) => Promise<unknown>;
 }
@@ -39,9 +41,13 @@ export function KioskRemoteControls({
   kioskSettings,
   videoMode,
   onUpdateKioskSettings,
+  volume: controlledVolume,
+  onVolumeChange,
   send = api.kioskControl,
 }: KioskRemoteControlsProps) {
-  const [volume, setVolume] = useState(80);
+  const [uncontrolledVolume, setUncontrolledVolume] = useState(80);
+  const volume = controlledVolume ?? uncontrolledVolume;
+  const setVolume = onVolumeChange ?? setUncontrolledVolume;
   const [reactions, setReactions] = useState(kioskSettings?.reactionsEnabled ?? true);
   const [videoLyricsOverlay, setVideoLyricsOverlay] = useState(kioskSettings?.videoLyricsOverlay ?? false);
   const [defaultView, setDefaultView] = useState<DefaultStageView>(kioskSettings?.defaultStageView ?? 'cover');

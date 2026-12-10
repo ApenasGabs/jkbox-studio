@@ -151,7 +151,7 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
         </button>
       </div>
 
-      <div className="flex flex-col gap-1.5" role="group" aria-label="Modo do Auto-DJ">
+      <div className="flex flex-col gap-2" role="group" aria-label="Modo do Auto-DJ">
         {AUTO_DJ_MODES.map((option) => {
           const selected =
             (pickingCategory && option.id === 'category') ||
@@ -235,7 +235,7 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
               Nenhuma playlist criada ainda. Use a seção &ldquo;Playlists internas&rdquo; abaixo para criar.
             </p>
           ) : (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-2">
               {playlists.map((pl) => {
                 const active = activePlaylistId === pl.id;
                 return (
@@ -279,7 +279,7 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
                 Nenhuma categoria encontrada. Use &ldquo;Auto-categorizar acervo&rdquo; abaixo primeiro.
               </p>
             ) : (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-2">
                 {categories.map((cat) => {
                   const active = activeCategoryName.toLowerCase() === cat.name.toLowerCase();
                   return (
@@ -317,7 +317,7 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
               <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                 Subcategoria (opcional)
               </span>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   aria-pressed={!activeSubcategoryName}
@@ -891,7 +891,7 @@ export const GestureControlPanel = ({
             <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
               Resolução da câmera
             </span>
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {(Object.keys(GESTURE_RESOLUTION_PRESETS) as GestureResolutionId[]).map((resId) => {
                 const preset = GESTURE_RESOLUTION_PRESETS[resId];
                 const selected = settings.resolution === resId;
@@ -919,7 +919,7 @@ export const GestureControlPanel = ({
             <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
               Privacidade do Mini-HUD
             </span>
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-2">
               {HUD_MODE_OPTIONS.map((opt) => {
                 const selected = settings.hudMode === opt.id;
                 return (

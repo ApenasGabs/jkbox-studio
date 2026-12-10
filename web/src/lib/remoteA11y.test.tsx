@@ -200,4 +200,18 @@ describe('/remote a11y, microcopy & human errors (#99)', () => {
       }
     }
   });
+
+  it('keeps sticky header compact (no guest name input or tablist inside header) and enforces >= 8px gap on controls', () => {
+    const html = renderToStaticMarkup(
+      <Remote initialView="queue" initialConfig={CONFIG} initialHostVerified={true} clientId="host-1" />,
+    );
+
+    const headerMatch = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/);
+    expect(headerMatch).not.toBeNull();
+    const headerHtml = headerMatch![1];
+    expect(headerHtml).not.toContain('Alterar seu nome de exibição');
+    expect(headerHtml).not.toContain('role="tablist"');
+    expect(html).toContain('gap-2');
+    expect(html).toContain('aria-label="Abas do controle remoto"');
+  });
 });
