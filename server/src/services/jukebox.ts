@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
 import type { KioskControl } from '../lib/kioskControl.js';
 import {
   type KioskSettings,
@@ -35,6 +36,7 @@ import type {
   SpotifyFollowState,
   SpotifyPlaybackState,
   Track,
+  TrackLinksPatch,
   TrackSource,
   DownloadPriority,
   DownloadQueueEntry,
@@ -1982,6 +1984,127 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     return { ...outcome, cached };
   }
 
+  /**
+   * Materializes a track from a SearchResult or track URL directly into the library (`tracks` + `downloads.ensure`)
+   * without inserting it into the playback queue (#141).
+   */
+  async downloadTrackToLibrary(input: {
+    result?: unknown;
+    url?: string;
+    priority?: DownloadPriority;
+  }): Promise<{ track: Track; cached: boolean }> {
+    let clean: SearchResult | null = null;
+    if (input.result !== undefined) {
+      clean = sanitizeResult(input.result);
+      if (!clean) throw new QueueError('Faixa inválida', 400);
+    } else if (typeof input.url === 'string' && input.url.trim()) {
+      const parsed = parseInput(input.url.trim());
+      if (parsed.kind === 'youtube') {
+        const existing = this.tracks.findBySource('youtube', parsed.videoId);
+        clean = existing ? this.trackToResult(existing) : await this.media.getVideo(parsed.videoId);
+      } else if (parsed.kind === 'spotify-track') {
+        const existing = this.tracks.findBySource('spotify', parsed.id);
+        clean = existing ? this.trackToResult(existing) : await this.spotify.getTrack(parsed.id);
+      } else {
+        throw new QueueError('URL de faixa inválida', 400);
+      }
+    } else {
+      throw new QueueError('Informe result ou url da faixa', 400);
+    }
+
+    let track: Track | null = clean.trackId ? this.tracks.get(clean.trackId) : null;
+    if (!track) {
+      if (clean.source === 'local') throw new QueueError('Faixa local não encontrada', 404);
+      track = this.tracks.upsertFromResult(clean);
+    }
+    const matchedUri = this.spotifyMatchCache.get(`${clean.source}:${clean.sourceId}`) ?? clean.spotifyUri ?? null;
+    if (!track.spotifyUri && matchedUri) this.tracks.update(track.id, { spotifyUri: matchedUri });
+
+    const cached = this.downloads.ensure(track.id, input.priority ?? 'normal');
+    void this.classifyTrackInBackground(track.id);
+    return { track: this.tracks.get(track.id)!, cached };
+  }
+
+  /**
+   * Updates `youtubeId` (invalidating/removing any unshared previous `videoPath` and triggering video re-download)
+   * and/or `spotifyUri` (optionally refreshing official Spotify cover/metadata) on an existing track (#141).
+   */
+  async updateTrackLinks(trackId: string, patch: TrackLinksPatch): Promise<{ track: Track }> {
+    const track = this.tracks.get(trackId);
+    if (!track) throw new QueueError('Faixa não encontrada', 404);
+
+    const hasYoutube = Object.prototype.hasOwnProperty.call(patch, 'youtubeId');
+    const hasSpotify = Object.prototype.hasOwnProperty.call(patch, 'spotifyUri');
+    if (!hasYoutube && !hasSpotify) {
+      throw new QueueError('Informe youtubeId ou spotifyUri', 400);
+    }
+
+    let nextYoutubeId: string | null | undefined;
+    if (hasYoutube) {
+      nextYoutubeId = normalizeYoutubeIdInput(patch.youtubeId);
+    }
+
+    let nextSpotifyUri: string | null | undefined;
+    if (hasSpotify) {
+      nextSpotifyUri = normalizeSpotifyUriInput(patch.spotifyUri);
+    }
+
+    const youtubeChanged = hasYoutube && nextYoutubeId !== track.youtubeId;
+    if (youtubeChanged) {
+      const oldVideoPath = track.videoPath;
+      this.downloads.invalidateVideo(track.id);
+      this.tracks.update(track.id, { youtubeId: nextYoutubeId ?? null, videoPath: null });
+      if (oldVideoPath && !this.tracks.isVideoPathShared(oldVideoPath, track.id)) {
+        fs.rmSync(oldVideoPath, { force: true });
+      }
+    }
+
+    if (hasSpotify) {
+      this.tracks.update(track.id, { spotifyUri: nextSpotifyUri ?? null });
+      if (nextSpotifyUri) {
+        this.spotifyMatchCache.set(`${track.source}:${track.sourceId}`, nextSpotifyUri);
+      } else {
+        this.spotifyMatchCache.delete(`${track.source}:${track.sourceId}`);
+      }
+
+      if (patch.updateSpotifyMetadata && nextSpotifyUri && this.spotify.configured) {
+        const spotifyId = nextSpotifyUri.slice('spotify:track:'.length);
+        const spTrack = await this.spotify.getTrack(spotifyId);
+        const metaPatch: Partial<
+          Pick<Track, 'title' | 'artist' | 'album' | 'durationSec' | 'thumbnail' | 'thumbnailSource'>
+        > = {};
+        if (spTrack.title?.trim()) metaPatch.title = spTrack.title.trim();
+        if (spTrack.artist?.trim()) metaPatch.artist = spTrack.artist.trim();
+        if (spTrack.album !== undefined) metaPatch.album = spTrack.album;
+        if (spTrack.durationSec !== undefined && spTrack.durationSec !== null) {
+          metaPatch.durationSec = spTrack.durationSec;
+        }
+        if (spTrack.thumbnail) {
+          let cachedLocalUrl: string | null = null;
+          if (this.coverCache) {
+            cachedLocalUrl = await this.coverCache.ensureDownloaded(spTrack.thumbnail, {
+              dedupeKey: coverKey(spTrack.thumbnail),
+            });
+          }
+          metaPatch.thumbnail = cachedLocalUrl ?? spTrack.thumbnail;
+          if (/^https?:\/\//i.test(spTrack.thumbnail)) {
+            metaPatch.thumbnailSource = spTrack.thumbnail;
+          }
+        }
+        if (Object.keys(metaPatch).length > 0) {
+          this.tracks.update(track.id, metaPatch);
+        }
+      }
+    }
+
+    if (youtubeChanged && nextYoutubeId) {
+      this.downloads.ensure(track.id, 'high', { forceVideo: true });
+    }
+
+    this.queue.emit('change');
+    return { track: this.tracks.get(track.id)! };
+  }
+
   /** Retries downloading a track and updates connected clients / advances idle playback. */
   retryTrack(trackId: string): { cached: boolean } {
     const track = this.tracks.get(trackId);
@@ -2849,4 +2972,29 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     this.stopSpotifyFollowPolling();
     this.youtubeRemoteLogin?.stop();
   }
+}
+
+const YOUTUBE_ID_RE = /^[\w-]{11}$/;
+const SPOTIFY_TRACK_ID_RE = /^[A-Za-z0-9]{22}$/;
+
+function normalizeYoutubeIdInput(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') throw new QueueError('youtubeId inválido', 400);
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (YOUTUBE_ID_RE.test(trimmed)) return trimmed;
+  const parsed = parseInput(trimmed);
+  if (parsed.kind === 'youtube') return parsed.videoId;
+  throw new QueueError('youtubeId inválido', 400);
+}
+
+function normalizeSpotifyUriInput(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') throw new QueueError('spotifyUri inválido', 400);
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = parseInput(trimmed);
+  if (parsed.kind === 'spotify-track') return `spotify:track:${parsed.id}`;
+  if (SPOTIFY_TRACK_ID_RE.test(trimmed)) return `spotify:track:${trimmed}`;
+  throw new QueueError('spotifyUri inválido', 400);
 }
