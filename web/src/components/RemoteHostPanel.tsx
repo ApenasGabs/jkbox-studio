@@ -47,6 +47,8 @@ export interface RemoteHostPanelProps {
   currentTitle: string | null;
   spotifyVolume: number;
   onSpotifyVolumeChange: (volume: number) => void;
+  localVolume?: number;
+  onLocalVolumeChange?: (volume: number) => void;
   smartShuffleEnabled?: boolean;
   smartShuffleBusy?: boolean;
   onToggleSmartShuffle?: (enabled: boolean) => void | Promise<unknown>;
@@ -90,6 +92,8 @@ export function RemoteHostPanel({
   currentTitle,
   spotifyVolume,
   onSpotifyVolumeChange,
+  localVolume,
+  onLocalVolumeChange,
   smartShuffleEnabled,
   smartShuffleBusy = false,
   onToggleSmartShuffle,
@@ -237,7 +241,7 @@ export function RemoteHostPanel({
           </button>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 px-4 pt-3" role="tablist" aria-label="Seções do Controlador Principal">
+        <div className="grid grid-cols-4 gap-2 px-4 pt-3" role="tablist" aria-label="Seções do Controlador Principal">
           {REMOTE_HOST_TABS.map((item) => {
             const TabIcon =
               item.id === 'player'
@@ -305,7 +309,7 @@ export function RemoteHostPanel({
                       </button>
                     </div>
                   )}
-                  <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-2">
                     {onEditCurrentTrack && (
                       <button
                         type="button"
@@ -331,6 +335,8 @@ export function RemoteHostPanel({
                 kioskSettings={effectiveKioskSettings}
                 videoMode={config?.videoMode}
                 onUpdateKioskSettings={onUpdateKioskSettings}
+                volume={localVolume}
+                onVolumeChange={onLocalVolumeChange}
                 send={kioskSend}
               />
               <GestureControlPanel settings={effectiveGesture} onChange={handleGestureChange} />

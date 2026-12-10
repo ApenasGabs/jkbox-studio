@@ -14,6 +14,7 @@ import {
   LibraryIcon,
   LockIcon,
   MicIcon,
+  MonitorIcon,
   PauseIcon,
   PlayIcon,
   QueueIcon,
@@ -23,6 +24,9 @@ import {
   SkipIcon,
   SpeakerIcon,
   UnlockIcon,
+  VolumeDownIcon,
+  VolumeIcon,
+  VolumeUpIcon,
 } from '../components/Icons';
 import { LyricsView } from '../components/LyricsView';
 import { PlaylistImportDetectedCard, PlaylistImportFeedback } from '../components/PlaylistImportBanner';
@@ -87,6 +91,7 @@ import {
   type Track,
 } from '../lib/types';
 import { useInterpolatedTime } from '../lib/useInterpolatedTime';
+import { useSpotifyVolumeControl } from '../lib/useSpotifyVolume';
 import {
   type DownloadInfo,
   mergeAutoDjIntoConfig,
@@ -235,6 +240,9 @@ export const Remote = ({
   const [hostPanelTab, setHostPanelTab] = useState<RemoteHostTab>('player');
   const [smartShuffleBusy, setSmartShuffleBusy] = useState(false);
   const [spotifyVolume, setSpotifyVolume] = useState(80);
+  const [localVolume, setLocalVolume] = useState(80);
+  const [reactionsOpen, setReactionsOpen] = useState(false);
+  const [nameEditorOpen, setNameEditorOpen] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
@@ -373,6 +381,43 @@ export const Remote = ({
       setCardPlaybackBusy(false);
     }
   };
+  const handleCardVolumeError = useCallback(
+    (err: unknown) => {
+      toast.show(describeSpotifyConnectError(err).message, true);
+    },
+    [toast.show],
+  );
+  const applyCardSpotifyVolume = useSpotifyVolumeControl(setSpotifyVolume, handleCardVolumeError);
+  const applyCardLocalVolume = useCallback(
+    (nextVolume: number) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(nextVolume)));
+      setLocalVolume(clamped);
+      api.kioskControl({ action: 'volume', value: clamped }).catch((err) => {
+        toast.show(formatUserError(err), true);
+      });
+    },
+    [toast.show],
+  );
+  useEffect(() => {
+    if (!canEditMetadata || playbackOutput.type !== 'spotify') return;
+    let cancelled = false;
+    const activeId = playbackOutput.deviceId;
+    api
+      .spotifyDevices()
+      .then((res) => {
+        if (cancelled) return;
+        const active = res.devices.find((d) => d.id === activeId);
+        if (active?.volumePercent != null) {
+          setSpotifyVolume(active.volumePercent);
+        }
+      })
+      .catch((err) => {
+        console.debug('[remote] spotifyDevices volume sync failed:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canEditMetadata, playbackOutput]);
   const detectedPlaylist = detectPlaylistLink(query);
 
   const reloadConfig = useCallback(() => {
@@ -784,7 +829,7 @@ export const Remote = ({
 
   return (
     <div className="mx-auto flex min-h-full max-w-3xl flex-col pb-24 lg:max-w-4xl">
-      <header className="sticky top-0 z-20 flex flex-col gap-3 bg-ink/90 p-4 backdrop-blur">
+      <header className="sticky top-0 z-20 flex flex-col gap-2 bg-ink/90 px-4 py-3 backdrop-blur sm:gap-3 sm:p-4">
         {embedded && (
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent/15 p-2 sm:px-3.5 sm:py-2.5">
             <button
@@ -873,10 +918,11 @@ export const Remote = ({
                   }
                 }}
                 aria-label={hostVerified ? 'Bloquear modo host' : 'Entrar no modo host'}
-                title={hostVerified ? 'Modo host ativo (clique para bloquear)' : 'Entrar no modo host para editar metadados e escolher saída'}
+                title={hostVerified ? 'Modo host desbloqueado (clique para bloquear)' : 'Entrar no modo host para editar metadados e escolher saída'}
+                data-host-state={hostVerified ? 'unlocked' : 'locked'}
                 className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${
                   hostVerified
-                    ? 'border-accent/50 bg-accent/20 text-purple-100 hover:bg-accent/30'
+                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
                     : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
                 }`}
               >
@@ -893,14 +939,14 @@ export const Remote = ({
 
         {current && currentDisplay && (
           <div className="glass flex flex-col gap-2 p-2">
-            <div className={canEditMetadata ? 'flex flex-col gap-2 sm:flex-row sm:items-center' : 'flex items-center gap-2'}>
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setView('lyrics')}
                 title="Abrir letra sincronizada"
-                className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl p-1 text-left transition hover:bg-white/5"
+                className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl p-1 text-left transition hover:bg-white/5 sm:gap-3"
               >
-                <Cover src={current.track.thumbnail} alt={currentDisplay.title} className="h-12 w-12 shrink-0 rounded-lg" />
+                <Cover src={current.track.thumbnail} alt={currentDisplay.title} className="h-11 w-11 shrink-0 rounded-lg sm:h-12 sm:w-12" />
                 <div className="min-w-0 flex-1">
                   <p className="flex items-start gap-1.5 text-sm font-semibold leading-snug">
                     <span className="mt-0.5 text-purple-300" aria-hidden="true">
@@ -909,13 +955,13 @@ export const Remote = ({
                     <span className="min-w-0 flex-1 line-clamp-2">{currentDisplay.title}</span>
                   </p>
                   <p className="truncate text-xs text-zinc-400">{currentDisplay.artist || '—'}</p>
-                  {playbackOutput.type === 'spotify' && (
+                  {!canEditMetadata && playbackOutput.type === 'spotify' && (
                     <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-green-300">
                       <SpeakerIcon className="h-3 w-3" />
                       <span className="truncate">{playbackOutput.deviceName} · Spotify Connect</span>
                     </p>
                   )}
-                  {playbackOutput.type === 'spotify_follow' && (
+                  {!canEditMetadata && playbackOutput.type === 'spotify_follow' && (
                     <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-emerald-300">
                       <EyeIcon className="h-3 w-3 shrink-0" />
                       <span className="truncate">
@@ -929,12 +975,30 @@ export const Remote = ({
                 </div>
                 <span className="shrink-0 text-xs tabular-nums text-zinc-400">{formatTime(livePositionSec)}</span>
               </button>
-              {canEditMetadata && (
-                <div
-                  className="flex shrink-0 items-center justify-end gap-1.5"
-                  role="group"
-                  aria-label="Controles do Host na faixa atual"
-                >
+              <button
+                type="button"
+                onClick={() => setReactionsOpen((open) => !open)}
+                aria-expanded={reactionsOpen}
+                aria-controls="remote-reactions-bar"
+                aria-label="Reagir na TV"
+                title="Enviar reação na TV"
+                className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition ${
+                  reactionsOpen
+                    ? 'border-accent/50 bg-accent/20 text-purple-100'
+                    : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                <span aria-hidden="true">🔥</span>
+                <span className="hidden sm:inline">Reagir</span>
+              </button>
+            </div>
+            {canEditMetadata && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2"
+                role="group"
+                aria-label="Controles do Host na faixa atual"
+              >
+                <div className="flex items-center gap-2">
                   {!isSpotifyFollow && (
                     <>
                       <button
@@ -944,7 +1008,7 @@ export const Remote = ({
                         onClick={() => void runCardPlayback(() => toggleActivePlayback(playbackOutput, position.paused))}
                         aria-label={cardToggleLabel}
                         title={cardToggleLabel}
-                        className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-50 sm:flex-initial"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-50"
                       >
                         {position.paused ? <PlayIcon className="h-3.5 w-3.5" /> : <PauseIcon className="h-3.5 w-3.5" />}
                         <span className="sm:hidden">{position.paused ? 'Tocar' : 'Pausar'}</span>
@@ -956,7 +1020,7 @@ export const Remote = ({
                         onClick={() => void runCardPlayback(api.skip)}
                         aria-label="Pular faixa atual"
                         title="Pular faixa atual"
-                        className="inline-flex min-h-[44px] min-w-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50 sm:flex-initial"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
                       >
                         <SkipIcon className="h-3.5 w-3.5" />
                         <span className="sm:hidden">Pular</span>
@@ -974,45 +1038,125 @@ export const Remote = ({
                     <span className="hidden sm:inline">+ Playlist</span>
                   </button>
                 </div>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-              <span className="pl-1 text-xs text-zinc-400">Reagir na TV</span>
-              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Reações ao vivo">
-                {REACTION_EMOJIS.map((emoji) => (
+
+                <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+                  {!isSpotifyFollow && (
+                    <div
+                      className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-1.5"
+                      role="group"
+                      aria-label={isSpotifyOutput ? 'Volume da saída Spotify Connect' : 'Volume da saída local da TV'}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isSpotifyOutput
+                            ? applyCardSpotifyVolume(spotifyVolume - 10, true)
+                            : applyCardLocalVolume(localVolume - 10)
+                        }
+                        aria-label="Diminuir volume da saída ativa"
+                        title="Diminuir volume"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/10 hover:text-white"
+                      >
+                        <VolumeDownIcon className="h-4 w-4" />
+                      </button>
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-zinc-200">
+                        <VolumeIcon className="h-3.5 w-3.5 text-zinc-400" />
+                        <span>{isSpotifyOutput ? spotifyVolume : localVolume}%</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isSpotifyOutput
+                            ? applyCardSpotifyVolume(spotifyVolume + 10, true)
+                            : applyCardLocalVolume(localVolume + 10)
+                        }
+                        aria-label="Aumentar volume da saída ativa"
+                        title="Aumentar volume"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/10 hover:text-white"
+                      >
+                        <VolumeUpIcon className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
                   <button
-                    key={emoji}
                     type="button"
-                    disabled={!connected}
-                    aria-label={`Enviar reação ${emoji}`}
-                    onClick={() => sendReaction(emoji)}
-                    className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-lg transition active:scale-90 disabled:opacity-40 ${
-                      lastReactionEmoji === emoji ? 'scale-110 bg-accent/30' : 'bg-white/10 hover:bg-white/20'
+                    data-testid="remote-output-shortcut"
+                    onClick={(e) => {
+                      hostPanelTriggerRef.current = e.currentTarget;
+                      setHostPanelTab(config?.spotify.configured ? 'spotify' : 'player');
+                      setHostPanelOpen(true);
+                    }}
+                    aria-label={`Saída de áudio ativa: ${
+                      playbackOutput.type === 'spotify'
+                        ? `${playbackOutput.deviceName} via Spotify Connect`
+                        : playbackOutput.type === 'spotify_follow'
+                          ? playbackOutput.deviceName || 'Acompanhando Spotify'
+                          : 'TV Player local'
+                    }. Clique para trocar`}
+                    title="Trocar saída de áudio"
+                    className={`inline-flex min-h-11 min-w-0 max-w-[160px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition ${
+                      playbackOutput.type === 'spotify'
+                        ? 'border-green-400/40 bg-green-500/15 text-green-200 hover:bg-green-500/25'
+                        : playbackOutput.type === 'spotify_follow'
+                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                          : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15'
                     }`}
                   >
-                    {emoji}
+                    {playbackOutput.type === 'spotify' ? (
+                      <SpeakerIcon className="h-3.5 w-3.5 shrink-0" />
+                    ) : playbackOutput.type === 'spotify_follow' ? (
+                      <EyeIcon className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <MonitorIcon className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {playbackOutput.type === 'spotify'
+                        ? playbackOutput.deviceName
+                        : playbackOutput.type === 'spotify_follow'
+                          ? playbackOutput.deviceName || 'Spotify'
+                          : 'TV · Local'}
+                    </span>
                   </button>
-                ))}
+                </div>
               </div>
-            </div>
+            )}
+            {reactionsOpen && (
+              <div
+                id="remote-reactions-bar"
+                className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2"
+              >
+                <span className="pl-1 text-xs text-zinc-400">Reagir na TV</span>
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Reações ao vivo">
+                  {REACTION_EMOJIS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      disabled={!connected}
+                      aria-label={`Enviar reação ${emoji}`}
+                      onClick={() => sendReaction(emoji)}
+                      className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-lg transition active:scale-90 disabled:opacity-40 ${
+                        lastReactionEmoji === emoji ? 'scale-110 bg-accent/30' : 'bg-white/10 hover:bg-white/20'
+                      }`}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
+      </header>
 
-        <label className="flex items-center gap-2 text-sm">
-          <span className="shrink-0 text-zinc-300">Seu nome:</span>
-          <input
-            value={name}
-            onChange={(e) => {
-              setNameState(e.target.value);
-              setName(e.target.value);
-            }}
-            maxLength={40}
-            placeholder="Convidado"
-            className="min-h-11 min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-2 text-base placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent sm:text-sm"
-          />
-        </label>
-
-        <div className="grid grid-cols-4 gap-1 rounded-xl bg-white/5 p-1 text-[11px] sm:text-sm" role="tablist" aria-label="Abas do controle remoto">
+      <nav
+        aria-label="Navegação principal"
+        className="fixed inset-x-0 bottom-0 z-20 border-t border-white/10 bg-ink/95 px-3 py-2 backdrop-blur sm:static sm:border-t-0 sm:bg-transparent sm:px-4 sm:pb-3 sm:pt-0 sm:backdrop-blur-none"
+      >
+        <div
+          className="mx-auto grid max-w-3xl grid-cols-4 gap-2 rounded-xl bg-white/5 p-1 text-[11px] sm:text-sm lg:max-w-4xl"
+          role="tablist"
+          aria-label="Abas do controle remoto"
+        >
           {(
             [
               { id: 'search', label: 'Buscar', icon: SearchIcon },
@@ -1036,7 +1180,44 @@ export const Remote = ({
             </button>
           ))}
         </div>
-      </header>
+      </nav>
+
+      <div className="px-4 pb-2">
+        {nameEditorOpen ? (
+          <label className="flex items-center gap-2 text-sm">
+            <span className="shrink-0 text-zinc-300">Seu nome:</span>
+            <input
+              value={name}
+              onChange={(e) => {
+                setNameState(e.target.value);
+                setName(e.target.value);
+              }}
+              maxLength={40}
+              placeholder="Convidado"
+              aria-label="Seu nome"
+              className="min-h-11 min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-2 text-base placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent sm:text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => setNameEditorOpen(false)}
+              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 px-3 text-xs font-semibold text-zinc-200 hover:bg-white/15"
+            >
+              OK
+            </button>
+          </label>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setNameEditorOpen(true)}
+            aria-label="Alterar seu nome de exibição"
+            className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-zinc-300 transition hover:bg-white/10 hover:text-white"
+          >
+            <span>Você:</span>
+            <strong className="font-semibold text-white">{name.trim() || 'Convidado'}</strong>
+            <EditIcon className="h-3.5 w-3.5 text-zinc-400" />
+          </button>
+        )}
+      </div>
 
       {view === 'search' ? (
         <section className="flex flex-col gap-3 px-4">
@@ -1522,6 +1703,8 @@ export const Remote = ({
           playbackOutput={playbackOutput}
           paused={activePosition.paused}
           currentTitle={current?.track.title ?? null}
+          localVolume={localVolume}
+          onLocalVolumeChange={setLocalVolume}
           spotifyVolume={spotifyVolume}
           onSpotifyVolumeChange={setSpotifyVolume}
           smartShuffleEnabled={smartShuffleEnabled}
