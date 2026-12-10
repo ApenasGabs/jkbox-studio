@@ -354,6 +354,8 @@ describe('Host vs Convidado no /remote', () => {
     );
     expect(unlockedHtml).toContain('data-host-state="unlocked"');
     expect(unlockedHtml).toContain('M8 11V6a4 4 0 0 1 7.2-2.4');
+    expect(unlockedHtml).toContain('data-testid="remote-now-playing-controls"');
+    expect(unlockedHtml).toContain('flex-col gap-2 border-t border-white/10 pt-2 sm:flex-row');
     expect(unlockedHtml).toContain('data-testid="remote-output-shortcut"');
     expect(unlockedHtml).toContain('todo lugar');
     expect(unlockedHtml).toContain('Volume da saída Spotify Connect');
