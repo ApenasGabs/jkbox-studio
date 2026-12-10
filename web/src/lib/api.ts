@@ -189,6 +189,7 @@ export const api = {
     });
   },
   downloads: () => request<{ downloads: DownloadQueueEntry[]; activeCount: number }>('/api/downloads'),
+  retryFailedDownloads: () => post<{ ok: boolean; requeued: number }>('/api/downloads/retry-failed', {}),
   setDownloadPriority: (trackId: string, priority: DownloadPriority) =>
     request<{ trackId: string; priority: DownloadPriority; result: string }>(
       `/api/downloads/${encodeURIComponent(trackId)}/priority`,

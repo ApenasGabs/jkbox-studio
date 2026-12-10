@@ -13,6 +13,7 @@ import type {
   KioskSettings,
   KioskSettingsPatch,
   MdnsStatus,
+  MediaStatus,
   NetworkInfo,
   PlaybackOutput,
   PlaylistSummary,
@@ -82,6 +83,8 @@ export interface RemoteHostPanelProps {
   /** Element to restore focus to when the panel closes. */
   returnFocusTo?: HTMLElement | null;
   initialTab?: RemoteHostTab;
+  /** Optional initial media health status (tests / SSR). */
+  initialMediaStatus?: MediaStatus | null;
   /** Overrides the TV transport (tests). */
   kioskSend?: (control: KioskControl) => Promise<unknown>;
 }
@@ -120,9 +123,11 @@ export function RemoteHostPanel({
   onClose,
   returnFocusTo,
   initialTab = 'player',
+  initialMediaStatus,
   kioskSend,
 }: RemoteHostPanelProps) {
   const [tab, setTab] = useState<RemoteHostTab>(initialTab);
+  const [mediaStatus, setMediaStatus] = useState<MediaStatus | null>(initialMediaStatus ?? null);
   const tabPanelRef = useRef<HTMLDivElement>(null);
   const dialogRef = useModalDialog({ open: true, onClose, returnFocusTo });
   const run = useMemo(() => makeRun(onToast), [onToast]);
@@ -130,6 +135,24 @@ export function RemoteHostPanel({
   useEffect(() => {
     if (tabPanelRef.current) tabPanelRef.current.scrollTop = 0;
   }, [tab]);
+
+  useEffect(() => {
+    if (initialMediaStatus !== undefined && reloadKey === 0) return;
+    let cancelled = false;
+    api
+      .mediaStatus()
+      .then((next) => {
+        if (!cancelled) setMediaStatus(next);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.warn('[RemoteHostPanel] Falha ao carregar status de mídia:', err);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialMediaStatus, reloadKey]);
 
   const effectiveKioskSettings = kioskSettings ?? config?.kioskSettings ?? null;
   const effectiveGuestLimits = guestLimits ?? config?.guestLimits ?? DEFAULT_GUEST_LIMITS;
@@ -220,7 +243,7 @@ export function RemoteHostPanel({
       >
         <div className="flex items-center justify-between gap-2 px-4 pt-4">
           <h2 id="remote-host-panel-title" className="min-w-0 truncate text-base font-bold">
-            Configurações · Controlador Principal
+            Configurações · Host
           </h2>
           <button
             type="button"
@@ -232,7 +255,7 @@ export function RemoteHostPanel({
           </button>
         </div>
 
-        <div className="grid grid-cols-4 gap-2 px-4 pt-3" role="tablist" aria-label="Seções do Controlador Principal">
+        <div className="grid grid-cols-4 gap-2 px-4 pt-3" role="tablist" aria-label="Seções do Host">
           {REMOTE_HOST_TABS.map((item) => {
             const TabIcon =
               item.id === 'player'
@@ -261,6 +284,52 @@ export function RemoteHostPanel({
         </div>
 
         <div ref={tabPanelRef} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" role="tabpanel">
+          {mediaStatus?.youtube && mediaStatus.youtube.status !== 'ok' && (
+            <section
+              data-testid="host-health-card"
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold">
+                  {mediaStatus.youtube.status === 'bot_check'
+                    ? 'YouTube bloqueado: atualize os cookies'
+                    : mediaStatus.youtube.status === 'outdated'
+                      ? 'yt-dlp desatualizado: atualize o sistema'
+                      : mediaStatus.youtube.status === 'network'
+                        ? 'Sem conexão com o YouTube'
+                        : 'Atenção no YouTube / downloads'}
+                </p>
+                {mediaStatus.youtube.message && (
+                  <p className="mt-0.5 text-[11px] text-amber-100/80">{mediaStatus.youtube.message}</p>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {mediaStatus.youtube.status === 'bot_check' && onOpenYoutubeRemoteLogin ? (
+                  <button
+                    type="button"
+                    onClick={onOpenYoutubeRemoteLogin}
+                    className="min-h-11 rounded-lg bg-amber-400 px-3 text-xs font-semibold text-zinc-950 hover:brightness-105"
+                  >
+                    Atualizar cookies
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('library');
+                      setTimeout(() => {
+                        document.getElementById('youtube-media-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 60);
+                    }}
+                    className="min-h-11 rounded-lg bg-amber-400 px-3 text-xs font-semibold text-zinc-950 hover:brightness-105"
+                  >
+                    Resolver no Acervo
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
           {tab === 'player' && (
             <>
               {currentTitle && (playbackOutput.type === 'spotify_follow' || onEditCurrentTrack) && (
@@ -377,11 +446,13 @@ export function RemoteHostPanel({
                 onToggleMode={handleToggleQrMode}
               />
               <HostPinPanel remoteUrl={accessTargets.qrUrl} onToast={onToast} onChanged={onConfigChanged} />
-              <YoutubeMediaPanel
-                onToast={onToast}
-                reloadKey={reloadKey}
-                onOpenRemoteLogin={onOpenYoutubeRemoteLogin}
-              />
+              <div id="youtube-media-panel">
+                <YoutubeMediaPanel
+                  onToast={onToast}
+                  reloadKey={reloadKey}
+                  onOpenRemoteLogin={onOpenYoutubeRemoteLogin}
+                />
+              </div>
               <MdnsHostnamePanel mdns={liveMdns} onUpdated={onMdnsUpdated} onToast={onToast} />
               <section className="glass flex flex-col gap-2 p-4" aria-label="Status do servidor Host">
                 <h3 className="font-semibold">Servidor Host</h3>

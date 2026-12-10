@@ -89,7 +89,7 @@ async function main() {
   const hostAuth = new HostAuth(config.hostPin, jukebox.settings ?? memorySettings(), config.hostPinAuto);
   const hostStatus = hostAuth.status();
   if (hostStatus.source === 'auto') {
-    writeStdout(`[jkbox] PIN do Controlador Principal (Host) gerado automaticamente: ${hostStatus.pin} (edite em ⚙︎ Host)`);
+    writeStdout(`[jkbox] PIN do Host gerado automaticamente: ${hostStatus.pin} (edite em ⚙︎ Host)`);
   } else if (hostStatus.source === 'none') {
     console.warn('[jkbox] AVISO: PIN do Host desativado — qualquer celular terá controle total');
   }

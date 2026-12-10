@@ -22,7 +22,7 @@ import type {
   PlaylistSummary,
   SpotifyStatus,
 } from '../lib/types';
-import { ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, ImageIcon, LibraryIcon, MicIcon, RefreshIcon, SparkleIcon } from './Icons';
+import { ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, ImageIcon, LibraryIcon, MicIcon, SparkleIcon } from './Icons';
 
 /** Shared Host controls used by the Kiosk (`⚙︎ Host`) and the Main Controller (`/remote`). */
 export type RunFn = <T>(action: () => Promise<T>, ok?: string | ((result: T) => string)) => Promise<void>;
@@ -499,7 +499,8 @@ interface LibraryMaintenancePanelProps {
 /** Local library: rescan, auto-categorize (normal and forced), offline lyrics backfill and "populate similar" discovery. */
 export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDiscoverQueueVibe, run, children }: LibraryMaintenancePanelProps) {
   const [autocategorizing, setAutocategorizing] = useState(false);
-  const autocategorize = (force: boolean) => {
+  const [forceRecategorize, setForceRecategorize] = useState(false);
+  const autocategorize = (force = forceRecategorize) => {
     setAutocategorizing(true);
     void run(
       () => api.autocategorizeLibrary(force ? { force: true } : undefined),
@@ -644,38 +645,43 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
           Reescanear acervo
         </button>
       </div>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <button
-          type="button"
-          disabled={autocategorizing}
-          onClick={() => autocategorize(false)}
-          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-accent/35 bg-accent/15 px-3 py-2 text-sm font-semibold text-purple-100 transition hover:bg-accent/25 disabled:opacity-50"
-        >
-          <SparkleIcon className="h-4 w-4 text-purple-300" />
-          <span>{autocategorizing ? 'Categorizando acervo…' : 'Auto-categorizar acervo'}</span>
-        </button>
-        <button
-          type="button"
-          disabled={autocategorizing}
-          onClick={() => autocategorize(true)}
-          title="Recalcula a categoria de todas as faixas (preserva as editadas manualmente)"
-          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
-        >
-          <RefreshIcon className="h-4 w-4" />
-          <span>Forçar recategorização</span>
-        </button>
-      </div>
-      <button
-        type="button"
-        disabled={prefetchingLyrics}
-        onClick={prefetchLyrics}
-        title="Busca e salva as letras de todas as músicas baixadas para tocar sem internet"
-        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
-      >
-        <MicIcon className="h-4 w-4" />
-        <span>{prefetchingLyrics ? 'Baixando letras…' : 'Baixar letras faltantes do acervo'}</span>
-      </button>
-      <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+      <details className="rounded-xl border border-white/10 bg-black/20">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold text-zinc-200 hover:text-white">
+          <span>Manutenção</span>
+          <span className="text-xs font-normal text-zinc-400">Categorias, letras e capas</span>
+        </summary>
+        <div className="flex flex-col gap-2.5 border-t border-white/10 p-3">
+          <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-zinc-300">
+              <input
+                type="checkbox"
+                checked={forceRecategorize}
+                onChange={(e) => setForceRecategorize(e.target.checked)}
+                className="h-4 w-4 rounded border-white/20 accent-accent"
+              />
+              <span>Forçar recategorização (preserva as editadas manualmente)</span>
+            </label>
+            <button
+              type="button"
+              disabled={autocategorizing}
+              onClick={() => autocategorize(forceRecategorize)}
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-accent/35 bg-accent/15 px-3 py-2 text-sm font-semibold text-purple-100 transition hover:bg-accent/25 disabled:opacity-50"
+            >
+              <SparkleIcon className="h-4 w-4 text-purple-300" />
+              <span>{autocategorizing ? 'Categorizando acervo…' : 'Auto-categorizar acervo'}</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={prefetchingLyrics}
+            onClick={prefetchLyrics}
+            title="Busca e salva as letras de todas as músicas baixadas para tocar sem internet"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
+          >
+            <MicIcon className="h-4 w-4" />
+            <span>{prefetchingLyrics ? 'Baixando letras…' : 'Baixar letras faltantes do acervo'}</span>
+          </button>
+          <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
           <ImageIcon className="h-4 w-4 text-accent-2" />
           <span>Revisar e baixar capas oficiais (offline)</span>
@@ -772,6 +778,8 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
           <span>{reviewingCovers ? 'Revisando e baixando capas…' : 'Revisar e baixar capas'}</span>
         </button>
       </div>
+        </div>
+      </details>
       {onDiscoverQueueVibe && (
         <button
           type="button"

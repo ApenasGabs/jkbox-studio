@@ -209,7 +209,62 @@ export function SpotifyConnectSelector({
         </div>
       )}
 
-      <div className="flex flex-col gap-2">
+      <div className="rounded-xl border border-white/15 bg-black/25 p-3" data-testid="spotify-active-output">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {playbackOutput.type === 'local' ? (
+              <MonitorIcon className="h-5 w-5 shrink-0 text-purple-300" />
+            ) : playbackOutput.type === 'spotify_follow' ? (
+              <EyeIcon className="h-5 w-5 shrink-0 text-emerald-300" />
+            ) : (
+              <SpeakerIcon className="h-5 w-5 shrink-0 text-green-300" />
+            )}
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-white">
+                {playbackOutput.type === 'local'
+                  ? 'Player Local (Jukebox)'
+                  : playbackOutput.type === 'spotify_follow'
+                    ? 'Acompanhar Spotify (Espelho)'
+                    : activeSpotifyDevice
+                      ? (() => {
+                          const d = spotifyDeviceDisambiguator(activeSpotifyDevice, devices);
+                          return d ? `${activeSpotifyDevice.name} (${d})` : activeSpotifyDevice.name;
+                        })()
+                      : playbackOutput.deviceName}
+              </p>
+              <p className="truncate text-[11px] text-zinc-400">
+                {playbackOutput.type === 'local'
+                  ? 'Áudio e clipe direto neste equipamento'
+                  : playbackOutput.type === 'spotify_follow'
+                    ? playbackOutput.deviceName
+                      ? `Observando ${playbackOutput.deviceName} · sem interferir`
+                      : 'Observando dispositivo externo'
+                    : 'Spotify Connect'}
+              </p>
+            </div>
+          </div>
+          <span
+            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+              playbackOutput.type === 'local'
+                ? 'bg-accent text-white'
+                : playbackOutput.type === 'spotify_follow'
+                  ? 'bg-emerald-400 text-zinc-950'
+                  : 'bg-green-500 text-black'
+            }`}
+          >
+            Ativo
+          </span>
+        </div>
+      </div>
+
+      <details className="rounded-xl border border-white/10 bg-black/20">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-zinc-200 hover:text-white">
+          <span>Trocar saída</span>
+          <span className="text-[11px] font-normal text-zinc-400">
+            {canQueryDevices ? `${devices.length + (canFollowSpotify ? 2 : 1)} opções` : canFollowSpotify ? '2 opções' : '1 opção'}
+          </span>
+        </summary>
+        <div className="flex flex-col gap-2 border-t border-white/10 p-3">
         <button
           type="button"
           onClick={() => void selectDevice(null, 'Player Local')}
@@ -313,7 +368,8 @@ export function SpotifyConnectSelector({
             Nenhuma caixa Spotify Connect disponível agora. Abra o app do Spotify no alto-falante ou TV e clique em Atualizar.
           </p>
         )}
-      </div>
+        </div>
+      </details>
 
       {playbackOutput.type === 'spotify' && (
         <div className="flex flex-col gap-2 rounded-xl border border-green-400/25 bg-green-500/10 p-3">
