@@ -21,6 +21,7 @@ import {
   type ReactionEmoji,
   type SmartShuffleState,
   type SpotifyFollowState,
+  type Track,
 } from './types.js';
 
 export const KIOSK_COMMANDS = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'SELECT', 'PLAY', 'BACK', 'MENU', 'SKIP'] as const;
@@ -57,6 +58,7 @@ export type ServerMessage =
       playbackOutput: PlaybackOutput;
       spotifyFollow: SpotifyFollowState;
       autoDj: AutoDjConfig;
+      autoDjNext: Track | null;
       smartShuffle: SmartShuffleState;
       kioskSettings: KioskSettings;
     }
@@ -194,6 +196,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         playbackOutput: jukebox.playbackOutput,
         spotifyFollow: jukebox.spotifyFollowState,
         autoDj: jukebox.autoDjConfig,
+        autoDjNext: jukebox.autoDjNextTrack,
         smartShuffle: jukebox.smartShuffleState,
         kioskSettings: jukebox.kioskSettings,
       });
@@ -289,6 +292,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         playbackOutput: jukebox.playbackOutput,
         spotifyFollow: jukebox.spotifyFollowState,
         autoDj: jukebox.autoDjConfig,
+        autoDjNext: jukebox.autoDjNextTrack,
         smartShuffle: jukebox.smartShuffleState,
         kioskSettings: jukebox.kioskSettings,
       } satisfies ServerMessage),

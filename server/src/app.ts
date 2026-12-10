@@ -125,6 +125,7 @@ export const createApp = ({
       autoDjCategory: jukebox.autoDjCategory,
       autoDjSubgenre: jukebox.autoDjSubgenre,
       autoDjPlaylistId: jukebox.autoDjPlaylistId,
+      autoDjNext: jukebox.autoDjNextTrack,
       smartShuffle: jukebox.smartShuffleState,
       smartShuffleEnabled: jukebox.smartShuffleEnabled,
       playbackOutput: jukebox.playbackOutput,
@@ -408,6 +409,8 @@ export const createApp = ({
       ...queue.state(),
       playbackOutput: jukebox.playbackOutput,
       spotifyFollow: jukebox.spotifyFollowState,
+      autoDj: jukebox.autoDjConfig,
+      autoDjNext: jukebox.autoDjNextTrack,
     });
   });
 
@@ -922,7 +925,8 @@ export const createApp = ({
     const rawLimit = str(req.query.limit).trim();
     const parsed = rawLimit === '' ? 30 : Number(rawLimit);
     const limit = Number.isFinite(parsed) ? Math.min(100, Math.max(1, Math.trunc(parsed))) : 30;
-    res.json({ history: queue.history(limit) });
+    const requesterId = str(req.query.clientId).trim() || undefined;
+    res.json({ history: queue.history(limit, requesterId) });
   });
 
   api.post('/player/skip', requireHost, (_req, res) => {

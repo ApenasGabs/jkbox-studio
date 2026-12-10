@@ -318,11 +318,18 @@ export class QueueService extends EventEmitter<QueueEvents> {
     return { nowPlaying, queue: this.ordered() };
   }
 
-  history(limit = 30): QueueEntryView[] {
+  history(limit = 30, requesterId?: string): QueueEntryView[] {
     const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.trunc(limit))) : 30;
-    const rows = this.db
-      .prepare("SELECT * FROM queue WHERE status = 'played' ORDER BY finished_at DESC, id DESC LIMIT ?")
-      .all(safeLimit) as unknown as QueueRow[];
+    const cleanRequesterId = requesterId?.trim();
+    const rows = cleanRequesterId
+      ? (this.db
+          .prepare(
+            "SELECT * FROM queue WHERE status = 'played' AND requester_id = ? ORDER BY finished_at DESC, id DESC LIMIT ?",
+          )
+          .all(cleanRequesterId, safeLimit) as unknown as QueueRow[])
+      : (this.db
+          .prepare("SELECT * FROM queue WHERE status = 'played' ORDER BY finished_at DESC, id DESC LIMIT ?")
+          .all(safeLimit) as unknown as QueueRow[]);
     return rows.map((row) => this.view(row));
   }
 

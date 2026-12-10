@@ -277,6 +277,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private _autoDjCategory: string | null;
   private _autoDjSubgenre: string | null;
   private _autoDjPlaylistId: string | null;
+  private pendingAutoDjTrackId: string | null = null;
   private _smartShuffleEnabled: boolean;
   private smartShuffleGen = 0;
   private smartShuffleInFlight: Promise<Track[]> | null = null;
@@ -1297,6 +1298,52 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     return this._autoDjPlaylistId;
   }
 
+  get autoDjNextTrack(): Track | null {
+    if (!this._autoDjEnabled) return null;
+    if (this._playbackOutput.type === 'spotify_follow') return null;
+    if (this._playbackOutput.type === 'spotify' && this.consecutiveSpotifyMisses >= 5) return null;
+    if (this.queue.hasPlayableQueued()) return null;
+
+    const { nowPlaying, queue: queued } = this.queue.state();
+    const excludeIds = new Set(queued.map((entry) => entry.trackId));
+    if (nowPlaying?.item.trackId) excludeIds.add(nowPlaying.item.trackId);
+
+    const cached = this.tracks
+      .listCached()
+      .filter(
+        (t) =>
+          !excludeIds.has(t.id) &&
+          (this._playbackOutput.type !== 'spotify' || !this.spotifyUnavailableTrackIds.has(t.id)),
+      );
+    if (cached.length === 0) {
+      this.pendingAutoDjTrackId = null;
+      return null;
+    }
+
+    if (this.pendingAutoDjTrackId) {
+      const existing = cached.find((t) => t.id === this.pendingAutoDjTrackId);
+      if (existing) return existing;
+      this.pendingAutoDjTrackId = null;
+    }
+
+    const recentTracks = this.queue.recentTracks(DEFAULT_AUTO_DJ_RECENT_WINDOW * 3);
+    const recentIds = recentTracks.map((t) => t.id);
+    const playlistTrackIds =
+      this._autoDjMode === 'playlist' && this._autoDjPlaylistId && this.playlists
+        ? this.playlists.getTrackIds(this._autoDjPlaylistId)
+        : undefined;
+    const picked = pickAutoDjTrack(cached, recentIds, {
+      recentWindow: DEFAULT_AUTO_DJ_RECENT_WINDOW,
+      mode: this._autoDjMode,
+      lastTrack: nowPlaying?.item.track ?? recentTracks[0] ?? null,
+      category: this._autoDjCategory,
+      subgenre: this._autoDjSubgenre,
+      playlistTrackIds,
+    });
+    this.pendingAutoDjTrackId = picked?.id ?? null;
+    return picked;
+  }
+
   get autoDjConfig(): AutoDjConfig {
     return {
       enabled: this._autoDjEnabled,
@@ -1310,6 +1357,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   setAutoDjEnabled(enabled: boolean): boolean {
     const changed = this._autoDjEnabled !== enabled;
     this._autoDjEnabled = enabled;
+    if (changed) this.pendingAutoDjTrackId = null;
     this.settings?.set('autoDjEnabled', enabled);
     if (enabled && this.queue.isIdleWithoutPlayable()) {
       this.maybeEnqueueAutoDj();
@@ -1361,6 +1409,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       prev.category !== next.category ||
       prev.subgenre !== next.subgenre ||
       prev.playlistId !== next.playlistId;
+    if (changed) this.pendingAutoDjTrackId = null;
     if (this._autoDjEnabled && this.queue.isIdleWithoutPlayable()) {
       this.maybeEnqueueAutoDj();
     }
@@ -1372,6 +1421,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
   clearAutoDjPlaylistIfMatches(playlistId: string): void {
     if (this._autoDjPlaylistId !== playlistId) return;
+    this.pendingAutoDjTrackId = null;
     this._autoDjPlaylistId = null;
     this.settings?.set('autoDjPlaylistId', null);
     if (this._autoDjMode === 'playlist') {
@@ -1768,15 +1818,22 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       this._autoDjMode === 'playlist' && this._autoDjPlaylistId && this.playlists
         ? this.playlists.getTrackIds(this._autoDjPlaylistId)
         : undefined;
-    const picked = pickAutoDjTrack(cached, recentIds, {
-      recentWindow: DEFAULT_AUTO_DJ_RECENT_WINDOW,
-      random,
-      mode: this._autoDjMode,
-      lastTrack: recentTracks[0] ?? null,
-      category: this._autoDjCategory,
-      subgenre: this._autoDjSubgenre,
-      playlistTrackIds,
-    });
+    const preselected =
+      !random && this.pendingAutoDjTrackId
+        ? cached.find((t) => t.id === this.pendingAutoDjTrackId) ?? null
+        : null;
+    const picked =
+      preselected ??
+      pickAutoDjTrack(cached, recentIds, {
+        recentWindow: DEFAULT_AUTO_DJ_RECENT_WINDOW,
+        random,
+        mode: this._autoDjMode,
+        lastTrack: recentTracks[0] ?? null,
+        category: this._autoDjCategory,
+        subgenre: this._autoDjSubgenre,
+        playlistTrackIds,
+      });
+    this.pendingAutoDjTrackId = null;
     if (!picked) {
       this.notifyNoAutoDjCandidate();
       return null;
