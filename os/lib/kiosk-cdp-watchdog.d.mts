@@ -46,3 +46,4 @@ export function createWatchdogState(options: {
   error?: string;
 }>;
 export function runWatchdogLoop(config: WatchdogConfig): Promise<void>;
+export function isMainModule(entryPath: string | undefined, moduleUrl?: string): boolean;

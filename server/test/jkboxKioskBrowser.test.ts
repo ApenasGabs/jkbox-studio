@@ -406,4 +406,46 @@ while true; do sleep 0.1; done
     }
     expect(stillAlive).toBe(false);
   });
+
+  it('inicia o loop do kiosk-cdp-watchdog.mjs quando invocado através de um symlink (/opt/jkbox/current)', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jkbox-watchdog-symlink-'));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+    const repoRoot = path.resolve(path.dirname(BROWSER_SCRIPT), '..');
+    const currentLink = path.join(tmp, 'current');
+    fs.symlinkSync(repoRoot, currentLink, 'dir');
+
+    const symlinkedWatchdog = path.join(currentLink, 'os', 'lib', 'kiosk-cdp-watchdog.mjs');
+    const child = spawn(
+      process.execPath,
+      [
+        symlinkedWatchdog,
+        '--cdp-port',
+        '65432',
+        '--kiosk-url',
+        'http://127.0.0.1/?kiosk=1',
+        '--health-url',
+        'http://127.0.0.1/api/health',
+        '--interval-ms',
+        '100',
+      ],
+      { stdio: 'ignore' },
+    );
+
+    let exitedEarly = false;
+    child.once('exit', () => {
+      exitedEarly = true;
+    });
+
+    await new Promise((r) => setTimeout(r, 350));
+    expect(exitedEarly).toBe(false);
+
+    const exitPromise = new Promise<number | null>((resolve) => {
+      child.once('exit', (code) => resolve(code));
+      setTimeout(() => resolve(null), 3000);
+    });
+    child.kill('SIGTERM');
+    const exitCode = await exitPromise;
+    expect(exitCode).toBe(0);
+  });
 });
