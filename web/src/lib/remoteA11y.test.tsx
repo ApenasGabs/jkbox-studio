@@ -252,4 +252,59 @@ describe('/remote a11y, microcopy & human errors (#99)', () => {
     );
     expect(pinDialogHtml).toContain('aria-label="PIN do host"');
   });
+
+  it('keeps sticky header above desktop static tab nav and uses SVG icon for Reagir trigger (#140)', () => {
+    const state: JukeboxState = {
+      nowPlaying: {
+        item: {
+          id: 1,
+          trackId: 't-1',
+          requesterId: 'guest-1',
+          requesterName: 'Ana',
+          addedAt: 1,
+          votes: 0,
+          voters: [],
+          pinnedByHost: false,
+          boostChance: 0,
+          track: {
+            id: 't-1',
+            source: 'youtube',
+            sourceId: 'yt-1',
+            title: 'Evidências',
+            artist: 'Chitãozinho & Xororó',
+            album: null,
+            durationSec: 279,
+            thumbnail: null,
+            status: 'ready',
+            progress: 1,
+            error: null,
+          },
+        },
+        startedAt: 1,
+        positionSec: 20,
+        paused: false,
+      },
+      queue: [],
+    };
+
+    const html = renderToStaticMarkup(
+      <Remote initialView="queue" initialState={state} initialConfig={CONFIG} initialHostVerified={true} clientId="host-1" />,
+    );
+
+    const headerTag = html.match(/<header\b[^>]*>/)?.[0] ?? '';
+    expect(headerTag).toContain('sticky');
+    expect(headerTag).toContain('top-0');
+    expect(headerTag).toContain('z-30');
+    expect(headerTag).toContain('sm:bg-ink');
+
+    const navTag = html.match(/<nav\b[^>]*aria-label="Navegação principal"[^>]*>/)?.[0] ?? '';
+    expect(navTag).toContain('fixed');
+    expect(navTag).toContain('z-20');
+    expect(navTag).toContain('sm:static');
+    expect(navTag).toContain('sm:z-auto');
+
+    const reactButton = html.match(/<button\b[^>]*aria-label="Reagir na TV"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? '';
+    expect(reactButton).toContain('<svg');
+    expect(reactButton).not.toContain('🔥');
+  });
 });

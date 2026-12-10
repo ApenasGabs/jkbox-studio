@@ -10,6 +10,7 @@ import {
   DownloadIcon,
   EyeIcon,
   EditIcon,
+  FlameIcon,
   HistoryIcon,
   LibraryIcon,
   LockIcon,
@@ -831,7 +832,7 @@ export const Remote = ({
 
   return (
     <div className="mx-auto flex min-h-full max-w-3xl flex-col pb-24 lg:max-w-4xl">
-      <header className="sticky top-0 z-20 flex flex-col gap-2 bg-ink/90 px-4 py-3 backdrop-blur sm:gap-3 sm:p-4">
+      <header className="sticky top-0 z-30 flex flex-col gap-2 bg-ink/95 px-4 py-3 backdrop-blur sm:gap-3 sm:bg-ink sm:p-4 sm:backdrop-blur-none">
         {embedded && (
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent/15 p-2 sm:px-3.5 sm:py-2.5">
             <button
@@ -990,7 +991,7 @@ export const Remote = ({
                     : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
                 }`}
               >
-                <span aria-hidden="true">🔥</span>
+                <FlameIcon className="h-4 w-4" />
                 <span className="hidden sm:inline">Reagir</span>
               </button>
             </div>
@@ -1152,7 +1153,7 @@ export const Remote = ({
 
       <nav
         aria-label="Navegação principal"
-        className="fixed inset-x-0 bottom-0 z-20 border-t border-white/10 bg-ink/95 px-3 py-2 backdrop-blur sm:static sm:border-t-0 sm:bg-transparent sm:px-4 sm:pb-3 sm:pt-0 sm:backdrop-blur-none"
+        className="fixed inset-x-0 bottom-0 z-20 border-t border-white/10 bg-ink/95 px-3 py-2 backdrop-blur sm:static sm:z-auto sm:border-t-0 sm:bg-transparent sm:px-4 sm:pb-3 sm:pt-0 sm:backdrop-blur-none"
       >
         <div
           className="mx-auto grid max-w-3xl grid-cols-4 gap-2 rounded-xl bg-white/5 p-1 text-[11px] sm:text-sm lg:max-w-4xl"
