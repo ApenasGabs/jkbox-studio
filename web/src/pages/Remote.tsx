@@ -996,11 +996,12 @@ export const Remote = ({
             </div>
             {canEditMetadata && (
               <div
-                className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2"
+                data-testid="remote-now-playing-controls"
+                className="flex flex-col gap-2 border-t border-white/10 pt-2 sm:flex-row sm:items-center sm:justify-between"
                 role="group"
                 aria-label="Controles do Host na faixa atual"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {!isSpotifyFollow && (
                     <>
                       <button
@@ -1040,10 +1041,10 @@ export const Remote = ({
                   </button>
                 </div>
 
-                <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+                <div className="flex min-w-0 items-center justify-between gap-2 sm:flex-1 sm:justify-end">
                   {!isSpotifyFollow && (
                     <div
-                      className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-1.5"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-1.5 sm:gap-2"
                       role="group"
                       aria-label={isSpotifyOutput ? 'Volume da saída Spotify Connect' : 'Volume da saída local da TV'}
                     >
