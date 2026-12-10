@@ -30,6 +30,7 @@ import type {
 } from '../lib/types';
 import { coverReviewMessage } from '../lib/coverReview';
 import { formatPlaylistOfflineProgress } from '../lib/playlistImport';
+import { matchTargetFromResult, type TrackMatchTarget } from '../lib/trackMatch';
 import { Cover } from './Cover';
 import {
   ArrowLeftIcon,
@@ -47,6 +48,7 @@ import {
   SkipIcon,
   SparkleIcon,
   TrashIcon,
+  VideoIcon,
 } from './Icons';
 import { PlaylistDownloadControls, PlaylistOfflineProgress } from './PlaylistDownloadControls';
 import { type ImportPlaylistHandler, PlaylistImportForm } from './PlaylistImportForm';
@@ -86,6 +88,7 @@ interface Props {
   canEditMetadata: boolean;
   canEnqueueAlbum?: boolean;
   onEditTrack: (track: EditableTrack) => void;
+  onMatchTrack?: (track: TrackMatchTarget) => void;
   onCategoriesLoaded?: (categories: CatalogCategory[]) => void;
   onPlaylistsLoaded?: (playlists: PlaylistSummary[]) => void;
   onPlaylistsChanged?: () => void;
@@ -114,6 +117,7 @@ export function CatalogBrowser({
   canEditMetadata,
   canEnqueueAlbum = false,
   onEditTrack,
+  onMatchTrack,
   onCategoriesLoaded,
   onPlaylistsLoaded,
   onPlaylistsChanged,
@@ -511,6 +515,7 @@ export function CatalogBrowser({
   const renderTrackRow = (result: SearchResult, index?: number, showTrackNumber = false, removePlaylistId?: string) => {
     const key = `${result.source}:${result.sourceId}`;
     const editable = canEditMetadata ? editableFromResult(result) : null;
+    const matchTarget = canEditMetadata && onMatchTrack ? matchTargetFromResult(result) : null;
     const playlistTrack = canEditMetadata && onAddToPlaylist ? playlistTrackFromResult(result) : null;
     const orderNum = showTrackNumber
       ? removePlaylistId
@@ -584,6 +589,18 @@ export function CatalogBrowser({
               className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
             >
               <EditIcon className="h-4 w-4" />
+            </button>
+          )}
+          {matchTarget && onMatchTrack && (
+            <button
+              type="button"
+              onClick={() => onMatchTrack(matchTarget)}
+              aria-label={`Corrigir / Casar ${display.title}`}
+              title="Corrigir clipe YouTube ou casar Spotify"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
+            >
+              <VideoIcon className="h-4 w-4 shrink-0" />
+              <span>Corrigir / Casar</span>
             </button>
           )}
           {playlistTrack && !removePlaylistId && (

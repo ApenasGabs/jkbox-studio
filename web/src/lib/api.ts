@@ -31,6 +31,7 @@ import type {
   SpotifyFollowState,
   SpotifyStatus,
   Track,
+  TrackLinksPatch,
   LyricsPrefetchSummary,
   TrackLyrics,
   TrackMetadataPatch,
@@ -199,6 +200,11 @@ export const api = {
     ),
   updateTrackMetadata: (trackId: string, patch: TrackMetadataPatch) =>
     request<Track>(`/api/tracks/${encodeURIComponent(trackId)}/metadata`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  updateTrackLinks: (trackId: string, patch: TrackLinksPatch) =>
+    request<{ track: Track }>(`/api/tracks/${encodeURIComponent(trackId)}/links`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),

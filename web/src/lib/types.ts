@@ -18,6 +18,7 @@ export interface Track {
   durationSec: number | null;
   thumbnail: string | null;
   youtubeId?: string | null;
+  spotifyUri?: string | null;
   videoPath?: string | null;
   status: TrackStatus;
   progress: number;

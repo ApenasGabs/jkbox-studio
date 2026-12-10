@@ -26,6 +26,7 @@ import {
   SkipIcon,
   SpeakerIcon,
   UnlockIcon,
+  VideoIcon,
   VolumeDownIcon,
   VolumeIcon,
   VolumeUpIcon,
@@ -38,6 +39,7 @@ import { QueueList } from '../components/QueueList';
 import { SmartShuffleToggle } from '../components/SmartShuffleToggle';
 import { SourceBadge } from '../components/SourceBadge';
 import { useToast } from '../components/Toast';
+import { TrackMatchModal } from '../components/TrackMatchModal';
 import { TrackMetadataModal } from '../components/TrackMetadataModal';
 import {
   takeYoutubeLoginParamFromUrl,
@@ -63,6 +65,7 @@ import { formatSearchSourceError, formatSourceDisplayName, formatUserError } fro
 import { formatTime, splitDisplayTrackTitle } from '../lib/format';
 import { activateHostPin, takePinFromUrl } from '../lib/hostPin';
 import { applyKaraokeFilter } from '../lib/karaoke';
+import { matchTargetFromTrack, type TrackMatchTab, type TrackMatchTarget } from '../lib/trackMatch';
 import {
   describePlaylistImportError,
   detectPlaylistLink,
@@ -231,6 +234,7 @@ export const Remote = ({
   const [catalogReloadKey, setCatalogReloadKey] = useState(0);
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([...DEFAULT_CATEGORY_SUGGESTIONS]);
   const [editingTrack, setEditingTrack] = useState<EditableTrack | null>(null);
+  const [matchingTrack, setMatchingTrack] = useState<TrackMatchTarget | null>(null);
   const [playlistPickerTrack, setPlaylistPickerTrack] = useState<PlaylistPickerTrack | null>(null);
   const [discoveryContext, setDiscoveryContext] = useState<DiscoveryRequestContext | null>(null);
   const [hostPlaylists, setHostPlaylists] = useState<PlaylistSummary[]>([]);
@@ -817,6 +821,22 @@ export const Remote = ({
     if (view === 'history') void loadHistory();
   };
 
+  const handleTrackMatchSaved = (updated: Track, tab: TrackMatchTab) => {
+    toast.show(
+      tab === 'youtube'
+        ? `Clipe YouTube de "${updated.title}" atualizado ✓`
+        : `Faixa "${updated.title}" casada com Spotify ✓`,
+    );
+    setCatalogReloadKey((k) => k + 1);
+    setResults((prev) =>
+      prev.map((item) => (item.trackId === updated.id ? { ...item, ...trackToSearchResult(updated) } : item)),
+    );
+    setHistory((prev) =>
+      prev.map((entry) => (entry.track.id === updated.id ? { ...entry, track: updated } : entry)),
+    );
+    if (view === 'history') void loadHistory();
+  };
+
   const submitHostPin = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = pinInput.trim();
@@ -1096,6 +1116,18 @@ export const Remote = ({
                   >
                     + Playlist
                   </button>
+                  {!isSpotifyFollow && (
+                    <button
+                      type="button"
+                      onClick={() => setMatchingTrack(matchTargetFromTrack(current.track))}
+                      aria-label={`Corrigir / Casar ${currentDisplay.title}`}
+                      title="Corrigir clipe YouTube ou casar Spotify"
+                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                    >
+                      <VideoIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span>Corrigir / Casar</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex min-w-0 items-center justify-between gap-2 sm:flex-1 sm:justify-end">
@@ -1404,6 +1436,7 @@ export const Remote = ({
               canEditMetadata={canEditMetadata}
               canEnqueueAlbum={canEditMetadata}
               onEditTrack={setEditingTrack}
+              onMatchTrack={setMatchingTrack}
               onCategoriesLoaded={(cats) => setCategorySuggestions(mergeCategorySuggestions(cats))}
               onPlaylistsChanged={() => setCatalogReloadKey((k) => k + 1)}
               onToast={toast.show}
@@ -1601,6 +1634,7 @@ export const Remote = ({
             onPlayNext={canEditMetadata ? queueReorder.playNextEntry : undefined}
             onReorder={canEditMetadata ? queueReorder.reorderEntries : undefined}
             onMoveItem={canEditMetadata ? queueReorder.moveEntry : undefined}
+            onMatchTrack={canEditMetadata ? (entry) => setMatchingTrack(matchTargetFromTrack(entry.track)) : undefined}
             drag={canEditMetadata ? queueReorder.dragProps : undefined}
             isSpotifyOutput={isSpotifyOutput}
           />
@@ -1768,7 +1802,7 @@ export const Remote = ({
                       >
                         {adding === key ? '…' : '+ Fila'}
                       </button>
-                      {canEditMetadata && entry.track.status === 'ready' && (
+                      {canEditMetadata && (
                         <div className="relative">
                           <button
                             type="button"
@@ -1793,26 +1827,43 @@ export const Remote = ({
                               <button
                                 type="button"
                                 role="menuitem"
+                                aria-label={`Corrigir / Casar ${display.title}`}
                                 onClick={() => {
                                   setOpenCardMenuKey(null);
-                                  setEditingTrack(editableFromTrack(entry.track));
+                                  setMatchingTrack(matchTargetFromTrack(entry.track));
                                 }}
                                 className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
                               >
-                                <EditIcon className="h-4 w-4 text-zinc-300" />
-                                <span>Editar metadados</span>
+                                <VideoIcon className="h-4 w-4 text-zinc-300" />
+                                <span>Corrigir / Casar</span>
                               </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setOpenCardMenuKey(null);
-                                  setPlaylistPickerTrack(playlistTrackFromTrack(entry.track));
-                                }}
-                                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
-                              >
-                                <span>Adicionar à playlist</span>
-                              </button>
+                              {entry.track.status === 'ready' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenCardMenuKey(null);
+                                      setEditingTrack(editableFromTrack(entry.track));
+                                    }}
+                                    className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
+                                  >
+                                    <EditIcon className="h-4 w-4 text-zinc-300" />
+                                    <span>Editar metadados</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenCardMenuKey(null);
+                                      setPlaylistPickerTrack(playlistTrackFromTrack(entry.track));
+                                    }}
+                                    className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
+                                  >
+                                    <span>Adicionar à playlist</span>
+                                  </button>
+                                </>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1943,6 +1994,12 @@ export const Remote = ({
         categorySuggestions={categorySuggestions}
         onClose={() => setEditingTrack(null)}
         onSaved={handleMetadataSaved}
+      />
+      <TrackMatchModal
+        track={matchingTrack}
+        spotifyConfigured={config?.spotify.configured ?? false}
+        onClose={() => setMatchingTrack(null)}
+        onSaved={handleTrackMatchSaved}
       />
       <AddToPlaylistModal
         track={playlistPickerTrack}
