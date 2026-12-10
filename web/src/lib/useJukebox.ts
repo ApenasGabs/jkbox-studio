@@ -15,6 +15,7 @@ import {
   type ServerMessage,
   type SmartShuffleState,
   type SpotifyFollowState,
+  type Track,
   type TrackStatus,
   type YoutubeLoginStateEvent,
 } from './types';
@@ -118,6 +119,7 @@ export function useJukebox() {
   const [spotifyFollow, setSpotifyFollow] = useState<SpotifyFollowState | null>(null);
   const [followPosition, setFollowPosition] = useState({ positionSec: 0, paused: true });
   const [autoDj, setAutoDj] = useState<AutoDjConfig | null>(null);
+  const [autoDjNext, setAutoDjNext] = useState<Track | null>(null);
   const [smartShuffle, setSmartShuffle] = useState<SmartShuffleState | null>(null);
   const [kioskSettings, setKioskSettings] = useState<KioskSettings | null>(null);
   const [position, setPosition] = useState({ positionSec: 0, paused: false });
@@ -189,6 +191,7 @@ export function useJukebox() {
             });
           }
           if (msg.autoDj) setAutoDj(msg.autoDj);
+          if ('autoDjNext' in msg) setAutoDjNext(msg.autoDjNext ?? null);
           if (msg.smartShuffle) setSmartShuffle(msg.smartShuffle);
           if (msg.kioskSettings) setKioskSettings(msg.kioskSettings);
           setPosition({ positionSec: msg.state.nowPlaying?.positionSec ?? 0, paused: msg.state.nowPlaying?.paused ?? false });
@@ -293,6 +296,7 @@ export function useJukebox() {
     spotifyFollow,
     followPosition,
     autoDj,
+    autoDjNext,
     smartShuffle,
     setSmartShuffle,
     kioskSettings,

@@ -45,7 +45,18 @@ import {
   takeYoutubeLoginParamFromUrl,
   YoutubeRemoteLoginModal,
 } from '../components/YoutubeRemoteLoginModal';
-import { api, ApiError, getClientId, getHostPin, getName, type SearchSource, setHostPin, setName } from '../lib/api';
+import {
+  api,
+  ApiError,
+  getClientId,
+  getHostPin,
+  getName,
+  hasPromptedGuestName,
+  markGuestNamePrompted,
+  type SearchSource,
+  setHostPin,
+  setName,
+} from '../lib/api';
 import {
   buildDiscoveryContext,
   type CatalogRoute,
@@ -85,6 +96,13 @@ import { describeSpotifyConnectError, formatSpotifyOutputBadge } from '../lib/sp
 import { useModalDialog } from '../lib/useModalDialog';
 import { useQueueReorder } from '../lib/queueReorder';
 import { canRetryQueueEntry, resolveVisibleQueue, useQueueRetryActions } from '../lib/queueRetry';
+import {
+  buildGuestOrders,
+  formatGuestWaitMessage,
+  resolvePredictedUpNext,
+  resolveQueueTabLabel,
+  triggerGuestVibrate,
+} from '../lib/remoteGuestOrders';
 import {
   type AppConfig,
   type JukeboxState,
@@ -189,6 +207,7 @@ export const Remote = ({
     spotifyFollow: wsSpotifyFollow,
     followPosition,
     autoDj,
+    autoDjNext,
     smartShuffle,
     setSmartShuffle,
     kioskSettings,
@@ -256,6 +275,11 @@ export const Remote = ({
   const [localVolume, setLocalVolume] = useState(80);
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [nameEditorOpen, setNameEditorOpen] = useState(false);
+  const [pendingGuestNameOrder, setPendingGuestNameOrder] = useState<{ result: SearchResult; force: boolean } | null>(
+    null,
+  );
+  const [guestNameDraft, setGuestNameDraft] = useState('');
+  const [playingAlert, setPlayingAlert] = useState<{ title: string; artist: string } | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
@@ -274,9 +298,22 @@ export const Remote = ({
   const isSpotifyOutput = playbackOutput.type === 'spotify';
   const isSpotifyFollow = playbackOutput.type === 'spotify_follow';
   const activeSpotifyFollow = wsSpotifyFollow ?? config?.spotifyFollow ?? null;
+  const activeAutoDjEnabled = Boolean(autoDj?.enabled ?? config?.autoDjEnabled);
+  const activeAutoDjNext = autoDjNext ?? config?.autoDjNext ?? null;
+  const predictedUpNext = useMemo(
+    () =>
+      resolvePredictedUpNext({
+        isSpotifyFollow,
+        spotifyFollow: activeSpotifyFollow,
+        autoDjEnabled: activeAutoDjEnabled,
+        autoDjNext: activeAutoDjNext,
+      }),
+    [isSpotifyFollow, activeSpotifyFollow, activeAutoDjEnabled, activeAutoDjNext],
+  );
   const visibleQueue = resolveVisibleQueue(state.queue, state.nowPlaying);
   const queueReorder = useQueueReorder(visibleQueue, toast.show);
   const listedQueue = queueReorder.orderedQueue;
+  const queueTabLabel = resolveQueueTabLabel(listedQueue.length, predictedUpNext?.tracks.length ?? 0);
   const me = clientIdOverride ?? readSafeClientId();
   const runtimeHref = locationHref ?? (typeof window !== 'undefined' ? window.location.href : '');
   const [latchedReturnToKiosk] = useState(() => !embedded && shouldShowReturnToKiosk(runtimeHref));
@@ -317,6 +354,37 @@ export const Remote = ({
   const duration = current?.track.durationSec ?? 0;
   const livePositionSec = useInterpolatedTime(activePosition, Boolean(current), connected, current?.track.durationSec);
   const queueRemainingSec = current ? (duration > 0 ? Math.max(0, duration - livePositionSec) : null) : 0;
+  const guestOrders = useMemo(
+    () =>
+      buildGuestOrders({
+        clientId: me,
+        nowPlaying: state.nowPlaying,
+        queue: listedQueue,
+        history,
+        downloads,
+        currentRemainingSec: queueRemainingSec,
+        isSpotifyOutput,
+      }),
+    [me, state.nowPlaying, listedQueue, history, downloads, queueRemainingSec, isSpotifyOutput],
+  );
+  const activeGuestOrder = useMemo(
+    () => guestOrders.find((order) => order.orderState === 'queued' || order.orderState === 'downloading') ?? null,
+    [guestOrders],
+  );
+  const prevNowPlayingIdRef = useRef<number | null>(state.nowPlaying?.item.id ?? null);
+  useEffect(() => {
+    const nextId = state.nowPlaying?.item.id ?? null;
+    if (nextId !== null && nextId !== prevNowPlayingIdRef.current) {
+      const item = state.nowPlaying?.item;
+      if (item && item.requesterId === me) {
+        const display = splitDisplayTrackTitle(item.track.title, item.track.artist);
+        setPlayingAlert({ title: display.title, artist: display.artist });
+        triggerGuestVibrate([200, 100, 200]);
+        toast.show(`Sua música começou a tocar: ${display.title}`);
+      }
+    }
+    prevNowPlayingIdRef.current = nextId;
+  }, [state.nowPlaying, me, toast]);
   const { lyrics, setLyrics, loading: lyricsLoading, error: lyricsError, reload: reloadLyrics } = useTrackLyrics(
     current?.trackId,
     lyricsOffset,
@@ -525,11 +593,11 @@ export const Remote = ({
     return () => controller.abort();
   }, [hostPanelOpen, canEditMetadata, catalogReloadKey, loadHostPlaylists]);
 
-  const loadHistory = useCallback(async () => {
+  const loadHistory = useCallback(async (requesterId?: string) => {
     setHistoryLoading(true);
     setHistoryError(null);
     try {
-      const res = await api.history(30);
+      const res = await api.history(30, requesterId);
       setHistory(res.history);
     } catch (err) {
       setHistoryError(formatUserError(err, 'Não foi possível carregar o histórico.'));
@@ -540,7 +608,8 @@ export const Remote = ({
 
   useEffect(() => {
     if (view === 'history') void loadHistory();
-  }, [view, current?.id, loadHistory]);
+    else if (view === 'queue' && me) void loadHistory(me);
+  }, [view, current?.id, me, loadHistory]);
 
   const sendReaction = (emoji: ReactionEmoji) => {
     if (!connected) return;
@@ -615,7 +684,7 @@ export const Remote = ({
     return true;
   };
 
-  const add = async (result: SearchResult, force = false) => {
+  const executeAdd = async (result: SearchResult, force = false) => {
     if (needsUnavailableConfirm(result, false, force)) return;
     const key = `${result.source}:${result.sourceId}`;
     setAdding(key);
@@ -642,6 +711,15 @@ export const Remote = ({
     } finally {
       setAdding(null);
     }
+  };
+
+  const add = async (result: SearchResult, force = false) => {
+    if (!canEditMetadata && hasBrowserStorage() && !hasPromptedGuestName() && !name.trim()) {
+      setGuestNameDraft('');
+      setPendingGuestNameOrder({ result, force });
+      return;
+    }
+    await executeAdd(result, force);
   };
 
   const addPlayNext = async (result: SearchResult, force = false) => {
@@ -1251,7 +1329,7 @@ export const Remote = ({
           {(
             [
               { id: 'search', label: 'Buscar', icon: SearchIcon },
-              { id: 'queue', label: `Fila (${listedQueue.length})`, icon: QueueIcon },
+              { id: 'queue', label: queueTabLabel, icon: QueueIcon },
               { id: 'lyrics', label: 'Letra', icon: MicIcon },
               { id: 'history', label: 'Histórico', icon: HistoryIcon },
             ] as const
@@ -1273,42 +1351,48 @@ export const Remote = ({
         </div>
       </nav>
 
-      <div className="px-4 pb-2">
-        {nameEditorOpen ? (
-          <label className="flex items-center gap-2 text-sm">
-            <span className="shrink-0 text-zinc-300">Seu nome:</span>
-            <input
-              value={name}
-              onChange={(e) => {
-                setNameState(e.target.value);
-                setName(e.target.value);
-              }}
-              maxLength={40}
-              placeholder="Convidado"
-              aria-label="Seu nome"
-              className="min-h-11 min-w-0 flex-1 rounded-lg bg-white/10 px-3 py-2 text-base placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent sm:text-sm"
-            />
-            <button
-              type="button"
-              onClick={() => setNameEditorOpen(false)}
-              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 px-3 text-xs font-semibold text-zinc-200 hover:bg-white/15"
-            >
-              OK
-            </button>
-          </label>
-        ) : (
+      {playingAlert && (
+        <div
+          data-testid="my-track-playing-banner"
+          role="status"
+          aria-live="polite"
+          className="mx-4 mb-3 flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs text-emerald-100"
+        >
+          <div className="min-w-0">
+            <p className="font-bold text-emerald-200">Sua música começou a tocar!</p>
+            <p className="truncate text-emerald-100/90">
+              {playingAlert.title}
+              {playingAlert.artist ? ` — ${playingAlert.artist}` : ''}
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => setNameEditorOpen(true)}
-            aria-label="Alterar seu nome de exibição"
-            className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-zinc-300 transition hover:bg-white/10 hover:text-white"
+            onClick={() => setPlayingAlert(null)}
+            aria-label="Dispensar aviso de música tocando"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-emerald-200 hover:bg-emerald-500/20"
           >
-            <span>Você:</span>
-            <strong className="font-semibold text-white">{name.trim() || 'Convidado'}</strong>
-            <EditIcon className="h-3.5 w-3.5 text-zinc-400" />
+            <CloseIcon className="h-4 w-4" />
           </button>
-        )}
-      </div>
+        </div>
+      )}
+
+      {view === 'search' && activeGuestOrder && (
+        <div className="px-4 pb-2">
+          <button
+            type="button"
+            data-testid="guest-order-summary-pill"
+            onClick={() => setView('queue')}
+            className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accent/10 px-3 py-2 text-left text-xs text-purple-100 transition hover:bg-accent/20"
+          >
+            <span className="truncate font-medium">
+              Seu pedido: <strong>{splitDisplayTrackTitle(activeGuestOrder.entry.track.title, activeGuestOrder.entry.track.artist).title}</strong>
+            </span>
+            <span className="shrink-0 font-semibold text-purple-200">
+              {formatGuestWaitMessage(activeGuestOrder.position, activeGuestOrder.etaLabel) ?? activeGuestOrder.stateLabel}
+            </span>
+          </button>
+        </div>
+      )}
 
       {view === 'search' ? (
         <section className="flex flex-col gap-3 px-4">
@@ -1613,6 +1697,98 @@ export const Remote = ({
             busy={smartShuffleBusy}
             onToggle={toggleSmartShuffle}
           />
+          {guestOrders.length > 0 && (
+            <div
+              data-testid="my-orders-section"
+              className="flex flex-col gap-2 rounded-2xl border border-accent/30 bg-accent/[0.07] p-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xs font-bold uppercase tracking-wide text-purple-200">
+                  Meus pedidos ({guestOrders.length})
+                </h2>
+                {nameEditorOpen ? (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={name}
+                      onChange={(e) => {
+                        setNameState(e.target.value);
+                        setName(e.target.value);
+                      }}
+                      maxLength={40}
+                      placeholder="Convidado"
+                      aria-label="Seu nome"
+                      className="min-h-11 rounded-lg bg-white/10 px-2.5 py-1 text-xs text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setNameEditorOpen(false)}
+                      className="inline-flex min-h-11 items-center rounded-lg bg-white/10 px-2.5 text-xs font-semibold text-zinc-100 hover:bg-white/20"
+                    >
+                      OK
+                    </button>
+                  </div>
+                ) : (
+                  name.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setNameEditorOpen(true)}
+                      className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-purple-200/80 hover:bg-white/10 hover:text-white"
+                    >
+                      <span>{name.trim()}</span>
+                      <EditIcon className="h-3 w-3" />
+                    </button>
+                  )
+                )}
+              </div>
+              <ul className="flex flex-col gap-2">
+                {guestOrders.map((order) => {
+                  const display = splitDisplayTrackTitle(order.entry.track.title, order.entry.track.artist);
+                  const waitText = formatGuestWaitMessage(order.position, order.etaLabel);
+                  const statePillClass =
+                    order.orderState === 'playing'
+                      ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                      : order.orderState === 'downloading'
+                        ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                        : order.orderState === 'queued'
+                          ? 'border-accent/40 bg-accent/20 text-purple-100'
+                          : 'border-white/15 bg-white/10 text-zinc-300';
+                  return (
+                    <li
+                      key={`${order.orderState}-${order.entry.id}`}
+                      data-testid={`my-order-item-${order.entry.id}`}
+                      className="flex items-center gap-2.5 rounded-xl bg-black/25 p-2"
+                    >
+                      <Cover src={order.entry.track.thumbnail} alt={display.title} className="h-10 w-10 shrink-0 rounded-lg" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-white">{display.title}</p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
+                          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 font-semibold ${statePillClass}`}>
+                            {order.orderState === 'downloading' && order.progress !== null
+                              ? `${order.stateLabel} ${order.progress}%`
+                              : order.stateLabel}
+                          </span>
+                          {waitText && <span className="text-purple-200">{waitText}</span>}
+                          {order.orderState === 'played' && order.entry.finishedAt && (
+                            <span className="text-zinc-400">{formatPlayedAt(order.entry.finishedAt)}</span>
+                          )}
+                        </div>
+                      </div>
+                      {order.canCancel && (
+                        <button
+                          type="button"
+                          onClick={() => void remove(order.entry)}
+                          aria-label={`Cancelar pedido ${display.title}`}
+                          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-red-400/30 bg-red-500/15 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
+                        >
+                          Cancelar
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
           <QueueList
             queue={listedQueue}
             downloads={downloads}
@@ -1637,7 +1813,42 @@ export const Remote = ({
             onMatchTrack={canEditMetadata ? (entry) => setMatchingTrack(matchTargetFromTrack(entry.track)) : undefined}
             drag={canEditMetadata ? queueReorder.dragProps : undefined}
             isSpotifyOutput={isSpotifyOutput}
+            emptyMessage={predictedUpNext ? null : 'A fila está vazia. Peça uma música!'}
           />
+          {predictedUpNext && (
+            <div
+              data-testid="up-next-section"
+              className="flex flex-col gap-2 rounded-2xl border border-white/10 bg-white/5 p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-bold uppercase tracking-wide text-zinc-300">
+                  {predictedUpNext.label}
+                </h2>
+                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+                  {predictedUpNext.source === 'spotify_follow' ? 'Espelho Spotify' : 'Auto-DJ'}
+                </span>
+              </div>
+              <ol className="flex flex-col gap-2">
+                {predictedUpNext.tracks.map((track, idx) => {
+                  const display = splitDisplayTrackTitle(track.title, track.artist);
+                  return (
+                    <li
+                      key={`${track.id}-${idx}`}
+                      className="flex items-center gap-2.5 rounded-xl bg-white/5 p-2"
+                    >
+                      <Cover src={track.thumbnail} alt={display.title} className="h-10 w-10 shrink-0 rounded-lg" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-white">{display.title}</p>
+                        <p className="truncate text-xs text-zinc-400">
+                          {display.artist || '—'} · {formatTime(track.durationSec)}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
         </section>
       ) : view === 'lyrics' ? (
         <section className="flex flex-col gap-2.5 px-4">
@@ -2013,7 +2224,103 @@ export const Remote = ({
         onPopulated={() => setCatalogReloadKey((k) => k + 1)}
         onToast={toast.show}
       />
+      {pendingGuestNameOrder && (
+        <GuestNameDialog
+          draft={guestNameDraft}
+          onDraftChange={setGuestNameDraft}
+          onConfirm={(chosenName) => {
+            const pending = pendingGuestNameOrder;
+            const trimmed = chosenName.trim();
+            if (trimmed) {
+              setNameState(trimmed);
+              setName(trimmed);
+            }
+            markGuestNamePrompted();
+            setPendingGuestNameOrder(null);
+            if (pending) void executeAdd(pending.result, pending.force);
+          }}
+          onClose={() => setPendingGuestNameOrder(null)}
+        />
+      )}
       {toast.node}
+    </div>
+  );
+}
+
+interface GuestNameDialogProps {
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onConfirm: (chosenName: string) => void;
+  onClose: () => void;
+}
+
+function GuestNameDialog({ draft, onDraftChange, onConfirm, onClose }: GuestNameDialogProps) {
+  const dialogRef = useModalDialog({ open: true, onClose });
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="guest-name-dialog-title"
+        data-testid="guest-name-modal"
+        onClick={(e) => e.stopPropagation()}
+        className="flex w-full max-w-sm flex-col gap-3 rounded-3xl border border-white/15 bg-panel p-5 shadow-2xl outline-none"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="guest-name-dialog-title" className="text-base font-bold">
+            Como você se chama?
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
+          >
+            <CloseIcon className="h-4 w-4" />
+          </button>
+        </div>
+        <p className="text-xs text-zinc-400">
+          Seu nome aparece na fila para identificar seus pedidos. Pedimos só desta vez neste dispositivo.
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onConfirm(draft);
+          }}
+          className="flex flex-col gap-3"
+        >
+          <input
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            maxLength={40}
+            autoFocus
+            aria-label="Seu nome"
+            placeholder="Ex: Ana, João…"
+            className="min-h-11 rounded-xl bg-white/10 px-3 py-2 text-base text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent sm:text-sm"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => onConfirm('')}
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/20"
+            >
+              Continuar como Convidado
+            </button>
+            <button
+              type="submit"
+              disabled={!draft.trim()}
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+            >
+              Salvar e pedir
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

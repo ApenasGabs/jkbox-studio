@@ -34,6 +34,8 @@ interface Props {
   compact?: boolean;
   /** True when Spotify Connect is the active audio output (YouTube failures only affect the video clip, never audio). */
   isSpotifyOutput?: boolean;
+  /** Optional custom empty-state message; pass `null` to hide when an "A seguir" preview is shown instead. */
+  emptyMessage?: string | null;
 }
 
 function readSafeClientId(override?: string): string {
@@ -204,10 +206,12 @@ export function QueueList({
   drag,
   compact,
   isSpotifyOutput = false,
+  emptyMessage = 'A fila está vazia. Peça uma música!',
 }: Props) {
   const me = readSafeClientId(clientId);
   if (queue.length === 0) {
-    return <p className="py-6 text-center text-sm text-zinc-400">A fila está vazia. Peça uma música!</p>;
+    if (emptyMessage === null) return null;
+    return <p className="py-6 text-center text-sm text-zinc-400">{emptyMessage}</p>;
   }
 
   const activeDrag = drag?.dragState ?? null;
@@ -266,6 +270,7 @@ export function QueueList({
       <ol className="flex flex-col gap-2">
         {displayQueue.map((entry, index) => {
           const voted = entry.voters.includes(me);
+          const isOwn = Boolean(me) && entry.requesterId === me;
           const isSmartShuffle = entry.requesterId === SMART_SHUFFLE_REQUESTER_ID;
           const isAdoptedSmartShuffle = isSmartShuffle && (entry.votes > 0 || entry.pinnedByHost);
           const failed = (downloads[entry.trackId]?.status ?? entry.track.status) === 'error';
@@ -295,7 +300,9 @@ export function QueueList({
               ? 'border border-amber-300/20 bg-white/[0.07]'
               : isSmartShuffle
                 ? 'border border-emerald-400/20 bg-emerald-500/[0.07]'
-                : 'bg-white/5';
+                : isOwn
+                  ? 'border border-accent/40 bg-accent/[0.08]'
+                  : 'bg-white/5';
 
           const itemCardClasses = canReorder
             ? `flex flex-col gap-2 rounded-xl p-2.5 transition ${
@@ -354,10 +361,12 @@ export function QueueList({
                     )}
                     {etaLabel && (
                       <span
-                        className="shrink-0 whitespace-nowrap rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-300"
+                        className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          isOwn ? 'bg-accent/25 text-purple-100' : 'bg-white/10 text-zinc-300'
+                        }`}
                         title="Tempo estimado de espera"
                       >
-                        {etaLabel}
+                        {isOwn ? `o seu toca em ${etaLabel}` : etaLabel}
                       </span>
                     )}
                   </div>

@@ -46,6 +46,7 @@ import type {
 
 const CLIENT_KEY = 'jkbox.clientId';
 const NAME_KEY = 'jkbox.name';
+const NAME_PROMPTED_KEY = 'jkbox.namePrompted';
 const PIN_KEY = 'jkbox.hostPin';
 
 function randomId(): string {
@@ -64,6 +65,9 @@ export function getClientId(): string {
 
 export const getName = () => localStorage.getItem(NAME_KEY) ?? '';
 export const setName = (name: string) => localStorage.setItem(NAME_KEY, name);
+export const hasPromptedGuestName = () =>
+  localStorage.getItem(NAME_PROMPTED_KEY) === '1' || Boolean(getName().trim());
+export const markGuestNamePrompted = () => localStorage.setItem(NAME_PROMPTED_KEY, '1');
 export const getHostPin = () => localStorage.getItem(PIN_KEY) ?? '';
 export const setHostPin = (pin: string) => localStorage.setItem(PIN_KEY, pin);
 
@@ -228,8 +232,11 @@ export const api = {
   vote: (queueId: number) => post<{ voted: boolean }>(`/api/queue/${queueId}/vote`, { clientId: getClientId() }),
   remove: (queueId: number) =>
     request<void>(`/api/queue/${queueId}`, { method: 'DELETE', body: JSON.stringify({ clientId: getClientId() }) }),
-  history: (limit = 30) =>
-    request<{ history: QueueEntry[] }>(`/api/history?${new URLSearchParams({ limit: String(limit) })}`),
+  history: (limit = 30, clientId?: string) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (clientId?.trim()) query.set('clientId', clientId.trim());
+    return request<{ history: QueueEntry[] }>(`/api/history?${query}`);
+  },
   skip: () => post<JukeboxState>('/api/player/skip'),
   ended: (queueId: number) => post<JukeboxState>('/api/player/ended', { queueId }),
   retry: (trackId: string) => post<{ cached: boolean }>(`/api/tracks/${encodeURIComponent(trackId)}/retry`),

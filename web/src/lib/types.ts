@@ -357,6 +357,7 @@ export interface AppConfig {
   autoDjCategory?: string | null;
   autoDjSubgenre?: string | null;
   autoDjPlaylistId?: string | null;
+  autoDjNext?: Track | null;
   smartShuffle?: SmartShuffleState;
   smartShuffleEnabled?: boolean;
   playbackOutput: PlaybackOutput;
@@ -437,6 +438,7 @@ export type ServerMessage =
       playbackOutput?: PlaybackOutput;
       spotifyFollow?: SpotifyFollowState;
       autoDj?: AutoDjConfig;
+      autoDjNext?: Track | null;
       smartShuffle?: SmartShuffleState;
       kioskSettings?: KioskSettings;
     }
