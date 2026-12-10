@@ -9,6 +9,7 @@ import { resolveEffectivePublicUrl } from './lib/networkUrl.js';
 import { streamFile } from './lib/stream.js';
 import { SPOTIFY_ID_RE } from './lib/validate.js';
 import { DiscoveryError } from './services/discovery.js';
+import { isDownloadPriority } from './services/downloads.js';
 import { HostAuth, HostAuthError, memorySettings } from './services/hostAuth.js';
 import type { Jukebox, SearchSource } from './services/jukebox.js';
 import { scanLibrary } from './services/library.js';
@@ -721,6 +722,43 @@ export const createApp = ({
         count,
       });
       res.json(outcome);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.post('/tracks/download', requireHost, async (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      if (body.priority !== undefined && !isDownloadPriority(body.priority)) {
+        return void res.status(400).json({ error: 'Prioridade de download inválida' });
+      }
+      if (body.url !== undefined && typeof body.url !== 'string') {
+        return void res.status(400).json({ error: 'url deve ser texto' });
+      }
+      const outcome = await jukebox.downloadTrackToLibrary({
+        result: body.result,
+        url: body.url,
+        priority: body.priority,
+      });
+      res.status(outcome.cached ? 200 : 201).json(outcome);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.patch('/tracks/:id/links', requireHost, async (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      if (body.updateSpotifyMetadata !== undefined && typeof body.updateSpotifyMetadata !== 'boolean') {
+        return void res.status(400).json({ error: 'updateSpotifyMetadata deve ser booleano' });
+      }
+      const patch: { youtubeId?: string | null; spotifyUri?: string | null; updateSpotifyMetadata?: boolean } = {
+        updateSpotifyMetadata: body.updateSpotifyMetadata,
+      };
+      if (Object.prototype.hasOwnProperty.call(body, 'youtubeId')) patch.youtubeId = body.youtubeId;
+      if (Object.prototype.hasOwnProperty.call(body, 'spotifyUri')) patch.spotifyUri = body.spotifyUri;
+      res.json(await jukebox.updateTrackLinks(str(req.params.id), patch));
     } catch (err) {
       next(err);
     }

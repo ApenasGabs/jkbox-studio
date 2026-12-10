@@ -172,6 +172,12 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     return this.ensureVideoBackfill(track, true, priority, options);
   }
 
+  /** Clears any queued video backfill or cooldown for a track whose YouTube video was replaced. */
+  invalidateVideo(trackId: string): void {
+    this.removePendingVideo(trackId);
+    this.videoRetryAfterMs.delete(trackId);
+  }
+
   /** Raises a pending download to `priority` when it is currently waiting at a lower level. No-op otherwise. */
   promote(trackId: string, priority: DownloadPriority): boolean {
     const level = this.pendingLevel(trackId);
@@ -597,6 +603,10 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     const promise = this.downloadVideoSafe(trackId, youtubeId, options.onProgress)
       .then((videoPath) => {
         if (videoPath) {
+          const latest = this.tracks.get(trackId);
+          if (!latest || latest.youtubeId !== youtubeId) {
+            return null;
+          }
           this.videoRetryAfterMs.delete(trackId);
           this.tracks.update(trackId, { videoPath });
           if (emitEvent) {

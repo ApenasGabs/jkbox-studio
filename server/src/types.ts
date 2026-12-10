@@ -90,6 +90,13 @@ export interface TrackMetadataPatch {
   trackNumber?: number | null;
 }
 
+/** Payload for updating a track's YouTube video or Spotify track link (PATCH /api/tracks/:id/links). */
+export interface TrackLinksPatch {
+  youtubeId?: string | null;
+  spotifyUri?: string | null;
+  updateSpotifyMetadata?: boolean;
+}
+
 export interface CatalogSubcategory {
   name: string;
   trackCount: number;

@@ -134,6 +134,14 @@ export class TrackRepository {
     return row ? toTrack(row) : null;
   }
 
+  /** Returns true when at least one other track references the same cached video file on disk. */
+  isVideoPathShared(videoPath: string, excludeTrackId: string): boolean {
+    const row = this.db
+      .prepare('SELECT 1 FROM tracks WHERE video_path = ? AND id != ? LIMIT 1')
+      .get(videoPath, excludeTrackId);
+    return Boolean(row);
+  }
+
   /** Returns the existing track for a search result or creates a new pending one. */
   upsertFromResult(result: SearchResult): Track {
     const existing = this.findBySource(result.source, result.sourceId);
