@@ -6,7 +6,7 @@ import { moveQueueItem, type QueueListDragProps } from '../lib/queueReorder';
 import { SMART_SHUFFLE_REQUESTER_ID, type QueueEntry } from '../lib/types';
 import type { DownloadInfo } from '../lib/useJukebox';
 import { Cover } from './Cover';
-import { ChevronDownIcon, ChevronUpIcon, GripIcon, HeartIcon, MoreHorizontalIcon, RefreshIcon, SkipIcon, TrashIcon } from './Icons';
+import { ChevronDownIcon, ChevronUpIcon, GripIcon, HeartIcon, MoreHorizontalIcon, RefreshIcon, SkipIcon, TrashIcon, VideoIcon } from './Icons';
 
 interface Props {
   queue: QueueEntry[];
@@ -29,6 +29,7 @@ interface Props {
   onPlayNext?: (entry: QueueEntry) => void | Promise<unknown>;
   onReorder?: (orderedIds: number[]) => void | Promise<unknown>;
   onMoveItem?: (entry: QueueEntry, toIndex: number) => void | Promise<unknown>;
+  onMatchTrack?: (entry: QueueEntry) => void;
   drag?: QueueListDragProps;
   compact?: boolean;
   /** True when Spotify Connect is the active audio output (YouTube failures only affect the video clip, never audio). */
@@ -91,6 +92,8 @@ function QueueEntryMenu({
   showPlayNext,
   reorderBusy,
   onPlayNext,
+  showMatchTrack,
+  onMatchTrack,
   showRemove,
   onRemove,
 }: {
@@ -98,11 +101,13 @@ function QueueEntryMenu({
   showPlayNext: boolean;
   reorderBusy: boolean;
   onPlayNext?: () => void;
+  showMatchTrack: boolean;
+  onMatchTrack?: () => void;
   showRemove: boolean;
   onRemove?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  if (!showPlayNext && !showRemove) return null;
+  if (!showPlayNext && !showRemove && !showMatchTrack) return null;
 
   return (
     <div className="relative">
@@ -136,6 +141,21 @@ function QueueEntryMenu({
             >
               <SkipIcon className="h-4 w-4 text-amber-300" />
               <span>Tocar a seguir</span>
+            </button>
+          )}
+          {showMatchTrack && onMatchTrack && (
+            <button
+              type="button"
+              role="menuitem"
+              aria-label={`Corrigir / Casar ${title}`}
+              onClick={() => {
+                setOpen(false);
+                onMatchTrack();
+              }}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-zinc-100 hover:bg-white/10"
+            >
+              <VideoIcon className="h-4 w-4 text-zinc-300" />
+              <span>Corrigir / Casar</span>
             </button>
           )}
           {showRemove && onRemove && (
@@ -180,6 +200,7 @@ export function QueueList({
   onPlayNext,
   onReorder,
   onMoveItem,
+  onMatchTrack,
   drag,
   compact,
   isSpotifyOutput = false,
@@ -459,6 +480,8 @@ export function QueueList({
                     else if (onMoveItem) void onMoveItem(entry, 0);
                     else if (onReorder) void onReorder(moveQueueItem(displayQueue, index, 0).map((x) => x.id));
                   }}
+                  showMatchTrack={Boolean(onMatchTrack)}
+                  onMatchTrack={onMatchTrack ? () => onMatchTrack(entry) : undefined}
                   showRemove={Boolean(onRemove && (canRemove?.(entry) ?? true))}
                   onRemove={() => onRemove?.(entry)}
                 />
