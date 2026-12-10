@@ -211,4 +211,135 @@ describe('MdnsService & PATCH /api/config/hostname', () => {
     expect(mdns.status().lastError).toBeNull();
     mdns.stop();
   });
+
+  it('re-binds multicast socket per LAN interface on Wi-Fi drop/reconnect and IP change', () => {
+    let currentIps: string[] = ['192.0.2.50'];
+    const sockets: Array<
+      EventEmitter & {
+        bind: ReturnType<typeof vi.fn>;
+        close: ReturnType<typeof vi.fn>;
+        send: ReturnType<typeof vi.fn>;
+        addMembership: ReturnType<typeof vi.fn>;
+        setMulticastTTL: ReturnType<typeof vi.fn>;
+        setMulticastLoopback: ReturnType<typeof vi.fn>;
+      }
+    > = [];
+    const createSocket = vi.fn(() => {
+      const sock = Object.assign(new EventEmitter(), {
+        bind: vi.fn((_port: number, cb?: () => void) => {
+          cb?.();
+        }),
+        close: vi.fn(),
+        send: vi.fn(),
+        addMembership: vi.fn(),
+        setMulticastTTL: vi.fn(),
+        setMulticastLoopback: vi.fn(),
+      });
+      sockets.push(sock);
+      return sock as unknown as Socket;
+    });
+
+    const mdns = new MdnsService({
+      port: 80,
+      enabled: true,
+      ipPollIntervalMs: 0,
+      log: () => {},
+      getIpv4Addresses: () => currentIps,
+      detectDockerBridge: () => false,
+      createSocket,
+    });
+
+    mdns.start();
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0]!.addMembership).toHaveBeenCalledWith('224.0.0.251', '192.0.2.50');
+    expect(mdns.status().active).toBe(true);
+
+    // Wi-Fi drops: socket is closed and mDNS becomes inactive until an IP returns.
+    currentIps = [];
+    mdns.checkNetworkChange();
+    expect(sockets[0]!.close).toHaveBeenCalledTimes(1);
+    expect(mdns.status().active).toBe(false);
+
+    // Wi-Fi reconnects with same IP: a fresh socket is bound and joins the multicast group again.
+    currentIps = ['192.0.2.50'];
+    mdns.checkNetworkChange();
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]!.addMembership).toHaveBeenCalledWith('224.0.0.251', '192.0.2.50');
+    expect(sockets[1]!.send).toHaveBeenCalled();
+    expect(mdns.status().active).toBe(true);
+
+    // DHCP changes IP: previous socket is closed and re-bound to the new LAN IP.
+    currentIps = ['192.0.2.99'];
+    mdns.checkNetworkChange();
+    expect(sockets[1]!.close).toHaveBeenCalledTimes(1);
+    expect(sockets).toHaveLength(3);
+    expect(sockets[2]!.addMembership).toHaveBeenCalledWith('224.0.0.251', '192.0.2.99');
+    expect(mdns.status().active).toBe(true);
+
+    mdns.stop();
+  });
+
+  it('emits change after async bind completes and ignores stale socket callbacks', () => {
+    let currentIps: string[] = ['192.0.2.50'];
+    const pendingBinds: Array<() => void> = [];
+    const sockets: Array<
+      EventEmitter & {
+        bind: ReturnType<typeof vi.fn>;
+        close: ReturnType<typeof vi.fn>;
+        send: ReturnType<typeof vi.fn>;
+        addMembership: ReturnType<typeof vi.fn>;
+        setMulticastTTL: ReturnType<typeof vi.fn>;
+        setMulticastLoopback: ReturnType<typeof vi.fn>;
+      }
+    > = [];
+    const createSocket = vi.fn(() => {
+      const sock = Object.assign(new EventEmitter(), {
+        bind: vi.fn((_port: number, cb?: () => void) => {
+          if (cb) pendingBinds.push(cb);
+        }),
+        close: vi.fn(),
+        send: vi.fn(),
+        addMembership: vi.fn(),
+        setMulticastTTL: vi.fn(),
+        setMulticastLoopback: vi.fn(),
+      });
+      sockets.push(sock);
+      return sock as unknown as Socket;
+    });
+
+    const mdns = new MdnsService({
+      port: 80,
+      enabled: true,
+      ipPollIntervalMs: 0,
+      log: () => {},
+      getIpv4Addresses: () => currentIps,
+      detectDockerBridge: () => false,
+      createSocket,
+    });
+
+    const activeTransitions: boolean[] = [];
+    mdns.on('change', (s) => activeTransitions.push(s.active));
+
+    mdns.start();
+    expect(mdns.status().active).toBe(false);
+
+    // IP changes before first socket finishes binding: first socket becomes stale.
+    currentIps = ['192.0.2.60'];
+    mdns.checkNetworkChange();
+    expect(sockets).toHaveLength(2);
+    expect(sockets[0]!.close).toHaveBeenCalledTimes(1);
+
+    // Late bind/error callback on stale socket 0 must be ignored.
+    pendingBinds[0]!();
+    sockets[0]!.emit('error', new Error('late stale socket error'));
+    expect(mdns.status().active).toBe(false);
+    expect(mdns.status().lastError).toBeNull();
+
+    // Active socket 1 completes async bind and notifies listeners with active: true.
+    pendingBinds[1]!();
+    expect(mdns.status().active).toBe(true);
+    expect(activeTransitions.at(-1)).toBe(true);
+
+    mdns.stop();
+  });
 });

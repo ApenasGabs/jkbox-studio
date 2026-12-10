@@ -81,7 +81,7 @@ export const MdnsHostnamePanel = ({ mdns, onUpdated, onToast }: MdnsHostnamePane
       </div>
 
       <p className="text-xs text-zinc-400">
-        Acesse a jukebox na rede local por um nome amigável (ex: <code>jkbox.local</code>, <code>gabisa.local</code>).
+        Acesse a jukebox na rede local por um nome amigável (ex: <code>jkbox.local</code>, <code>festa.local</code>).
       </p>
 
       <div className="flex items-center gap-2">
