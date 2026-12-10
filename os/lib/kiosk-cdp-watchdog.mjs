@@ -4,6 +4,7 @@
  * Detecta abas presas em `about:blank`, `chrome-error://` ou título vazio quando
  * o backend `/api/health` já está saudável e dispara `Page.navigate` para `KIOSK_URL`.
  */
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const DEFAULT_CDP_PORT = 9223;
@@ -300,7 +301,19 @@ export async function runWatchdogLoop(config) {
   }, config.intervalMs);
 }
 
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (isMain) {
+/**
+ * Checks whether the current module is being executed as the CLI entrypoint,
+ * resolving symlinks such as `/opt/jkbox/current/os/lib/kiosk-cdp-watchdog.mjs`.
+ */
+export function isMainModule(entryPath, moduleUrl = import.meta.url) {
+  if (!entryPath) return false;
+  try {
+    return moduleUrl === pathToFileURL(realpathSync(entryPath)).href;
+  } catch {
+    return moduleUrl === pathToFileURL(entryPath).href;
+  }
+}
+
+if (isMainModule(process.argv[1])) {
   runWatchdogLoop(parseWatchdogArgs(process.argv.slice(2)));
 }
