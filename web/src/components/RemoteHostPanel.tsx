@@ -2,10 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { resolveRemoteAccessUrls } from '../lib/format';
 import { DEFAULT_GESTURE_SETTINGS, type GestureSettings, normalizeGestureSettings } from '../lib/gestureEngine';
+import { DEFAULT_GUEST_LIMITS } from '../lib/guestLimits';
 import { REMOTE_HOST_TABS, type RemoteHostTab } from '../lib/remoteRole';
 import { useModalDialog } from '../lib/useModalDialog';
 import type {
   AppConfig,
+  GuestLimitsConfig,
+  GuestLimitsPatch,
   KioskControl,
   KioskSettings,
   KioskSettingsPatch,
@@ -18,6 +21,7 @@ import type {
 import {
   AutoDjPanel,
   GestureControlPanel,
+  GuestLimitsPanel,
   LibraryMaintenancePanel,
   makeRun,
   SpotifyAccountPanel,
@@ -50,6 +54,8 @@ export interface RemoteHostPanelProps {
   onToggleSmartShuffle?: (enabled: boolean) => void | Promise<unknown>;
   kioskSettings?: KioskSettings | null;
   onUpdateKioskSettings?: (patch: KioskSettingsPatch) => Promise<unknown>;
+  guestLimits?: GuestLimitsConfig | null;
+  onUpdateGuestLimits?: (patch: GuestLimitsPatch) => Promise<unknown>;
   network?: NetworkInfo | null;
   downloadsActive?: number;
   /** Bumped by the `download_queue` WebSocket signal (#101). */
@@ -91,6 +97,8 @@ export function RemoteHostPanel({
   onLocalVolumeChange,
   kioskSettings,
   onUpdateKioskSettings,
+  guestLimits,
+  onUpdateGuestLimits,
   network,
   downloadsActive = 0,
   downloadQueueVersion = 0,
@@ -124,6 +132,7 @@ export function RemoteHostPanel({
   }, [tab]);
 
   const effectiveKioskSettings = kioskSettings ?? config?.kioskSettings ?? null;
+  const effectiveGuestLimits = guestLimits ?? config?.guestLimits ?? DEFAULT_GUEST_LIMITS;
   const effectiveGesture: GestureSettings = normalizeGestureSettings({
     ...DEFAULT_GESTURE_SETTINGS,
     ...(effectiveKioskSettings?.gesture ?? {}),
@@ -289,6 +298,18 @@ export function RemoteHostPanel({
                 volume={localVolume}
                 onVolumeChange={onLocalVolumeChange}
                 send={kioskSend}
+              />
+              <GuestLimitsPanel
+                limits={effectiveGuestLimits}
+                onUpdate={(patch) =>
+                  run(
+                    () =>
+                      onUpdateGuestLimits
+                        ? onUpdateGuestLimits(patch)
+                        : api.updateGuestLimits(patch),
+                    'Limites para convidados atualizados',
+                  )
+                }
               />
               <GestureControlPanel
                 settings={effectiveGesture}

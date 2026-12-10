@@ -96,6 +96,7 @@ import { describeSpotifyConnectError, formatSpotifyOutputBadge } from '../lib/sp
 import { useModalDialog } from '../lib/useModalDialog';
 import { useQueueReorder } from '../lib/queueReorder';
 import { canRetryQueueEntry, resolveVisibleQueue, useQueueRetryActions } from '../lib/queueRetry';
+import { evaluateGuestLimit, getVisibleSearchTabs } from '../lib/guestLimits';
 import {
   buildGuestOrders,
   formatGuestWaitMessage,
@@ -105,6 +106,7 @@ import {
 } from '../lib/remoteGuestOrders';
 import {
   type AppConfig,
+  type GuestLimitsPatch,
   type JukeboxState,
   type KioskSettingsPatch,
   type PlaylistImportResult,
@@ -126,13 +128,6 @@ import {
   useJukebox,
 } from '../lib/useJukebox';
 import { useTrackLyrics } from '../lib/useTrackLyrics';
-
-const TABS: { id: SearchSource; label: string }[] = [
-  { id: 'all', label: 'Tudo' },
-  { id: 'youtube', label: 'YouTube' },
-  { id: 'spotify', label: 'Spotify' },
-  { id: 'local', label: 'Acervo' },
-];
 
 function trackToSearchResult(track: Track): SearchResult {
   return {
@@ -212,6 +207,8 @@ export const Remote = ({
     setSmartShuffle,
     kioskSettings,
     setKioskSettings,
+    guestLimits,
+    setGuestLimits,
     position,
     downloads: liveDownloads,
     downloadQueue,
@@ -390,6 +387,7 @@ export const Remote = ({
     lyricsOffset,
   );
   const effectiveKioskSettings = kioskSettings ?? config?.kioskSettings ?? null;
+  const effectiveGuestLimits = guestLimits ?? config?.guestLimits ?? null;
   const activeDownloadsCount = Object.values(downloads).filter(
     (d) => d.status === 'downloading' || d.status === 'pending',
   ).length;
@@ -404,6 +402,15 @@ export const Remote = ({
       return res.kioskSettings;
     },
     [setKioskSettings],
+  );
+  const updateGuestLimits = useCallback(
+    async (patch: GuestLimitsPatch) => {
+      const res = await api.updateGuestLimits(patch);
+      setGuestLimits(res.guestLimits);
+      setConfig((prev) => (prev ? { ...prev, guestLimits: res.guestLimits } : prev));
+      return res.guestLimits;
+    },
+    [setGuestLimits],
   );
   const adjustLyricsOffset = useCallback(
     async (nextOffsetMs: number) => {
@@ -609,7 +616,8 @@ export const Remote = ({
   useEffect(() => {
     if (view === 'history') void loadHistory();
     else if (view === 'queue' && me) void loadHistory(me);
-  }, [view, current?.id, me, loadHistory]);
+    else if (view === 'search' && !canEditMetadata) void loadHistory();
+  }, [view, current?.id, me, canEditMetadata, loadHistory]);
 
   const sendReaction = (emoji: ReactionEmoji) => {
     if (!connected) return;
@@ -981,7 +989,24 @@ export const Remote = ({
     }
   };
 
-  const tabs = TABS.filter((t) => t.id !== 'spotify' || config?.spotify.configured);
+  const tabs = getVisibleSearchTabs(canEditMetadata, Boolean(config?.spotify.configured));
+  useEffect(() => {
+    if (!canEditMetadata && (source === 'youtube' || source === 'spotify')) {
+      setSource('all');
+    }
+  }, [canEditMetadata, source]);
+  const getGuestBlockReason = useCallback(
+    (result: SearchResult) =>
+      evaluateGuestLimit(result, {
+        isHost: canEditMetadata,
+        guestLimits: effectiveGuestLimits,
+        clientId: me,
+        nowPlaying: state.nowPlaying,
+        queue: state.queue,
+        history,
+      }),
+    [canEditMetadata, effectiveGuestLimits, me, state.nowPlaying, state.queue, history],
+  );
   const currentDisplay = current ? splitDisplayTrackTitle(current.track.title, current.track.artist) : null;
 
   return (
@@ -1510,6 +1535,7 @@ export const Remote = ({
               addingKey={adding}
               addingNextKey={addingNext}
               onAdd={add}
+              getBlockReason={getGuestBlockReason}
               onPlayNext={canEditMetadata ? addPlayNext : undefined}
               onAddAlbum={addAlbum}
               onAddPlaylist={addPlaylistToQueue}
@@ -1564,6 +1590,7 @@ export const Remote = ({
                   const canAddToPlaylist = canEditMetadata;
                   const hasCardMenu = Boolean(editable || canDownloadToLibrary || canAddToPlaylist);
                   const display = splitDisplayTrackTitle(result.title, result.artist);
+                  const block = getGuestBlockReason(result);
                   return (
                     <li
                       key={key}
@@ -1587,6 +1614,11 @@ export const Remote = ({
                               cached={result.cached}
                               unavailable={result.playable === false}
                             />
+                            {cachedInLibrary && (
+                              <span className="whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                                toca na hora
+                              </span>
+                            )}
                             <GenreBadges genre={result.genre} subgenre={result.subgenre} />
                           </div>
                         </div>
@@ -1614,10 +1646,12 @@ export const Remote = ({
                         <button
                           type="button"
                           onClick={() => void add(result)}
-                          disabled={busy}
-                          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 disabled:opacity-50"
+                          disabled={busy || Boolean(block)}
+                          title={block?.title}
+                          aria-label={block ? `${display.title} indisponível: ${block.title}` : undefined}
+                          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-zinc-400"
                         >
-                          {adding === key ? '…' : '+ Fila'}
+                          {adding === key ? '…' : block ? block.buttonLabel : '+ Fila'}
                         </button>
                         {hasCardMenu && (
                           <div className="relative">
@@ -2125,6 +2159,8 @@ export const Remote = ({
           onToggleSmartShuffle={toggleSmartShuffle}
           kioskSettings={effectiveKioskSettings}
           onUpdateKioskSettings={updateKioskSettings}
+          guestLimits={effectiveGuestLimits}
+          onUpdateGuestLimits={updateGuestLimits}
           network={network}
           downloadsActive={hostDownloadsActive}
           returnFocusTo={hostPanelTriggerRef.current}

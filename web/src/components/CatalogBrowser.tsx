@@ -17,6 +17,7 @@ import {
 import { formatUserError } from '../lib/errors';
 import { formatTime, splitDisplayTrackTitle } from '../lib/format';
 import { applyKaraokeFilter } from '../lib/karaoke';
+import type { GuestLimitBlock } from '../lib/guestLimits';
 import type {
   CatalogAlbum,
   CatalogArtist,
@@ -76,6 +77,7 @@ interface Props {
   addingKey: string | null;
   addingNextKey?: string | null;
   onAdd: (result: SearchResult) => void;
+  getBlockReason?: (result: SearchResult) => GuestLimitBlock | null;
   onPlayNext?: (result: SearchResult) => void;
   onAddAlbum?: (results: SearchResult[], albumName: string) => Promise<void>;
   onAddPlaylist?: (playlist: PlaylistSummary, shuffle: boolean) => Promise<void>;
@@ -107,6 +109,7 @@ export function CatalogBrowser({
   addingKey,
   addingNextKey = null,
   onAdd,
+  getBlockReason,
   onPlayNext,
   onAddAlbum,
   onAddPlaylist,
@@ -515,6 +518,7 @@ export function CatalogBrowser({
   const renderTrackRow = (result: SearchResult, index?: number, showTrackNumber = false, removePlaylistId?: string) => {
     const key = `${result.source}:${result.sourceId}`;
     const editable = canEditMetadata ? editableFromResult(result) : null;
+    const block = getBlockReason?.(result) ?? null;
     const matchTarget = canEditMetadata && onMatchTrack ? matchTargetFromResult(result) : null;
     const playlistTrack = canEditMetadata && onAddToPlaylist ? playlistTrackFromResult(result) : null;
     const orderNum = showTrackNumber
@@ -649,10 +653,12 @@ export function CatalogBrowser({
           <button
             type="button"
             onClick={() => onAdd(result)}
-            disabled={busy}
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-200 disabled:opacity-50"
+            disabled={busy || Boolean(block)}
+            title={block?.title}
+            aria-label={block ? `${display.title} indisponível: ${block.title}` : undefined}
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-zinc-400"
           >
-            {addingKey === key ? '…' : '+ Fila'}
+            {addingKey === key ? '…' : block ? block.buttonLabel : '+ Fila'}
           </button>
         </div>
       </li>

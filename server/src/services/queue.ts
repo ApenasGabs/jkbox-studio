@@ -22,6 +22,7 @@ export class QueueError extends Error {
   constructor(
     message: string,
     readonly status = 400,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -485,6 +486,54 @@ export class QueueService extends EventEmitter<QueueEvents> {
     this.advanceIfIdle();
     this.emit('change');
     return this.ordered();
+  }
+
+  /** Counts active (`queued` or `playing`) requests owned by `requesterId`. */
+  countActiveByRequester(requesterId: string): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS n FROM queue WHERE requester_id = ? AND status IN ('queued', 'playing')")
+      .get(requesterId) as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  /** True when `trackId` is currently queued or playing (so a guest request is deduplicated / counted as a vote). */
+  isTrackQueued(trackId: string): boolean {
+    const row = this.db
+      .prepare("SELECT 1 AS found FROM queue WHERE track_id = ? AND status IN ('queued', 'playing') LIMIT 1")
+      .get(trackId) as { found: number } | undefined;
+    return Boolean(row);
+  }
+
+  /**
+   * Checks whether `trackId` is currently playing or finished playing within the last `cooldownMin` minutes.
+   */
+  isTrackInRepeatCooldown(
+    trackId: string,
+    cooldownMin: number,
+    now = Date.now(),
+  ): { blocked: boolean; reason?: 'playing' | 'played'; remainingMin?: number } {
+    const playing = this.db
+      .prepare("SELECT 1 AS found FROM queue WHERE track_id = ? AND status = 'playing' LIMIT 1")
+      .get(trackId) as { found: number } | undefined;
+    if (playing) {
+      return { blocked: true, reason: 'playing', remainingMin: cooldownMin };
+    }
+    const recent = this.db
+      .prepare(
+        "SELECT COALESCE(finished_at, started_at, added_at) AS played_at FROM queue WHERE track_id = ? AND status = 'played' ORDER BY COALESCE(finished_at, started_at, added_at) DESC LIMIT 1",
+      )
+      .get(trackId) as { played_at: number } | undefined;
+    if (!recent) return { blocked: false };
+    const elapsedMs = now - recent.played_at;
+    const windowMs = cooldownMin * 60_000;
+    if (elapsedMs < windowMs) {
+      return {
+        blocked: true,
+        reason: 'played',
+        remainingMin: Math.max(1, Math.ceil((windowMs - elapsedMs) / 60_000)),
+      };
+    }
+    return { blocked: false };
   }
 
   private view(row: QueueRow): QueueEntryView {

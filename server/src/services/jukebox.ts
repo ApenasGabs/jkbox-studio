@@ -2,6 +2,12 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import type { KioskControl } from '../lib/kioskControl.js';
 import {
+  type GuestLimitsConfig,
+  type GuestLimitsPatch,
+  mergeGuestLimits,
+  normalizeGuestLimits,
+} from '../lib/guestLimits.js';
+import {
   type KioskSettings,
   type KioskSettingsPatch,
   mergeKioskSettings,
@@ -83,6 +89,8 @@ export interface EnqueueRequest {
   syncSpotify?: boolean;
   /** Place the track at #1 of the Host sovereign block (requires Host authentication at the API boundary). */
   playNext?: boolean;
+  /** True when the caller is authenticated as Host (bypasses guest request limits). */
+  bypassGuestLimits?: boolean;
 }
 
 export interface JukeboxEvents {
@@ -93,6 +101,7 @@ export interface JukeboxEvents {
   notice: [message: string, error: boolean, targetClientId?: string];
   kiosk_control: [control: KioskControl];
   kiosk_settings: [settings: KioskSettings];
+  guest_limits: [limits: GuestLimitsConfig];
   smart_shuffle: [state: SmartShuffleState];
 }
 
@@ -287,6 +296,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   public smartShuffleErrorCooldownMs = 15_000;
   private _playbackOutput: PlaybackOutput;
   private _kioskSettings: KioskSettings;
+  private _guestLimits: GuestLimitsConfig;
   private autocategorizeInFlight: Promise<AutocategorizeSummary> | null = null;
   private autocategorizeInFlightForce = false;
   private readonly classifyingPromises = new Map<string, Promise<void>>();
@@ -336,6 +346,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       spotify.playbackReadAuthorized,
     );
     this._kioskSettings = normalizeKioskSettings(this.settings?.get<unknown>('kiosk_settings'));
+    this._guestLimits = normalizeGuestLimits(this.settings?.get<unknown>('guest_limits'));
     queue.setPlayablePredicate((track) => this.isTrackPlayable(track));
     downloads.on('ready', (track) => {
       if (this._playbackOutput.type !== 'spotify_follow') {
@@ -471,6 +482,18 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     this.settings?.set('kiosk_settings', this._kioskSettings);
     const snapshot = this.kioskSettings;
     this.emit('kiosk_settings', snapshot);
+    return snapshot;
+  }
+
+  get guestLimits(): GuestLimitsConfig {
+    return { ...this._guestLimits };
+  }
+
+  updateGuestLimits(patch: GuestLimitsPatch): GuestLimitsConfig {
+    this._guestLimits = mergeGuestLimits(this._guestLimits, patch);
+    this.settings?.set('guest_limits', this._guestLimits);
+    const snapshot = this.guestLimits;
+    this.emit('guest_limits', snapshot);
     return snapshot;
   }
 
@@ -2021,12 +2044,70 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     return best?.sourceId ?? null;
   }
 
-  enqueue({ result: input, requesterId, requesterName, syncSpotify = true, playNext = false }: EnqueueRequest) {
+  enqueue({
+    result: input,
+    requesterId,
+    requesterName,
+    syncSpotify = true,
+    playNext = false,
+    bypassGuestLimits = false,
+  }: EnqueueRequest) {
     const result = sanitizeResult(input);
     if (!result) throw new QueueError('Faixa inválida');
     if (!requesterId) throw new QueueError('clientId obrigatório');
 
-    let track: Track | null = result.trackId ? this.tracks.get(result.trackId) : null;
+    const existingTrack = result.trackId
+      ? this.tracks.get(result.trackId)
+      : this.tracks.findBySource(result.source, result.sourceId);
+
+    const isSystemRequester =
+      requesterId === 'auto-dj' ||
+      requesterId === SMART_SHUFFLE_REQUESTER_ID ||
+      requesterId === 'spotify' ||
+      requesterId === 'spotify-follow';
+
+    if (!bypassGuestLimits && !playNext && !isSystemRequester) {
+      const alreadyQueued = existingTrack ? this.queue.isTrackQueued(existingTrack.id) : false;
+      if (!alreadyQueued) {
+        const durationSec = existingTrack?.durationSec ?? result.durationSec ?? null;
+        const { maxDurationSec, maxActivePerGuest, repeatCooldownMin } = this._guestLimits;
+        if (maxDurationSec != null && durationSec != null && durationSec > maxDurationSec) {
+          const min = Math.floor(durationSec / 60);
+          const sec = Math.round(durationSec % 60);
+          const durLabel = `${min}:${String(sec).padStart(2, '0')}`;
+          const maxMin = Math.round(maxDurationSec / 60);
+          throw new QueueError(
+            `Faixa muito longa (${durLabel}). Limite para convidados: ${maxMin} min.`,
+            422,
+            'guest_limit_duration',
+          );
+        }
+        if (existingTrack && repeatCooldownMin != null) {
+          const cooldown = this.queue.isTrackInRepeatCooldown(existingTrack.id, repeatCooldownMin);
+          if (cooldown.blocked) {
+            throw new QueueError(
+              cooldown.reason === 'playing'
+                ? `Esta música está tocando agora. Aguarde ${repeatCooldownMin} min para pedir novamente.`
+                : `Esta música tocou há pouco tempo. Aguarde ${cooldown.remainingMin ?? repeatCooldownMin} min para pedir novamente.`,
+              422,
+              'guest_limit_repeat',
+            );
+          }
+        }
+        if (maxActivePerGuest != null) {
+          const activeCount = this.queue.countActiveByRequester(requesterId);
+          if (activeCount >= maxActivePerGuest) {
+            throw new QueueError(
+              `Você atingiu o limite de ${maxActivePerGuest} pedidos ativos na fila.`,
+              422,
+              'guest_limit_active',
+            );
+          }
+        }
+      }
+    }
+
+    let track: Track | null = existingTrack;
     if (!track) {
       if (result.source === 'local') throw new QueueError('Faixa local não encontrada', 404);
       track = this.tracks.upsertFromResult(result);
