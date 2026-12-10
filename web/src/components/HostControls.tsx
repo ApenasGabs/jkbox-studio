@@ -15,6 +15,8 @@ import type {
   CatalogArtist,
   CatalogCategory,
   CoverReviewRequest,
+  GuestLimitsConfig,
+  GuestLimitsPatch,
   KioskControl,
   PlaybackOutput,
   PlaylistSummary,
@@ -1028,3 +1030,133 @@ export const GestureControlPanel = ({
     </section>
   );
 };
+
+const DURATION_OPTIONS: { label: string; value: number | null }[] = [
+  { label: '5 min', value: 300 },
+  { label: '8 min', value: 480 },
+  { label: '10 min', value: 600 },
+  { label: '15 min', value: 900 },
+  { label: 'Sem limite', value: null },
+];
+
+const ACTIVE_OPTIONS: { label: string; value: number | null }[] = [
+  { label: '1', value: 1 },
+  { label: '2', value: 2 },
+  { label: '3', value: 3 },
+  { label: '5', value: 5 },
+  { label: 'Sem limite', value: null },
+];
+
+const REPEAT_OPTIONS: { label: string; value: number | null }[] = [
+  { label: '15 min', value: 15 },
+  { label: '30 min', value: 30 },
+  { label: '60 min', value: 60 },
+  { label: 'Sem limite', value: null },
+];
+
+/** Host-only configuration for guest request limits (Host remains unblocked) (#144). */
+export function GuestLimitsPanel({
+  limits,
+  onUpdate,
+}: {
+  limits: GuestLimitsConfig;
+  onUpdate: (patch: GuestLimitsPatch) => Promise<unknown>;
+}) {
+  const [busy, setBusy] = useState(false);
+
+  const applyPatch = async (patch: GuestLimitsPatch) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onUpdate(patch);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="glass flex flex-col gap-3 p-4" data-testid="guest-limits-panel">
+      <div>
+        <h3 className="font-semibold">Limites para convidados</h3>
+        <p className="text-xs text-zinc-400">
+          Evita compilações longas, excesso de pedidos por pessoa e músicas repetidas. O modo Host continua sem bloqueio.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium text-zinc-300">Duração máxima por faixa</span>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Duração máxima por faixa para convidados">
+          {DURATION_OPTIONS.map((opt) => {
+            const active = limits.maxDurationSec === opt.value;
+            return (
+              <button
+                key={String(opt.value)}
+                type="button"
+                disabled={busy}
+                aria-pressed={active}
+                onClick={() => void applyPatch({ maxDurationSec: opt.value })}
+                className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                  active
+                    ? 'border-white bg-white text-zinc-900'
+                    : 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/15'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium text-zinc-300">Máximo de pedidos ativos por convidado</span>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Máximo de pedidos ativos por convidado">
+          {ACTIVE_OPTIONS.map((opt) => {
+            const active = limits.maxActivePerGuest === opt.value;
+            return (
+              <button
+                key={String(opt.value)}
+                type="button"
+                disabled={busy}
+                aria-pressed={active}
+                onClick={() => void applyPatch({ maxActivePerGuest: opt.value })}
+                className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                  active
+                    ? 'border-white bg-white text-zinc-900'
+                    : 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/15'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium text-zinc-300">Bloquear música repetida nos últimos</span>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tempo de bloqueio para música repetida">
+          {REPEAT_OPTIONS.map((opt) => {
+            const active = limits.repeatCooldownMin === opt.value;
+            return (
+              <button
+                key={String(opt.value)}
+                type="button"
+                disabled={busy}
+                aria-pressed={active}
+                onClick={() => void applyPatch({ repeatCooldownMin: opt.value })}
+                className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                  active
+                    ? 'border-white bg-white text-zinc-900'
+                    : 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/15'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}

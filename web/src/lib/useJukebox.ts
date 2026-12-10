@@ -3,6 +3,7 @@ import {
   KIOSK_COMMANDS,
   type AppConfig,
   type AutoDjConfig,
+  type GuestLimitsConfig,
   type JukeboxState,
   type KioskCommand,
   type KioskInputEvent,
@@ -122,6 +123,7 @@ export function useJukebox() {
   const [autoDjNext, setAutoDjNext] = useState<Track | null>(null);
   const [smartShuffle, setSmartShuffle] = useState<SmartShuffleState | null>(null);
   const [kioskSettings, setKioskSettings] = useState<KioskSettings | null>(null);
+  const [guestLimits, setGuestLimits] = useState<GuestLimitsConfig | null>(null);
   const [position, setPosition] = useState({ positionSec: 0, paused: false });
   const [downloads, setDownloads] = useState<Record<string, DownloadInfo>>({});
   /** Bumped whenever the server's download queue order/priorities change (refetch GET /api/downloads). */
@@ -194,6 +196,7 @@ export function useJukebox() {
           if ('autoDjNext' in msg) setAutoDjNext(msg.autoDjNext ?? null);
           if (msg.smartShuffle) setSmartShuffle(msg.smartShuffle);
           if (msg.kioskSettings) setKioskSettings(msg.kioskSettings);
+          if (msg.guestLimits) setGuestLimits(msg.guestLimits);
           setPosition({ positionSec: msg.state.nowPlaying?.positionSec ?? 0, paused: msg.state.nowPlaying?.paused ?? false });
         } else if (msg.type === 'spotify_follow') {
           setSpotifyFollow(msg.spotifyFollow);
@@ -210,6 +213,10 @@ export function useJukebox() {
         } else if (msg.type === 'kiosk_settings') {
           if (msg.kioskSettings && typeof msg.kioskSettings === 'object') {
             setKioskSettings(msg.kioskSettings);
+          }
+        } else if (msg.type === 'guest_limits') {
+          if (msg.guestLimits && typeof msg.guestLimits === 'object') {
+            setGuestLimits(msg.guestLimits);
           }
         } else if (msg.type === 'progress') {
           setPosition({ positionSec: msg.positionSec, paused: msg.paused });
@@ -301,6 +308,8 @@ export function useJukebox() {
     setSmartShuffle,
     kioskSettings,
     setKioskSettings,
+    guestLimits,
+    setGuestLimits,
     position,
     downloads,
     downloadQueue,

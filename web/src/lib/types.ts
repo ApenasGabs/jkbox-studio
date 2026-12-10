@@ -328,6 +328,18 @@ export interface KioskGestureSettings {
   longRange?: boolean;
 }
 
+export interface GuestLimitsConfig {
+  maxDurationSec: number | null;
+  maxActivePerGuest: number | null;
+  repeatCooldownMin: number | null;
+}
+
+export interface GuestLimitsPatch {
+  maxDurationSec?: number | null;
+  maxActivePerGuest?: number | null;
+  repeatCooldownMin?: number | null;
+}
+
 export interface KioskSettings {
   defaultStageView: DefaultStageView;
   videoLyricsOverlay: boolean;
@@ -363,6 +375,7 @@ export interface AppConfig {
   playbackOutput: PlaybackOutput;
   spotifyFollow?: SpotifyFollowState;
   kioskSettings?: KioskSettings;
+  guestLimits?: GuestLimitsConfig;
   spotify: SpotifyStatus;
   mdns?: MdnsStatus | null;
 }
@@ -441,11 +454,13 @@ export type ServerMessage =
       autoDjNext?: Track | null;
       smartShuffle?: SmartShuffleState;
       kioskSettings?: KioskSettings;
+      guestLimits?: GuestLimitsConfig;
     }
   | { type: 'spotify_follow'; spotifyFollow: SpotifyFollowState }
   | { type: 'spotify_follow_progress'; positionSec: number; paused: boolean }
   | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
   | { type: 'kiosk_settings'; kioskSettings: KioskSettings }
+  | { type: 'guest_limits'; guestLimits: GuestLimitsConfig }
   | { type: 'progress'; positionSec: number; paused: boolean }
   | { type: 'download'; trackId: string; status: TrackStatus; progress: number; error: string | null }
   | { type: 'download_queue'; activeCount: number }

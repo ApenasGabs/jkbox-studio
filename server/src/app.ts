@@ -3,6 +3,7 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { Config } from './config.js';
 import { parseKioskControl } from './lib/kioskControl.js';
+import { parseGuestLimitsPatch } from './lib/guestLimits.js';
 import { parseKioskSettingsPatch } from './lib/kioskSettings.js';
 import { parseMetadataPatch } from './lib/metadata.js';
 import { resolveEffectivePublicUrl } from './lib/networkUrl.js';
@@ -131,6 +132,7 @@ export const createApp = ({
       playbackOutput: jukebox.playbackOutput,
       spotifyFollow: jukebox.spotifyFollowState,
       kioskSettings: jukebox.kioskSettings,
+      guestLimits: jukebox.guestLimits,
       spotify: spotify.status(),
       mdns: mdns?.status() ?? null,
     });
@@ -302,6 +304,13 @@ export const createApp = ({
     res.json({ kioskSettings });
   });
 
+  api.patch('/guest-limits', requireHost, (req, res) => {
+    const parsed = parseGuestLimitsPatch(req.body);
+    if (!parsed.ok) return void res.status(400).json({ error: parsed.error });
+    const guestLimits = jukebox.updateGuestLimits(parsed.patch);
+    res.json({ guestLimits });
+  });
+
   api.patch('/host/settings', requireHost, (req, res) => {
     const { autoDjEnabled } = req.body ?? {};
     if (typeof autoDjEnabled !== 'boolean') {
@@ -411,6 +420,7 @@ export const createApp = ({
       spotifyFollow: jukebox.spotifyFollowState,
       autoDj: jukebox.autoDjConfig,
       autoDjNext: jukebox.autoDjNextTrack,
+      guestLimits: jukebox.guestLimits,
     });
   });
 
@@ -846,6 +856,7 @@ export const createApp = ({
         requesterId: str(clientId),
         requesterName: str(name),
         playNext: playNext === true,
+        bypassGuestLimits: isHost(req),
       });
       res.status(outcome.duplicate ? 200 : 201).json(outcome);
     } catch (err) {
@@ -1175,8 +1186,10 @@ export const createApp = ({
     if (err instanceof SpotifyError) {
       return void res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     }
+    if (err instanceof QueueError) {
+      return void res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    }
     if (
-      err instanceof QueueError ||
       err instanceof LyricsError ||
       err instanceof PlaylistError ||
       err instanceof DiscoveryError ||

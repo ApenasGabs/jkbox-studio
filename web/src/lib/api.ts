@@ -36,6 +36,8 @@ import type {
   TrackLyrics,
   TrackMetadataPatch,
   HostPinStatus,
+  GuestLimitsConfig,
+  GuestLimitsPatch,
   KioskControl,
   KioskSettings,
   KioskSettingsPatch,
@@ -258,6 +260,11 @@ export const api = {
   kioskControl: (control: KioskControl) => post<{ ok: boolean; control: KioskControl }>('/api/kiosk/control', control),
   updateKioskSettings: (patch: KioskSettingsPatch) =>
     request<{ kioskSettings: KioskSettings }>('/api/kiosk/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  updateGuestLimits: (patch: GuestLimitsPatch) =>
+    request<{ guestLimits: GuestLimitsConfig }>('/api/guest-limits', {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),

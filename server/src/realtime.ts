@@ -2,6 +2,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { KioskControl } from './lib/kioskControl.js';
+import type { GuestLimitsConfig } from './lib/guestLimits.js';
 import type { KioskSettings } from './lib/kioskSettings.js';
 import { type EffectivePublicUrlResult, resolveEffectivePublicUrl } from './lib/networkUrl.js';
 import type { HostAuth } from './services/hostAuth.js';
@@ -61,11 +62,13 @@ export type ServerMessage =
       autoDjNext: Track | null;
       smartShuffle: SmartShuffleState;
       kioskSettings: KioskSettings;
+      guestLimits: GuestLimitsConfig;
     }
   | { type: 'spotify_follow'; spotifyFollow: SpotifyFollowState }
   | { type: 'spotify_follow_progress'; positionSec: number; paused: boolean }
   | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
   | { type: 'kiosk_settings'; kioskSettings: KioskSettings }
+  | { type: 'guest_limits'; guestLimits: GuestLimitsConfig }
   | { type: 'progress'; positionSec: number; paused: boolean }
   | { type: 'download'; trackId: string; status: string; progress: number; error: string | null }
   | { type: 'download_queue'; activeCount: number }
@@ -199,6 +202,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         autoDjNext: jukebox.autoDjNextTrack,
         smartShuffle: jukebox.smartShuffleState,
         kioskSettings: jukebox.kioskSettings,
+        guestLimits: jukebox.guestLimits,
       });
     });
   };
@@ -218,6 +222,8 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
   jukebox.on('kiosk_control', onKioskControl);
   const onKioskSettings = (kioskSettings: KioskSettings) => broadcast({ type: 'kiosk_settings', kioskSettings });
   jukebox.on('kiosk_settings', onKioskSettings);
+  const onGuestLimits = (guestLimits: GuestLimitsConfig) => broadcast({ type: 'guest_limits', guestLimits });
+  jukebox.on('guest_limits', onGuestLimits);
   const onSmartShuffle = (smartShuffle: SmartShuffleState) =>
     broadcast({ type: 'smart_shuffle', smartShuffle });
   jukebox.on('smart_shuffle', onSmartShuffle);
@@ -295,6 +301,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         autoDjNext: jukebox.autoDjNextTrack,
         smartShuffle: jukebox.smartShuffleState,
         kioskSettings: jukebox.kioskSettings,
+        guestLimits: jukebox.guestLimits,
       } satisfies ServerMessage),
     );
     socket.send(
@@ -494,6 +501,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
     jukebox.mediaHealth?.off('login_state', onYoutubeLoginState);
     jukebox.off('kiosk_control', onKioskControl);
     jukebox.off('kiosk_settings', onKioskSettings);
+    jukebox.off('guest_limits', onGuestLimits);
     jukebox.off('smart_shuffle', onSmartShuffle);
     jukebox.off('follow', onSpotifyFollow);
     jukebox.off('follow_progress', onSpotifyFollowProgress);
