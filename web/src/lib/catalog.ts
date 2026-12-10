@@ -4,6 +4,7 @@ import type {
   CatalogCategory,
   DiscoveryMode,
   DiscoveryTarget,
+  DownloadTrackOutcome,
   SearchResult,
   Track,
   TrackMetadataPatch,
@@ -319,6 +320,39 @@ export function playlistTrackFromResult(result: SearchResult): PlaylistPickerTra
     title: result.title,
     artist: result.artist,
     thumbnail: result.thumbnail ?? null,
+  };
+}
+
+/** True when a search result is already present locally in the library. */
+export function isResultCached(result: SearchResult): boolean {
+  return result.cached === true || result.source === 'local';
+}
+
+/** Merges a materialized library track back into an in-memory SearchResult card. */
+export function mergeMaterializedResult(result: SearchResult, outcome: DownloadTrackOutcome): SearchResult {
+  return {
+    ...result,
+    trackId: outcome.track.id,
+    cached: outcome.cached || result.cached,
+  };
+}
+
+/**
+ * Ensures a search result exists as a local Track (materializing via `downloadToLibrary` if needed)
+ * and returns a `PlaylistPickerTrack` without enqueuing it for playback.
+ */
+export async function resolvePlaylistTrackForResult(
+  result: SearchResult,
+  downloadToLibrary: (input: { result: SearchResult }) => Promise<DownloadTrackOutcome>,
+): Promise<{ pickerTrack: PlaylistPickerTrack; outcome: DownloadTrackOutcome | null }> {
+  const existing = playlistTrackFromResult(result);
+  if (existing && result.cached !== false) {
+    return { pickerTrack: existing, outcome: null };
+  }
+  const outcome = await downloadToLibrary({ result });
+  return {
+    pickerTrack: playlistTrackFromTrack(outcome.track),
+    outcome,
   };
 }
 

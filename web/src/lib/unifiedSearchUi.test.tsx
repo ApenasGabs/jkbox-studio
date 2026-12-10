@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SourceBadge } from '../components/SourceBadge';
 import { Remote } from '../pages/Remote';
-import type { SearchResult } from './types';
+import { isResultCached, mergeMaterializedResult, resolvePlaylistTrackForResult } from './catalog';
+import type { AppConfig, DownloadTrackOutcome, SearchResult, Track } from './types';
 
 describe('unified search UI (#95)', () => {
   it('SourceBadge renders multiple available source pills in canonical order without duplicating Acervo/no disco', () => {
@@ -64,5 +65,142 @@ describe('unified search UI (#95)', () => {
     expect(html).toContain('aria-checked="false"');
     // Active source chip uses white pill (bg-white text-zinc-900) instead of competing with solid bg-accent Buscar CTA
     expect(html).toContain('border-white bg-white font-semibold text-zinc-900');
+  });
+});
+
+const HOST_CONFIG: AppConfig = {
+  hostPinRequired: true,
+  publicUrl: 'http://localhost:3000',
+  audioFormat: 'mp3',
+  videoMode: 'cache',
+  autoDjEnabled: false,
+  playbackOutput: { type: 'local' },
+  spotify: {
+    configured: false,
+    connected: false,
+    playbackAuthorized: false,
+    playlistId: null,
+    playlistUrl: null,
+    redirectUri: null,
+  },
+};
+
+describe('search quick library & playlist actions (#141)', () => {
+  const uncachedCard: SearchResult = {
+    source: 'youtube',
+    sourceId: 'ytOffEvid11',
+    title: 'Evidências',
+    artist: 'Chitãozinho & Xororó',
+    durationSec: 279,
+    spotifyUri: 'spotify:track:spEvid1',
+    availableSources: ['spotify', 'youtube'],
+    cached: false,
+    playable: true,
+  };
+
+  it('shows the ... menu with "Baixar para o acervo" and "+ Playlist" for uncached results in host mode without polluting the card', () => {
+    const closedHtml = renderToStaticMarkup(
+      <Remote
+        initialView="search"
+        initialResults={[uncachedCard]}
+        initialConfig={HOST_CONFIG}
+        initialHostVerified
+        clientId="host-1"
+      />,
+    );
+    expect(closedHtml).toContain('Mais ações para Evidências');
+    expect(closedHtml).toContain('A seguir');
+    expect(closedHtml).toContain('+ Fila');
+    expect(closedHtml).not.toContain('role="menu"');
+
+    const openHtml = renderToStaticMarkup(
+      <Remote
+        initialView="search"
+        initialResults={[uncachedCard]}
+        initialConfig={HOST_CONFIG}
+        initialHostVerified
+        initialOpenCardMenuKey="search:youtube:ytOffEvid11"
+        clientId="host-1"
+      />,
+    );
+    expect(openHtml).toContain('role="menu"');
+    expect(openHtml).toContain('Baixar para o acervo');
+    expect(openHtml).toContain('+ Playlist');
+    expect(openHtml).not.toContain('Editar metadados');
+  });
+
+  it('hides "Baixar para o acervo" and keeps "+ Playlist" and "Editar metadados" when the search result is already cached', () => {
+    const cachedCard: SearchResult = {
+      ...uncachedCard,
+      trackId: 'track-cached-1',
+      cached: true,
+    };
+    const html = renderToStaticMarkup(
+      <Remote
+        initialView="search"
+        initialResults={[cachedCard]}
+        initialConfig={HOST_CONFIG}
+        initialHostVerified
+        initialOpenCardMenuKey="search:youtube:ytOffEvid11"
+        clientId="host-1"
+      />,
+    );
+    expect(html).not.toContain('Baixar para o acervo');
+    expect(html).toContain('Editar metadados');
+    expect(html).toContain('+ Playlist');
+  });
+
+  it('does not expose host-only library/playlist actions to guests', () => {
+    const html = renderToStaticMarkup(
+      <Remote
+        initialView="search"
+        initialResults={[uncachedCard]}
+        initialConfig={HOST_CONFIG}
+        initialHostVerified={false}
+        clientId="guest-1"
+      />,
+    );
+    expect(html).not.toContain('Mais ações para Evidências');
+    expect(html).not.toContain('Baixar para o acervo');
+    expect(html).not.toContain('+ Playlist');
+  });
+
+  it('materializes an uncached search result before opening AddToPlaylistModal without calling enqueue', async () => {
+    const track: Track = {
+      id: 'track-new-1',
+      source: 'youtube',
+      sourceId: 'ytOffEvid11',
+      title: 'Evidências',
+      artist: 'Chitãozinho & Xororó',
+      album: null,
+      durationSec: 279,
+      thumbnail: 'https://img.example/evid.jpg',
+      status: 'downloading',
+      progress: 0,
+      error: null,
+    };
+    const downloadToLibrary = vi.fn(async (): Promise<DownloadTrackOutcome> => ({ track, cached: false }));
+
+    const resolved = await resolvePlaylistTrackForResult(uncachedCard, downloadToLibrary);
+    expect(downloadToLibrary).toHaveBeenCalledTimes(1);
+    expect(downloadToLibrary).toHaveBeenCalledWith({ result: uncachedCard });
+    expect(resolved.pickerTrack).toEqual({
+      id: 'track-new-1',
+      title: 'Evidências',
+      artist: 'Chitãozinho & Xororó',
+      thumbnail: 'https://img.example/evid.jpg',
+    });
+
+    const updated = mergeMaterializedResult(uncachedCard, resolved.outcome!);
+    expect(updated.trackId).toBe('track-new-1');
+    expect(updated.cached).toBe(false);
+    expect(isResultCached(updated)).toBe(false);
+
+    const readyTrack: SearchResult = { ...updated, cached: true };
+    const cachedResolved = await resolvePlaylistTrackForResult(readyTrack, downloadToLibrary);
+    expect(downloadToLibrary).toHaveBeenCalledTimes(1);
+    expect(cachedResolved.outcome).toBeNull();
+    expect(cachedResolved.pickerTrack.id).toBe('track-new-1');
+    expect(isResultCached({ ...uncachedCard, source: 'local' })).toBe(true);
   });
 });

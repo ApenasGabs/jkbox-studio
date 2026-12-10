@@ -52,10 +52,12 @@ import {
   type EditableTrack,
   editableFromResult,
   editableFromTrack,
+  isResultCached,
   mergeCategorySuggestions,
+  mergeMaterializedResult,
   type PlaylistPickerTrack,
-  playlistTrackFromResult,
   playlistTrackFromTrack,
+  resolvePlaylistTrackForResult,
 } from '../lib/catalog';
 import { formatSearchSourceError, formatSourceDisplayName, formatUserError } from '../lib/errors';
 import { formatTime, splitDisplayTrackTitle } from '../lib/format';
@@ -147,6 +149,7 @@ export interface RemoteProps {
   initialConfig?: AppConfig | null;
   initialHostVerified?: boolean;
   initialHostPanelOpen?: boolean;
+  initialOpenCardMenuKey?: string | null;
   initialResults?: SearchResult[];
   initialSearchedQuery?: string | null;
   initialHistory?: QueueEntry[];
@@ -170,6 +173,7 @@ export const Remote = ({
   initialConfig = null,
   initialHostVerified = false,
   initialHostPanelOpen = false,
+  initialOpenCardMenuKey = null,
   initialResults = [],
   initialSearchedQuery = null,
   initialHistory = [],
@@ -213,6 +217,8 @@ export const Remote = ({
   const [loading, setLoading] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [addingNext, setAddingNext] = useState<string | null>(null);
+  const [downloadingToLibraryKey, setDownloadingToLibraryKey] = useState<string | null>(null);
+  const [addingToPlaylistKey, setAddingToPlaylistKey] = useState<string | null>(null);
   /** Result the active output can't play, waiting for the guest/Host to decide (#94). */
   const [unavailableConfirm, setUnavailableConfirm] = useState<{ result: SearchResult; playNext: boolean } | null>(null);
   const [history, setHistory] = useState<QueueEntry[]>(initialHistory);
@@ -235,7 +241,7 @@ export const Remote = ({
   const [hostPinOpen, setHostPinOpen] = useState(false);
   const [hostPanelOpen, setHostPanelOpen] = useState(initialHostPanelOpen);
   const [youtubeLoginModalOpen, setYoutubeLoginModalOpen] = useState(false);
-  const [openCardMenuKey, setOpenCardMenuKey] = useState<string | null>(null);
+  const [openCardMenuKey, setOpenCardMenuKey] = useState<string | null>(initialOpenCardMenuKey);
   const [pendingYoutubeLogin, setPendingYoutubeLogin] = useState(() =>
     embedded ? false : takeYoutubeLoginParamFromUrl(locationHref),
   );
@@ -658,6 +664,56 @@ export const Remote = ({
       }
     } finally {
       setAddingNext(null);
+    }
+  };
+
+  const downloadSearchResultToLibrary = async (result: SearchResult) => {
+    const key = `${result.source}:${result.sourceId}`;
+    setDownloadingToLibraryKey(key);
+    try {
+      const outcome = await api.downloadTrackToLibrary({ result });
+      setResults((prev) =>
+        prev.map((r) =>
+          r.source === result.source && r.sourceId === result.sourceId
+            ? mergeMaterializedResult(r, outcome)
+            : r,
+        ),
+      );
+      setCatalogReloadKey((k) => k + 1);
+      setOpenCardMenuKey(null);
+      toast.show(
+        outcome.cached
+          ? 'Já está no acervo, pronta para tocar ⚡'
+          : 'Baixando para o acervo em segundo plano…',
+      );
+    } catch (err) {
+      toast.show(formatUserError(err, 'Não foi possível baixar a faixa para o acervo.'), true);
+    } finally {
+      setDownloadingToLibraryKey(null);
+    }
+  };
+
+  const openPlaylistPickerForSearchResult = async (result: SearchResult) => {
+    const key = `${result.source}:${result.sourceId}`;
+    setAddingToPlaylistKey(key);
+    try {
+      const { pickerTrack, outcome } = await resolvePlaylistTrackForResult(result, api.downloadTrackToLibrary);
+      if (outcome) {
+        setResults((prev) =>
+          prev.map((r) =>
+            r.source === result.source && r.sourceId === result.sourceId
+              ? mergeMaterializedResult(r, outcome)
+              : r,
+          ),
+        );
+        setCatalogReloadKey((k) => k + 1);
+      }
+      setOpenCardMenuKey(null);
+      setPlaylistPickerTrack(pickerTrack);
+    } catch (err) {
+      toast.show(formatUserError(err, 'Não foi possível preparar a faixa para a playlist.'), true);
+    } finally {
+      setAddingToPlaylistKey(null);
     }
   };
 
@@ -1384,8 +1440,12 @@ export const Remote = ({
                 {results.map((result) => {
                   const key = `${result.source}:${result.sourceId}`;
                   const busy = adding === key || addingNext === key;
+                  const libraryBusy = downloadingToLibraryKey === key || addingToPlaylistKey === key;
+                  const cachedInLibrary = isResultCached(result);
                   const editable = canEditMetadata ? editableFromResult(result) : null;
-                  const playlistTrack = canEditMetadata && result.cached !== false ? playlistTrackFromResult(result) : null;
+                  const canDownloadToLibrary = canEditMetadata && !cachedInLibrary;
+                  const canAddToPlaylist = canEditMetadata;
+                  const hasCardMenu = Boolean(editable || canDownloadToLibrary || canAddToPlaylist);
                   const display = splitDisplayTrackTitle(result.title, result.artist);
                   return (
                     <li
@@ -1442,7 +1502,7 @@ export const Remote = ({
                         >
                           {adding === key ? '…' : '+ Fila'}
                         </button>
-                        {(editable || playlistTrack) && (
+                        {hasCardMenu && (
                           <div className="relative">
                             <button
                               type="button"
@@ -1462,6 +1522,18 @@ export const Remote = ({
                                 aria-label={`Ações de ${display.title}`}
                                 className="absolute right-0 top-12 z-30 flex min-w-48 flex-col gap-1 rounded-xl border border-white/15 bg-zinc-900/95 p-1.5 shadow-xl backdrop-blur"
                               >
+                                {canDownloadToLibrary && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={busy || libraryBusy}
+                                    onClick={() => void downloadSearchResultToLibrary(result)}
+                                    className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10 disabled:opacity-50"
+                                  >
+                                    <DownloadIcon className="h-4 w-4 text-zinc-300" />
+                                    <span>{downloadingToLibraryKey === key ? 'Baixando…' : 'Baixar para o acervo'}</span>
+                                  </button>
+                                )}
                                 {editable && (
                                   <button
                                     type="button"
@@ -1476,17 +1548,16 @@ export const Remote = ({
                                     <span>Editar metadados</span>
                                   </button>
                                 )}
-                                {playlistTrack && (
+                                {canAddToPlaylist && (
                                   <button
                                     type="button"
                                     role="menuitem"
-                                    onClick={() => {
-                                      setOpenCardMenuKey(null);
-                                      setPlaylistPickerTrack(playlistTrack);
-                                    }}
-                                    className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
+                                    disabled={busy || libraryBusy}
+                                    aria-label={`Adicionar ${display.title} à playlist`}
+                                    onClick={() => void openPlaylistPickerForSearchResult(result)}
+                                    className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10 disabled:opacity-50"
                                   >
-                                    <span>Adicionar à playlist</span>
+                                    <span>{addingToPlaylistKey === key ? 'Preparando…' : '+ Playlist'}</span>
                                   </button>
                                 )}
                               </div>
