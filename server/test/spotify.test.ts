@@ -8,7 +8,7 @@ import { createApp } from '../src/app.js';
 import { createJukebox } from '../src/container.js';
 import { attachRealtime } from '../src/realtime.js';
 import { pickYoutubeVideoCandidate } from '../src/lib/youtubeMatch.js';
-import { spotifyTrackToResult } from '../src/services/spotify.js';
+import { SpotifyError, spotifyTrackToResult } from '../src/services/spotify.js';
 import { FakeMedia, setup, ytResult } from './helpers.js';
 
 const SPOTIFY_ENV = { SPOTIFY_CLIENT_ID: 'cid', SPOTIFY_CLIENT_SECRET: 'secret', PUBLIC_URL: 'http://192.168.0.10:3000' };
@@ -1183,6 +1183,103 @@ describe('Spotify integration', () => {
     await request(app).post('/api/spotify/player/volume').send({ volume: 55 }).expect(200, { ok: true, volume: 55 });
 
     expect(notices.filter((n) => n.error)).toEqual([]);
+    await jukebox.downloads.idle();
+    jukebox.stop();
+  });
+
+  it('activates global circuit-breaker on HTTP 429 respecting Retry-After and blocks calls until cooldown expires (#151)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-10T23:00:00Z'));
+      let apiCalls = 0;
+      let shouldRateLimit = true;
+      const baseFake = fakeSpotify();
+      const fetchFn: typeof fetch = async (input, init) => {
+        const url = String(input);
+        if (url.startsWith('https://api.spotify.com/v1/')) {
+          apiCalls += 1;
+          if (shouldRateLimit) {
+            return new Response(JSON.stringify({ error: { message: 'Too many requests' } }), {
+              status: 429,
+              headers: { 'Retry-After': '45', 'Content-Type': 'application/json' },
+            });
+          }
+        }
+        return baseFake.fetchFn(input, init);
+      };
+
+      const { jukebox } = setup(SPOTIFY_ENV, fetchFn);
+      await expect(jukebox.spotify.search('daft punk')).rejects.toMatchObject({
+        status: 429,
+        code: 'RATE_LIMITED',
+      });
+      expect(apiCalls).toBe(1);
+      expect(jukebox.spotify.isRateLimited).toBe(true);
+      expect(jukebox.spotify.rateLimitRemainingSec).toBe(45);
+      expect(jukebox.spotify.status()).toMatchObject({
+        rateLimitRemainingSec: 45,
+      });
+
+      // Subsequent calls during cooldown must NOT hit the network
+      await expect(jukebox.spotify.search('daft punk 2')).rejects.toBeInstanceOf(SpotifyError);
+      await expect(jukebox.spotify.getTrack('t1')).rejects.toThrow(/429/);
+      expect(apiCalls).toBe(1);
+
+      // Advance 44s: still in cooldown
+      vi.advanceTimersByTime(44_000);
+      expect(jukebox.spotify.isRateLimited).toBe(true);
+      await expect(jukebox.spotify.search('daft punk 3')).rejects.toMatchObject({ status: 429 });
+      expect(apiCalls).toBe(1);
+
+      // Advance 2s more (46s total): cooldown expired, calls resume
+      shouldRateLimit = false;
+      vi.advanceTimersByTime(2_000);
+      expect(jukebox.spotify.isRateLimited).toBe(false);
+      expect(jukebox.spotify.rateLimitRemainingSec).toBe(0);
+      const results = await jukebox.spotify.search('one more time');
+      expect(results.length).toBeGreaterThan(0);
+      expect(apiCalls).toBe(2);
+      jukebox.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves spotifyUri in updateTrackLinks when getTrack fails with 429 and prioritizes urgent download for nowPlaying (#151)', async () => {
+    const baseFake = fakeSpotify();
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/v1/tracks/4cOdK2wGLETKBW3PvgPWqT')) {
+        return new Response(JSON.stringify({ error: { message: 'Too many requests' } }), {
+          status: 429,
+          headers: { 'Retry-After': '30', 'Content-Type': 'application/json' },
+        });
+      }
+      return baseFake.fetchFn(input, init);
+    };
+
+    const { jukebox } = setup(SPOTIFY_ENV, fetchFn);
+    const ensureSpy = vi.spyOn(jukebox.downloads, 'ensure');
+
+    // Enqueue a YouTube track so it becomes nowPlaying
+    const yt = ytResult('ytClipOld11', 'Track One', 'Artist One');
+    const enqueued = jukebox.enqueue({ result: yt, requesterId: 'host', requesterName: 'Host' });
+    await jukebox.downloads.idle();
+    expect(jukebox.queue.state().nowPlaying?.item.trackId).toBe(enqueued.item.track.id);
+
+    // Update both spotifyUri (with updateSpotifyMetadata=true hitting 429) and youtubeId on nowPlaying
+    const { track: updated } = await jukebox.updateTrackLinks(enqueued.item.track.id, {
+      spotifyUri: 'spotify:track:4cOdK2wGLETKBW3PvgPWqT',
+      updateSpotifyMetadata: true,
+      youtubeId: 'ytClipNew22',
+    });
+
+    // spotifyUri is preserved despite 429 on getTrack, and youtubeId is updated
+    expect(updated.spotifyUri).toBe('spotify:track:4cOdK2wGLETKBW3PvgPWqT');
+    expect(updated.youtubeId).toBe('ytClipNew22');
+    expect(jukebox.spotify.isRateLimited).toBe(true);
+    expect(ensureSpy).toHaveBeenCalledWith(enqueued.item.track.id, 'urgent', { forceVideo: true });
+
     await jukebox.downloads.idle();
     jukebox.stop();
   });

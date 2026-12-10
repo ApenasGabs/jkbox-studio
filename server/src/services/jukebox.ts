@@ -121,7 +121,7 @@ function parsePlaylistPriority(raw: unknown, fallback: PlaylistDownloadPriority)
   throw new PlaylistError('priority deve ser "high", "normal" ou "low"', 400);
 }
 const DEFAULT_PLAYLIST_IMPORT_MAX_TRACKS = 500;
-const DEFAULT_SPOTIFY_POLL_MS = 2500;
+const DEFAULT_SPOTIFY_POLL_MS = 5000;
 const DEFAULT_SPOTIFY_FOLLOW_IDLE_POLL_MS = 10_000;
 const SPOTIFY_FOLLOW_QUEUE_REFRESH_MS = 25_000;
 const SPOTIFY_FOLLOW_LOOKAHEAD_COUNT = 3;
@@ -1061,6 +1061,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       this.stopSpotifyPolling();
       return;
     }
+    if (this.spotify.isRateLimited) return;
 
     const current = this.queue.state().nowPlaying;
     if (current && (current.item.id !== this.activeSpotifyQueueId || !this.activeSpotifyTrackUri)) {
@@ -1175,6 +1176,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   }
 
   private async refreshSpotifyFollowQueue(gen: number, currentUri: string): Promise<boolean> {
+    if (this.spotify.isRateLimited) return false;
     this.followLastQueueFetchAtMs = Date.now();
     try {
       const queueState = await this.spotify.getPlaybackQueue();
@@ -1224,6 +1226,10 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     this.followPollInFlight = true;
     let nextDelayMs = this.followIdlePollMs;
     try {
+      if (this.spotify.isRateLimited) {
+        nextDelayMs = Math.max(this.followIdlePollMs, this.spotify.rateLimitRemainingSec * 1000);
+        return;
+      }
       const playback = await this.spotify.getPlaybackState();
       if (gen !== this.outputGen || this._playbackOutput.type !== 'spotify_follow') {
         return;
@@ -2211,36 +2217,41 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
       if (patch.updateSpotifyMetadata && nextSpotifyUri && this.spotify.configured) {
         const spotifyId = nextSpotifyUri.slice('spotify:track:'.length);
-        const spTrack = await this.spotify.getTrack(spotifyId);
-        const metaPatch: Partial<
-          Pick<Track, 'title' | 'artist' | 'album' | 'durationSec' | 'thumbnail' | 'thumbnailSource'>
-        > = {};
-        if (spTrack.title?.trim()) metaPatch.title = spTrack.title.trim();
-        if (spTrack.artist?.trim()) metaPatch.artist = spTrack.artist.trim();
-        if (spTrack.album !== undefined) metaPatch.album = spTrack.album;
-        if (spTrack.durationSec !== undefined && spTrack.durationSec !== null) {
-          metaPatch.durationSec = spTrack.durationSec;
-        }
-        if (spTrack.thumbnail) {
-          let cachedLocalUrl: string | null = null;
-          if (this.coverCache) {
-            cachedLocalUrl = await this.coverCache.ensureDownloaded(spTrack.thumbnail, {
-              dedupeKey: coverKey(spTrack.thumbnail),
-            });
+        try {
+          const spTrack = await this.spotify.getTrack(spotifyId);
+          const metaPatch: Partial<
+            Pick<Track, 'title' | 'artist' | 'album' | 'durationSec' | 'thumbnail' | 'thumbnailSource'>
+          > = {};
+          if (spTrack.title?.trim()) metaPatch.title = spTrack.title.trim();
+          if (spTrack.artist?.trim()) metaPatch.artist = spTrack.artist.trim();
+          if (spTrack.album !== undefined) metaPatch.album = spTrack.album;
+          if (spTrack.durationSec !== undefined && spTrack.durationSec !== null) {
+            metaPatch.durationSec = spTrack.durationSec;
           }
-          metaPatch.thumbnail = cachedLocalUrl ?? spTrack.thumbnail;
-          if (/^https?:\/\//i.test(spTrack.thumbnail)) {
-            metaPatch.thumbnailSource = spTrack.thumbnail;
+          if (spTrack.thumbnail) {
+            let cachedLocalUrl: string | null = null;
+            if (this.coverCache) {
+              cachedLocalUrl = await this.coverCache.ensureDownloaded(spTrack.thumbnail, {
+                dedupeKey: coverKey(spTrack.thumbnail),
+              });
+            }
+            metaPatch.thumbnail = cachedLocalUrl ?? spTrack.thumbnail;
+            if (/^https?:\/\//i.test(spTrack.thumbnail)) {
+              metaPatch.thumbnailSource = spTrack.thumbnail;
+            }
           }
-        }
-        if (Object.keys(metaPatch).length > 0) {
-          this.tracks.update(track.id, metaPatch);
+          if (Object.keys(metaPatch).length > 0) {
+            this.tracks.update(track.id, metaPatch);
+          }
+        } catch (err) {
+          this.log(`[spotify] falha ao buscar metadados da faixa ${spotifyId} (vínculo preservado): ${errorMessage(err)}`);
         }
       }
     }
 
     if (youtubeChanged && nextYoutubeId) {
-      this.downloads.ensure(track.id, 'high', { forceVideo: true });
+      const isNowPlaying = this.queue.state().nowPlaying?.item.trackId === track.id;
+      this.downloads.ensure(track.id, isNowPlaying ? 'urgent' : 'high', { forceVideo: true });
     }
 
     this.queue.emit('change');
@@ -3033,7 +3044,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     updated: number;
     cleared: number;
   }> {
-    if (!this.spotify.configured) {
+    if (!this.spotify.configured || this.spotify.isRateLimited) {
       return Promise.resolve({ checked: 0, valid: 0, updated: 0, cleared: 0 });
     }
     if (this.spotifyBackfillInFlight) {
@@ -3084,6 +3095,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       let cleared = 0;
 
       for (const track of toInspect) {
+        if (this.spotify.isRateLimited) break;
         const currentUri = track.spotifyUri!;
         const spId = trackIdByUri.get(currentUri);
         let remoteTrack = spId ? remoteById.get(spId) ?? null : null;
@@ -3165,7 +3177,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   startSpotifyImport(intervalSec: number): void {
     if (intervalSec <= 0 || !this.spotify.configured) return;
     this.importTimer = setInterval(() => {
-      if (!this.spotify.connected || !this.spotify.playlistId) return;
+      if (!this.spotify.connected || !this.spotify.playlistId || this.spotify.isRateLimited) return;
       this.importFromSpotify()
         .then((n) => n > 0 && this.log(`[spotify] ${n} faixa(s) importada(s) da playlist compartilhada`))
         .catch((err) => this.log(`[spotify] falha ao importar playlist: ${errorMessage(err)}`));

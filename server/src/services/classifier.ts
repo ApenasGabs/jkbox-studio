@@ -1248,7 +1248,7 @@ export class ClassifierService {
     title: string,
     artistCandidates: readonly string[],
   ): Promise<{ genres: string[]; year: number | null; matchedArtist?: string } | null> {
-    if (!this.spotify?.configured) return null;
+    if (!this.spotify?.configured || this.spotify.isRateLimited) return null;
     let discoveredYear: number | null = null;
     try {
       if (source === 'spotify' && sourceId) {
@@ -1259,6 +1259,7 @@ export class ClassifierService {
         }
       }
       for (const candidate of artistCandidates.slice(0, 3)) {
+        if (this.spotify.isRateLimited) break;
         const genres = await this.spotify.searchArtistGenres(candidate);
         if (genres.length > 0) {
           return { genres, year: discoveredYear, matchedArtist: candidate };
@@ -1268,7 +1269,9 @@ export class ClassifierService {
         return { genres: [], year: discoveredYear };
       }
     } catch (err) {
-      this.log(`[classifier] falha no Spotify para "${artistCandidates[0] || title}": ${err instanceof Error ? err.message : String(err)}`);
+      if (!this.spotify.isRateLimited) {
+        this.log(`[classifier] falha no Spotify para "${artistCandidates[0] || title}": ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
     return null;
   }

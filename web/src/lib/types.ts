@@ -273,6 +273,8 @@ export interface SpotifyStatus {
   playlistId: string | null;
   playlistUrl: string | null;
   redirectUri: string | null;
+  rateLimitedUntil?: number | null;
+  rateLimitRemainingSec?: number;
 }
 
 export type MdnsMode = 'os-helper' | 'embedded' | 'disabled';

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { api } from './api';
 import {
   LOCAL_AUDIO_VIDEO_DRIFT_THRESHOLD_SEC,
   LOCAL_AUDIO_VIDEO_SEEK_COOLDOWN_MS,
   SPOTIFY_VIDEO_DRIFT_THRESHOLD_SEC,
+  buildKioskVideoKey,
   clampVideoSeekSec,
   planMutedVideoSync,
   planSpotifyVideoSync,
@@ -263,5 +265,18 @@ describe('videoSync helpers', () => {
       videoTrackId: 'tr-42',
       videoMuted: true,
     });
+  });
+
+  it('builds distinct video reload keys and cache-busted URLs when youtubeId changes on the same track (#151)', () => {
+    const keyBefore = buildKioskVideoKey(42, 'tr-42', 'ytOld111111');
+    const keyAfter = buildKioskVideoKey(42, 'tr-42', 'ytNew222222');
+    expect(keyBefore).toBe('42:tr-42:ytOld111111');
+    expect(keyAfter).toBe('42:tr-42:ytNew222222');
+    expect(keyBefore).not.toBe(keyAfter);
+    expect(buildKioskVideoKey(null, 'tr-42', 'ytNew222222')).toBeNull();
+
+    expect(api.videoUrl('tr-42', 'ytOld111111')).toBe('/api/tracks/tr-42/video?v=ytOld111111');
+    expect(api.videoUrl('tr-42', 'ytNew222222')).toBe('/api/tracks/tr-42/video?v=ytNew222222');
+    expect(api.videoUrl('tr-42')).toBe('/api/tracks/tr-42/video');
   });
 });
