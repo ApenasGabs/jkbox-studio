@@ -144,7 +144,11 @@ export function RemoteHostPanel({
       .then((next) => {
         if (!cancelled) setMediaStatus(next);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!cancelled) {
+          console.warn('[RemoteHostPanel] Falha ao carregar status de mídia:', err);
+        }
+      });
     return () => {
       cancelled = true;
     };
