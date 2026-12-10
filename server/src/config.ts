@@ -153,7 +153,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       clientSecret: env.SPOTIFY_CLIENT_SECRET ?? '',
       redirectUri: env.SPOTIFY_REDIRECT_URI || `${callbackBase}/api/spotify/callback`,
       playlistName: env.SPOTIFY_PLAYLIST_NAME || 'jkbox-studio',
-      importIntervalSec: Math.max(0, int(env.SPOTIFY_IMPORT_INTERVAL, 60)),
+      importIntervalSec: Math.max(0, int(env.SPOTIFY_IMPORT_INTERVAL, 300)),
     },
   };
 }

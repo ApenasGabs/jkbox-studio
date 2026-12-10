@@ -152,6 +152,16 @@ export function SpotifyConnectSelector({
         )}
       </div>
 
+      {spotify?.configured && (spotify.rateLimitRemainingSec ?? 0) > 0 && (
+        <div
+          role="status"
+          data-testid="spotify-connect-rate-limit-banner"
+          className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200"
+        >
+          Spotify em cooldown (429): aguardando {spotify.rateLimitRemainingSec}s para retomar consultas.
+        </div>
+      )}
+
       {spotify?.configured && !spotify.connected && (
         <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-zinc-300">
           <p>Conecte uma conta Spotify Premium para enviar o áudio para caixas Wi-Fi ou TVs.</p>

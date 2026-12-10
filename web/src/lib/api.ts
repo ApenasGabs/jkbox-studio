@@ -356,7 +356,8 @@ export const api = {
   spotifyResume: () => post<{ ok: boolean; paused: boolean }>('/api/spotify/player/resume'),
   spotifySetVolume: (volume: number) => post<{ ok: boolean; volume: number }>('/api/spotify/player/volume', { volume }),
   streamUrl: (trackId: string) => `/api/tracks/${encodeURIComponent(trackId)}/stream`,
-  videoUrl: (trackId: string) => `/api/tracks/${encodeURIComponent(trackId)}/video`,
+  videoUrl: (trackId: string, version?: string | null) =>
+    `/api/tracks/${encodeURIComponent(trackId)}/video${version ? `?v=${encodeURIComponent(version)}` : ''}`,
   spotifyAuthUrl: () => {
     const pin = getHostPin();
     return `/api/spotify/auth${pin ? `?${new URLSearchParams({ pin })}` : ''}`;

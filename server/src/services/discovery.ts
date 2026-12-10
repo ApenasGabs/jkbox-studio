@@ -26,7 +26,7 @@ const MAX_SUGGEST_LIMIT = 20;
 const MAX_POPULATE_BATCH = 50;
 const MAX_SEED_ARTISTS = 4;
 const MAX_RELATED_ARTISTS_PER_SEED = 3;
-const SPOTIFY_ENRICH_CONCURRENCY = 4;
+const SPOTIFY_ENRICH_CONCURRENCY = 1;
 
 export class DiscoveryError extends Error {
   constructor(
@@ -384,11 +384,12 @@ export class DiscoveryService {
   }
 
   private async enrichWithSpotify(candidates: SearchResult[]): Promise<{ enriched: SearchResult[]; used: boolean }> {
-    if (!this.spotify?.configured || candidates.length === 0) {
+    if (!this.spotify?.configured || this.spotify.isRateLimited || candidates.length === 0) {
       return { enriched: candidates, used: false };
     }
     let used = false;
     const enriched = await mapBounded(candidates, SPOTIFY_ENRICH_CONCURRENCY, async (item) => {
+      if (this.spotify!.isRateLimited) return item;
       if (item.source === 'spotify' && item.spotifyUri) return item;
       const sanitized = sanitizeTrackMetadata(item.title, item.artist);
       const q = `${sanitized.title || item.title} ${primaryArtistName(sanitized.artist || item.artist)}`.trim();
@@ -408,7 +409,9 @@ export class DiscoveryService {
           durationSec: item.durationSec ?? match.durationSec ?? null,
         };
       } catch (err) {
-        this.log(`[discovery] falha ao enriquecer com Spotify (${item.title}): ${err instanceof Error ? err.message : String(err)}`);
+        if (!this.spotify!.isRateLimited) {
+          this.log(`[discovery] falha ao enriquecer com Spotify (${item.title}): ${err instanceof Error ? err.message : String(err)}`);
+        }
         return item;
       }
     });
@@ -546,7 +549,7 @@ export class DiscoveryService {
     await acceptBatch(deezer.results);
 
     // Stage 2: Spotify Catalog Search (additional discovery if still below limit, no deprecated endpoints)
-    if (this.spotify?.configured && suggestions.length < limit) {
+    if (this.spotify?.configured && !this.spotify.isRateLimited && suggestions.length < limit) {
       const queries: string[] = [];
       for (const artist of seedArtists.slice(0, 2)) {
         queries.push(isGospelSeed ? `${artist} gospel` : artist);
@@ -554,13 +557,14 @@ export class DiscoveryService {
       if (deezerQuery.trim()) queries.push(deezerQuery.trim());
 
       for (const q of queries) {
-        if (suggestions.length >= limit) break;
+        if (suggestions.length >= limit || this.spotify.isRateLimited) break;
         try {
           const spResults = await this.spotify.search(q, Math.min(10, limit));
           if (spResults.length > 0) sourcesUsed.add('spotify');
           await acceptBatch(spResults);
         } catch (err) {
           this.log(`[discovery] falha na busca Spotify (${q}): ${err instanceof Error ? err.message : String(err)}`);
+          if (this.spotify.isRateLimited) break;
         }
       }
     }

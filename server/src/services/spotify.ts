@@ -90,7 +90,34 @@ function mapPlaylistEntries(entries: PlaylistEntry[]): SearchResult[] {
   return results;
 }
 
-export type SpotifyErrorCode = 'PREMIUM_REQUIRED' | 'NO_ACTIVE_DEVICE' | 'INSUFFICIENT_SCOPE' | (string & {});
+export type SpotifyErrorCode =
+  | 'PREMIUM_REQUIRED'
+  | 'NO_ACTIVE_DEVICE'
+  | 'INSUFFICIENT_SCOPE'
+  | 'RATE_LIMITED'
+  | (string & {});
+
+const MIN_RATE_LIMIT_SEC = 30;
+const MAX_RATE_LIMIT_SEC = 600;
+const DEFAULT_RATE_LIMIT_SEC = 30;
+
+function parseRetryAfterSec(rawHeader: string | null): number {
+  if (!rawHeader) return DEFAULT_RATE_LIMIT_SEC;
+  const trimmed = rawHeader.trim();
+  if (!trimmed) return DEFAULT_RATE_LIMIT_SEC;
+  const asSeconds = Number(trimmed);
+  if (Number.isFinite(asSeconds)) {
+    if (asSeconds <= 0) return DEFAULT_RATE_LIMIT_SEC;
+    return Math.min(MAX_RATE_LIMIT_SEC, Math.max(MIN_RATE_LIMIT_SEC, Math.ceil(asSeconds)));
+  }
+  const asDateMs = Date.parse(trimmed);
+  if (Number.isFinite(asDateMs)) {
+    const deltaSec = Math.ceil((asDateMs - Date.now()) / 1000);
+    if (deltaSec <= 0) return DEFAULT_RATE_LIMIT_SEC;
+    return Math.min(MAX_RATE_LIMIT_SEC, Math.max(MIN_RATE_LIMIT_SEC, deltaSec));
+  }
+  return DEFAULT_RATE_LIMIT_SEC;
+}
 
 export class SpotifyError extends Error {
   constructor(
@@ -162,12 +189,25 @@ export function spotifyTrackToResult(track: SpotifyTrack): SearchResult {
 export class SpotifyService {
   private appToken: { token: string; expiresAt: number } | null = null;
   private readonly pendingStates = new Map<string, number>();
+  private rateLimitedUntil = 0;
 
   constructor(
     private readonly config: Config['spotify'],
     private readonly settings: Settings,
     private readonly fetchFn: FetchFn = fetch,
   ) {}
+
+  get isRateLimited(): boolean {
+    return Date.now() < this.rateLimitedUntil;
+  }
+
+  get rateLimitRemainingSec(): number {
+    return Math.max(0, Math.ceil((this.rateLimitedUntil - Date.now()) / 1000));
+  }
+
+  get rateLimitedUntilMs(): number | null {
+    return this.isRateLimited ? this.rateLimitedUntil : null;
+  }
 
   get configured(): boolean {
     return !!(this.config.clientId && this.config.clientSecret);
@@ -199,6 +239,8 @@ export class SpotifyService {
       playlistId,
       playlistUrl: playlistId ? `https://open.spotify.com/playlist/${playlistId}` : null,
       redirectUri: this.configured ? this.config.redirectUri : null,
+      rateLimitedUntil: this.rateLimitedUntilMs,
+      rateLimitRemainingSec: this.rateLimitRemainingSec,
     };
   }
 
@@ -885,7 +927,17 @@ export class SpotifyService {
       headers: { Authorization: `Basic ${basic}`, 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(body).toString(),
     });
-    if (!res.ok) throw new SpotifyError(`Falha na autenticação Spotify (${res.status})`, res.status === 400 ? 401 : 502);
+    if (!res.ok) {
+      if (res.status === 429) {
+        const cooldownSec = this.recordRateLimit(res.headers.get('retry-after'));
+        throw new SpotifyError(
+          `Spotify API 429: limite de requisições atingido. Aguardando ${cooldownSec}s antes de tentar novamente.`,
+          429,
+          'RATE_LIMITED',
+        );
+      }
+      throw new SpotifyError(`Falha na autenticação Spotify (${res.status})`, res.status === 400 ? 401 : 502);
+    }
     return (await res.json()) as { access_token: string; refresh_token?: string; expires_in: number; scope?: string };
   }
 
@@ -903,12 +955,30 @@ export class SpotifyService {
     return this.appToken.token;
   }
 
+  private throwIfRateLimited(): void {
+    if (Date.now() < this.rateLimitedUntil) {
+      const remainingSec = this.rateLimitRemainingSec;
+      throw new SpotifyError(
+        `Spotify API em cooldown (429): aguardando ${remainingSec}s para retomar chamadas.`,
+        429,
+        'RATE_LIMITED',
+      );
+    }
+  }
+
+  private recordRateLimit(retryAfterHeader: string | null): number {
+    const cooldownSec = parseRetryAfterSec(retryAfterHeader);
+    this.rateLimitedUntil = Math.max(this.rateLimitedUntil, Date.now() + cooldownSec * 1000);
+    return cooldownSec;
+  }
+
   private async api<T>(
     path: string,
     init: RequestInit = {},
     kind: 'app' | 'user' | 'any' = 'any',
     options: SpotifyApiOptions = {},
   ): Promise<T> {
+    this.throwIfRateLimited();
     const token = await this.accessToken(kind);
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${token}`);
@@ -928,6 +998,14 @@ export class SpotifyService {
         reason = body.error?.reason ?? '';
       } catch {
         /* ignore */
+      }
+      if (res.status === 429) {
+        const cooldownSec = this.recordRateLimit(res.headers.get('retry-after'));
+        throw new SpotifyError(
+          `Spotify API 429: limite de requisições atingido. Aguardando ${cooldownSec}s antes de tentar novamente.`,
+          429,
+          'RATE_LIMITED',
+        );
       }
       if (reason === 'PREMIUM_REQUIRED' || (res.status === 403 && /premium/i.test(detail))) {
         throw new SpotifyError(

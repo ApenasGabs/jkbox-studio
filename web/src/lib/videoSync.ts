@@ -105,6 +105,19 @@ export function resolveKioskMediaTargets(input: KioskMediaTargetInput): KioskMed
   };
 }
 
+/**
+ * Builds a cache-busting identity key for the Kiosk `<video>` element so changing
+ * the `youtubeId` on the currently playing track forces an immediate video reload (#151).
+ */
+export function buildKioskVideoKey(
+  queueId: number | null,
+  trackId: string | null,
+  youtubeId?: string | null,
+): string | null {
+  if (queueId === null || !trackId) return null;
+  return `${queueId}:${trackId}:${youtubeId ?? ''}`;
+}
+
 /** Clamps a desired seek position to `[0, duration - 0.1]` when duration is known. */
 export function clampVideoSeekSec(targetSec: number, durationSec?: number | null): number {
   const safeTarget = Number.isFinite(targetSec) && targetSec > 0 ? targetSec : 0;

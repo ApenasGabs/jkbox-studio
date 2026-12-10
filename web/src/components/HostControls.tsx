@@ -397,6 +397,15 @@ export function SpotifyAccountPanel({ spotify, onChanged, run }: SpotifyAccountP
   return (
     <section className="glass flex flex-col gap-3 p-4">
       <h3 className="font-semibold">Spotify</h3>
+      {spotify?.configured && (spotify.rateLimitRemainingSec ?? 0) > 0 && (
+        <div
+          role="status"
+          data-testid="spotify-rate-limit-banner"
+          className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200"
+        >
+          Spotify limitou temporariamente as requisições (429). Aguardando {spotify.rateLimitRemainingSec}s para retomar chamadas automaticamente.
+        </div>
+      )}
       {!spotify?.configured && (
         <p className="text-sm text-zinc-400">
           Desativado. Preencha <code>SPOTIFY_CLIENT_ID</code> e <code>SPOTIFY_CLIENT_SECRET</code> no <code>.env</code> para habilitar busca,

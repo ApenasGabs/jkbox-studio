@@ -62,6 +62,7 @@ import {
   LOCAL_AUDIO_VIDEO_SEEK_COOLDOWN_MS,
   SPOTIFY_VIDEO_DRIFT_THRESHOLD_SEC,
   SPOTIFY_VIDEO_SEEK_COOLDOWN_MS,
+  buildKioskVideoKey,
   clampVideoSeekSec,
   planMutedVideoSync,
   planSpotifyVideoSync,
@@ -254,7 +255,7 @@ export function Kiosk() {
   const embedIframeRef = useRef<HTMLIFrameElement>(null);
   const lastSent = useRef(0);
   const loadedAudioIdRef = useRef<number | null>(null);
-  const loadedVideoIdRef = useRef<number | null>(null);
+  const loadedVideoKeyRef = useRef<string | null>(null);
   const firstLoad = useRef(true);
   /** Position to restore on `<audio>` initial attach or Spotify->local handoff; applied on `loadedmetadata`. */
   const pendingAudioSeek = useRef<number | null>(null);
@@ -519,6 +520,11 @@ export function Kiosk() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaTargets.audioQueueId, mediaTargets.audioTrackId, isSpotifyOutput, unlocked, !current, clearMediaElement, playLocalAudio]);
 
+  // Reset failed-video marker when the active clip changes (#151).
+  useEffect(() => {
+    setVideoFailedQueueId(null);
+  }, [current?.id, current?.track.youtubeId]);
+
   // Muted `<video>` visual layer: cached `.video.mp4` is video-only DASH (`bestvideo`), so `<video>`
   // always stays muted and attaches only while `Clipe` stage is active (both local and Spotify Connect).
   useEffect(() => {
@@ -527,14 +533,15 @@ export function Kiosk() {
     video.muted = true;
     video.defaultMuted = true;
 
-    if (mediaTargets.videoQueueId === null || !mediaTargets.videoTrackId) {
+    const videoKey = buildKioskVideoKey(mediaTargets.videoQueueId, mediaTargets.videoTrackId, current?.track.youtubeId);
+    if (videoKey === null || !mediaTargets.videoTrackId) {
       clearMediaElement(video);
-      loadedVideoIdRef.current = null;
+      loadedVideoKeyRef.current = null;
       pendingVideoSeek.current = null;
       return;
     }
 
-    if (loadedVideoIdRef.current === mediaTargets.videoQueueId) {
+    if (loadedVideoKeyRef.current === videoKey) {
       return;
     }
 
@@ -550,19 +557,19 @@ export function Kiosk() {
         ? audio.paused
         : !latestLocalPlayingRef.current;
 
-    loadedVideoIdRef.current = mediaTargets.videoQueueId;
+    loadedVideoKeyRef.current = videoKey;
     pendingVideoSeek.current = initialTargetSec > 0 ? initialTargetSec : null;
     lastVideoSeekMsRef.current = 0;
     video.muted = true;
     video.defaultMuted = true;
-    video.src = api.videoUrl(mediaTargets.videoTrackId);
+    video.src = api.videoUrl(mediaTargets.videoTrackId, current?.track.youtubeId);
     if (!initialPaused) {
       video.play().catch((err) => {
         // Muted autoplay or rapid stage-switch abort is retried on the next sync tick.
         void err;
       });
     }
-  }, [mediaTargets.videoQueueId, mediaTargets.videoTrackId, isSpotifyOutput, clearMediaElement]);
+  }, [mediaTargets.videoQueueId, mediaTargets.videoTrackId, current?.track.youtubeId, isSpotifyOutput, clearMediaElement]);
 
   useEffect(() => {
     setFollowStageOverride(null);
