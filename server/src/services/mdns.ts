@@ -178,10 +178,18 @@ export class MdnsService extends EventEmitter<MdnsEvents> {
 
     if (ipsChanged) {
       if (this.enabled && !this.hostnameHelper) {
-        if (!this.socket && net.lanIps.length > 0) {
+        if (net.lanIps.length === 0) {
+          if (this.socket) {
+            this.cleanupSocket(this.socket);
+          }
+          this.active = false;
+        } else {
+          // Re-bind multicast socket so the OS re-joins the IGMP group after Wi-Fi/DHCP changes.
+          if (this.socket) {
+            this.cleanupSocket(this.socket);
+            this.active = false;
+          }
           this.bindEmbeddedSocket();
-        } else if (this.active && this.socket && net.lanIps.length > 0) {
-          this.announceService();
         }
       }
       this.emit('change', this.status());
@@ -241,12 +249,15 @@ export class MdnsService extends EventEmitter<MdnsEvents> {
       sock = this.createSocket();
       this.socket = sock;
       sock.on('error', (err) => {
+        if (this.socket !== sock) return;
         this.lastError = err.message;
         this.active = false;
         this.cleanupSocket(sock!);
         this.log(`[jkbox] mDNS aviso: ${err.message}`);
+        this.emit('change', this.status());
       });
       sock.on('message', (msg) => {
+        if (this.socket !== sock) return;
         const questions = parseMdnsQuestions(msg);
         const match = matchesMdnsQuery(questions, this.hostname);
         if (match === 'service') {
@@ -256,19 +267,39 @@ export class MdnsService extends EventEmitter<MdnsEvents> {
         }
       });
       sock.bind(MDNS_PORT, () => {
+        if (this.socket !== sock) return;
         try {
-          sock!.addMembership(MDNS_ADDR);
+          const ips = this.getIpv4Addresses();
+          let joined = 0;
+          let lastJoinErr: Error | null = null;
+          for (const ip of ips) {
+            try {
+              sock!.addMembership(MDNS_ADDR, ip);
+              joined += 1;
+            } catch (err) {
+              lastJoinErr = err as Error;
+            }
+          }
+          if (joined === 0) {
+            try {
+              sock!.addMembership(MDNS_ADDR);
+            } catch (err) {
+              throw lastJoinErr ?? err;
+            }
+          }
           sock!.setMulticastTTL(255);
           sock!.setMulticastLoopback(true);
           this.active = true;
           this.lastError = null;
           this.announceService();
           this.log(`[jkbox] mDNS ativo: ${buildMdnsUrl(this.hostname, this.port)}`);
+          this.emit('change', this.status());
         } catch (err) {
           this.lastError = (err as Error).message;
           this.active = false;
           this.cleanupSocket(sock!);
           this.log(`[jkbox] mDNS multicast indisponível: ${this.lastError}`);
+          this.emit('change', this.status());
         }
       });
     } catch (err) {
