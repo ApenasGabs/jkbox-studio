@@ -257,28 +257,87 @@ if [ -z "$BROWSER_BIN" ]; then
   exit 1
 fi
 
-CANDIDATE_PORTS=("$PRIMARY_PORT")
-if [ "$PORT" != "$PRIMARY_PORT" ]; then
-  CANDIDATE_PORTS+=("$PORT")
-fi
-if [ -n "${LEGACY_REDIRECT_PORT:-}" ] && [ "${LEGACY_REDIRECT_PORT}" != "0" ] && [ "${LEGACY_REDIRECT_PORT}" != "$PRIMARY_PORT" ] && [ "${LEGACY_REDIRECT_PORT}" != "$PORT" ]; then
-  CANDIDATE_PORTS+=("$LEGACY_REDIRECT_PORT")
-fi
-
-for _ in $(seq 1 30); do
-  for candidate_port in "${CANDIDATE_PORTS[@]}"; do
-    candidate_health="$(format_local_http_url "$candidate_port" "/api/health")"
-    if curl -fsS --max-time 2 "$candidate_health" >/dev/null 2>&1; then
-      if [ -z "${JKBOX_KIOSK_URL:-}" ]; then
-        KIOSK_URL="$(format_local_http_url "$candidate_port" "/?kiosk=1")"
-      fi
-      break 2
-    fi
+CANDIDATE_PORTS=()
+append_candidate_port() {
+  local p="$1"
+  [ -z "$p" ] || [ "$p" = "0" ] && return 0
+  local existing
+  for existing in "${CANDIDATE_PORTS[@]:-}"; do
+    [ "$existing" = "$p" ] && return 0
   done
-  sleep 1
-done
+  CANDIDATE_PORTS+=("$p")
+}
 
+append_candidate_port "80"
+append_candidate_port "$PRIMARY_PORT"
+append_candidate_port "$PORT"
+append_candidate_port "${LEGACY_REDIRECT_PORT:-}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WATCHDOG_SCRIPT="${SCRIPT_DIR}/lib/kiosk-cdp-watchdog.mjs"
+CURL_BIN="${JKBOX_CURL_BIN:-curl}"
+NODE_BIN="${JKBOX_NODE_BIN:-$(command -v node || true)}"
+HEALTH_POLL_INTERVAL="${JKBOX_KIOSK_HEALTH_INTERVAL_SEC:-1}"
+HEALTH_MAX_ATTEMPTS="${JKBOX_KIOSK_HEALTH_MAX_ATTEMPTS:-0}"
+KIOSK_MAX_RUNS="${JKBOX_KIOSK_MAX_RUNS:-0}"
+ACTIVE_HEALTH_URL="$HEALTH_URL"
+
+check_health_url() {
+  local url="$1"
+  local body
+  body="$("$CURL_BIN" -fsSL --max-time 2 "$url" 2>/dev/null)" || return 1
+  printf '%s' "$body" | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'
+}
+
+wait_for_healthy_backend() {
+  local attempt=0
+  local candidate_port candidate_health
+  while true; do
+    for candidate_port in "${CANDIDATE_PORTS[@]}"; do
+      candidate_health="$(format_local_http_url "$candidate_port" "/api/health")"
+      if check_health_url "$candidate_health"; then
+        ACTIVE_HEALTH_URL="$candidate_health"
+        if [ -z "${JKBOX_KIOSK_URL:-}" ]; then
+          KIOSK_URL="$(format_local_http_url "$candidate_port" "/?kiosk=1")"
+        fi
+        return 0
+      fi
+    done
+    attempt=$((attempt + 1))
+    if [ "$attempt" -eq 1 ] || [ $((attempt % 15)) -eq 0 ]; then
+      printf '[jkbox-kiosk-browser] Aguardando backend saudável em (%s) [tentativa %s]...\n' "${CANDIDATE_PORTS[*]}" "$attempt" >&2
+    fi
+    if [ "$HEALTH_MAX_ATTEMPTS" -gt 0 ] && [ "$attempt" -ge "$HEALTH_MAX_ATTEMPTS" ]; then
+      printf '[jkbox-kiosk-browser] ERRO: backend não respondeu saudável após %s tentativas.\n' "$attempt" >&2
+      return 1
+    fi
+    sleep "$HEALTH_POLL_INTERVAL"
+  done
+}
+
+BROWSER_PID=""
+WATCHDOG_PID=""
+
+stop_pid() {
+  local pid="$1"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+}
+
+cleanup_children() {
+  stop_pid "$WATCHDOG_PID"
+  WATCHDOG_PID=""
+  stop_pid "$BROWSER_PID"
+  BROWSER_PID=""
+}
+
+trap cleanup_children EXIT INT TERM
+
+run_count=0
 while true; do
+  wait_for_healthy_backend
   clear_crash_flags
   "$BROWSER_BIN" \
     --kiosk \
@@ -294,6 +353,25 @@ while true; do
     --use-fake-ui-for-media-stream \
     --ignore-gpu-blocklist \
     --enable-webgl \
-    "$KIOSK_URL" || true
+    "$KIOSK_URL" &
+  BROWSER_PID="$!"
+
+  if [ -n "$NODE_BIN" ] && [ -f "$WATCHDOG_SCRIPT" ]; then
+    "$NODE_BIN" "$WATCHDOG_SCRIPT" \
+      --cdp-port "$CDP_PORT" \
+      --kiosk-url "$KIOSK_URL" \
+      --health-url "$ACTIVE_HEALTH_URL" &
+    WATCHDOG_PID="$!"
+  fi
+
+  wait "$BROWSER_PID" || true
+  BROWSER_PID=""
+  stop_pid "$WATCHDOG_PID"
+  WATCHDOG_PID=""
+
+  run_count=$((run_count + 1))
+  if [ "$KIOSK_MAX_RUNS" -gt 0 ] && [ "$run_count" -ge "$KIOSK_MAX_RUNS" ]; then
+    break
+  fi
   sleep 2
 done
