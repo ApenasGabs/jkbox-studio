@@ -411,7 +411,9 @@ export const Remote = ({
           setSpotifyVolume(active.volumePercent);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        console.debug('[remote] spotifyDevices volume sync failed:', err);
+      });
     return () => {
       cancelled = true;
     };
