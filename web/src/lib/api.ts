@@ -214,6 +214,13 @@ export const api = {
     }),
   downloadTrackToLibrary: (input: { result?: SearchResult; url?: string; priority?: DownloadPriority }) =>
     post<DownloadTrackOutcome>('/api/tracks/download', input),
+  deleteTrack: (trackId: string) =>
+    request<{ deleted: boolean; deletedCount: number; trackIds: string[] }>(
+      `/api/tracks/${encodeURIComponent(trackId)}`,
+      { method: 'DELETE' },
+    ),
+  batchDeleteTracks: (trackIds: string[]) =>
+    post<{ deletedCount: number; trackIds: string[] }>('/api/tracks/batch-delete', { trackIds }),
   /** `force` (Host only) enqueues even when the active output can't play the track (409 `unavailable_on_output`). */
   enqueue: (result: SearchResult, options?: { playNext?: boolean; force?: boolean }) =>
     post<{ item: QueueEntry; duplicate: boolean; cached: boolean }>('/api/queue', {

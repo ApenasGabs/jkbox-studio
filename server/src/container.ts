@@ -76,6 +76,7 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
     playlists,
   );
   jukebox.playlistImportMaxTracks = config.playlistImportMaxTracks;
+  jukebox.dataDir = config.dataDir;
   jukebox.coverCache = new CoverCacheService(config.coversDir, overrides.fetchFn);
   jukebox.mediaHealth = new MediaHealthService(media, config.ytdlpCookiesFile, overrides.log ?? console.log, Date.now, {
     potProviderUrl: config.ytdlpPotProviderUrl,

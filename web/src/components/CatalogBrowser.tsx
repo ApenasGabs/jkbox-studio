@@ -42,6 +42,7 @@ import {
   ImageIcon,
   LibraryIcon,
   MicIcon,
+  MoreHorizontalIcon,
   MusicNoteIcon,
   PlayIcon,
   ShuffleIcon,
@@ -89,6 +90,7 @@ interface Props {
   canEnqueueAlbum?: boolean;
   onEditTrack: (track: EditableTrack) => void;
   onMatchTrack?: (track: TrackMatchTarget) => void;
+  onDeleteTracks?: (trackIds: string[], label?: string) => void;
   onCategoriesLoaded?: (categories: CatalogCategory[]) => void;
   onPlaylistsLoaded?: (playlists: PlaylistSummary[]) => void;
   onPlaylistsChanged?: () => void;
@@ -118,6 +120,7 @@ export function CatalogBrowser({
   canEnqueueAlbum = false,
   onEditTrack,
   onMatchTrack,
+  onDeleteTracks,
   onCategoriesLoaded,
   onPlaylistsLoaded,
   onPlaylistsChanged,
@@ -331,11 +334,13 @@ export function CatalogBrowser({
   const [reviewingCovers, setReviewingCovers] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([]);
+  const [openTrackMenuKey, setOpenTrackMenuKey] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectionMode(false);
     setSelectedTrackIds([]);
-  }, [route, tab]);
+    setOpenTrackMenuKey(null);
+  }, [route, tab, reloadKey]);
 
   const toggleTrackSelected = (trackId: string) => {
     setSelectedTrackIds((prev) => (prev.includes(trackId) ? prev.filter((id) => id !== trackId) : [...prev, trackId]));
@@ -400,7 +405,7 @@ export function CatalogBrowser({
             }`}
           >
             <ImageIcon className="h-3.5 w-3.5" />
-            <span>{selectionMode ? 'Sair da seleção' : 'Selecionar músicas para revisar capas'}</span>
+            <span>{selectionMode ? 'Sair da seleção' : 'Selecionar'}</span>
           </button>
           {selectionMode && (
             <>
@@ -424,24 +429,37 @@ export function CatalogBrowser({
           )}
         </div>
         {selectionMode && (
-          <button
-            type="button"
-            disabled={reviewingCovers || selectedTrackIds.length === 0}
-            onClick={() =>
-              void handleReviewScopedCovers(
-                { scope: 'tracks', trackIds: selectedTrackIds, force: true },
-                `nas ${selectedTrackIds.length} selecionadas`,
-              )
-            }
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
-          >
-            <ImageIcon className="h-3.5 w-3.5" />
-            <span>
-              {reviewingCovers
-                ? 'Baixando capas…'
-                : `Revisar e baixar capas (${selectedTrackIds.length})`}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={reviewingCovers || selectedTrackIds.length === 0}
+              onClick={() =>
+                void handleReviewScopedCovers(
+                  { scope: 'tracks', trackIds: selectedTrackIds, force: true },
+                  `nas ${selectedTrackIds.length} selecionadas`,
+                )
+              }
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              <span>
+                {reviewingCovers
+                  ? 'Baixando capas…'
+                  : `Revisar capas (${selectedTrackIds.length})`}
+              </span>
+            </button>
+            {onDeleteTracks && (
+              <button
+                type="button"
+                disabled={selectedTrackIds.length === 0}
+                onClick={() => onDeleteTracks(selectedTrackIds)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-1.5 font-semibold text-white transition hover:bg-red-500 disabled:opacity-50"
+              >
+                <TrashIcon className="h-3.5 w-3.5" />
+                <span>Excluir selecionadas ({selectedTrackIds.length})</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -542,7 +560,7 @@ export function CatalogBrowser({
             <label className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center">
               <input
                 type="checkbox"
-                aria-label={`Selecionar ${display.title} para revisar capa`}
+                aria-label={`Selecionar ${display.title}`}
                 checked={selectedTrackIds.includes(result.trackId)}
                 onChange={() => toggleTrackSelected(result.trackId!)}
                 className="h-4 w-4 rounded border-white/25 accent-accent"
@@ -580,53 +598,6 @@ export function CatalogBrowser({
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-          {editable && (
-            <button
-              type="button"
-              onClick={() => onEditTrack(editable)}
-              aria-label={`Editar metadados de ${display.title}`}
-              title="Editar categoria, álbum ou metadados"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
-            >
-              <EditIcon className="h-4 w-4" />
-            </button>
-          )}
-          {matchTarget && onMatchTrack && (
-            <button
-              type="button"
-              onClick={() => onMatchTrack(matchTarget)}
-              aria-label={`Corrigir / Casar ${display.title}`}
-              title="Corrigir clipe YouTube ou casar Spotify"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
-            >
-              <VideoIcon className="h-4 w-4 shrink-0" />
-              <span>Corrigir / Casar</span>
-            </button>
-          )}
-          {playlistTrack && !removePlaylistId && (
-            <button
-              type="button"
-              onClick={() => onAddToPlaylist?.(playlistTrack)}
-              aria-label={`Adicionar ${display.title} à playlist`}
-              title="Adicionar à playlist"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
-            >
-              <span className="sm:hidden">+ PL</span>
-              <span className="hidden sm:inline">+ Playlist</span>
-            </button>
-          )}
-          {removePlaylistId && canEditMetadata && result.trackId && (
-            <button
-              type="button"
-              disabled={removingTrackId === result.trackId}
-              onClick={() => void handleRemoveFromPlaylist(removePlaylistId, result)}
-              aria-label={`Remover ${display.title} da playlist`}
-              title="Remover desta playlist"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-red-400/25 bg-red-500/10 px-2.5 py-2 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 disabled:opacity-50"
-            >
-              {removingTrackId === result.trackId ? '…' : <CloseIcon className="h-4 w-4" />}
-            </button>
-          )}
           {canEditMetadata && onPlayNext && (
             <button
               type="button"
@@ -654,6 +625,109 @@ export function CatalogBrowser({
           >
             {addingKey === key ? '…' : '+ Fila'}
           </button>
+          {canEditMetadata &&
+            (editable ||
+              (matchTarget && onMatchTrack) ||
+              (playlistTrack && !removePlaylistId) ||
+              (removePlaylistId && result.trackId) ||
+              (onDeleteTracks && result.trackId)) && (
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label={`Mais ações para ${display.title}`}
+                  aria-haspopup="menu"
+                  aria-expanded={openTrackMenuKey === key}
+                  onClick={() => setOpenTrackMenuKey((cur) => (cur === key ? null : key))}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                >
+                  <MoreHorizontalIcon className="h-4 w-4" />
+                </button>
+                {openTrackMenuKey === key && (
+                  <div
+                    role="menu"
+                    aria-label={`Ações de ${display.title}`}
+                    className="absolute right-0 top-12 z-30 flex min-w-48 flex-col gap-1 rounded-xl border border-white/15 bg-zinc-900/95 p-1.5 shadow-xl backdrop-blur"
+                  >
+                    {editable && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label={`Editar metadados de ${display.title}`}
+                        onClick={() => {
+                          setOpenTrackMenuKey(null);
+                          onEditTrack(editable);
+                        }}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
+                      >
+                        <EditIcon className="h-4 w-4 text-zinc-300" />
+                        <span>Editar metadados</span>
+                      </button>
+                    )}
+                    {matchTarget && onMatchTrack && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label={`Corrigir / Casar ${display.title}`}
+                        onClick={() => {
+                          setOpenTrackMenuKey(null);
+                          onMatchTrack(matchTarget);
+                        }}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
+                      >
+                        <VideoIcon className="h-4 w-4 text-zinc-300" />
+                        <span>Corrigir / Casar</span>
+                      </button>
+                    )}
+                    {playlistTrack && !removePlaylistId && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label={`Adicionar ${display.title} à playlist`}
+                        onClick={() => {
+                          setOpenTrackMenuKey(null);
+                          onAddToPlaylist?.(playlistTrack);
+                        }}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
+                      >
+                        <PlayIcon className="h-4 w-4 text-zinc-300" />
+                        <span>+ Playlist</span>
+                      </button>
+                    )}
+                    {removePlaylistId && result.trackId && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={removingTrackId === result.trackId}
+                        aria-label={`Remover ${display.title} da playlist`}
+                        onClick={() => {
+                          setOpenTrackMenuKey(null);
+                          void handleRemoveFromPlaylist(removePlaylistId, result);
+                        }}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-red-200 hover:bg-red-500/15 disabled:opacity-50"
+                      >
+                        <CloseIcon className="h-4 w-4 text-red-300" />
+                        <span>{removingTrackId === result.trackId ? 'Removendo…' : 'Remover da playlist'}</span>
+                      </button>
+                    )}
+                    {onDeleteTracks && result.trackId && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label={`Excluir ${display.title} do acervo`}
+                        onClick={() => {
+                          setOpenTrackMenuKey(null);
+                          onDeleteTracks([result.trackId!], display.title);
+                        }}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-red-200 hover:bg-red-500/15"
+                      >
+                        <TrashIcon className="h-4 w-4 text-red-400" />
+                        <span>Excluir do acervo</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
         </div>
       </li>
     );

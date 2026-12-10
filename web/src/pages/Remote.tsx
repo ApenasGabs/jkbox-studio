@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { CatalogBrowser, type DiscoverSimilarRequest } from '../components/CatalogBrowser';
 import { Cover } from '../components/Cover';
+import { DeleteTracksConfirmModal, type DeleteTracksTarget } from '../components/DeleteTracksConfirmModal';
 import { DiscoveryModal, type DiscoveryRequestContext } from '../components/DiscoveryModal';
 import { GenreBadges } from '../components/GenreBadges';
 import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
@@ -25,6 +26,7 @@ import {
   SettingsIcon,
   SkipIcon,
   SpeakerIcon,
+  TrashIcon,
   UnlockIcon,
   VideoIcon,
   VolumeDownIcon,
@@ -215,6 +217,7 @@ export const Remote = ({
     position,
     downloads: liveDownloads,
     downloadQueue,
+    libraryVersion,
     lyricsOffset,
     mdns,
     setMdns,
@@ -254,6 +257,8 @@ export const Remote = ({
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([...DEFAULT_CATEGORY_SUGGESTIONS]);
   const [editingTrack, setEditingTrack] = useState<EditableTrack | null>(null);
   const [matchingTrack, setMatchingTrack] = useState<TrackMatchTarget | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTracksTarget | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [playlistPickerTrack, setPlaylistPickerTrack] = useState<PlaylistPickerTrack | null>(null);
   const [discoveryContext, setDiscoveryContext] = useState<DiscoveryRequestContext | null>(null);
   const [hostPlaylists, setHostPlaylists] = useState<PlaylistSummary[]>([]);
@@ -435,6 +440,27 @@ export const Remote = ({
     }
   }, [current, lyricsSyncBusy, reloadLyrics, toast.show]);
   const canEditMetadata = resolveEffectiveRemoteRole(config, hostVerified, embedded) === 'host';
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleteTarget.trackIds.length === 0) return;
+    setDeleteBusy(true);
+    try {
+      const result =
+        deleteTarget.trackIds.length === 1
+          ? await api.deleteTrack(deleteTarget.trackIds[0]!)
+          : await api.batchDeleteTracks(deleteTarget.trackIds);
+      const removedSet = new Set(result.trackIds);
+      setResults((prev) => prev.filter((item) => !item.trackId || !removedSet.has(item.trackId)));
+      setHistory((prev) => prev.filter((entry) => !removedSet.has(entry.track.id)));
+      setCatalogReloadKey((k) => k + 1);
+      toast.show(`${result.deletedCount} faixa(s) removida(s) do acervo`);
+      setDeleteTarget(null);
+    } catch (err) {
+      toast.show(formatUserError(err), true);
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
   useEffect(() => {
     if (!canEditMetadata) return;
     let cancelled = false;
@@ -1506,7 +1532,7 @@ export const Remote = ({
                 setCatalogFilter('');
               }}
               karaoke={karaoke}
-              reloadKey={catalogReloadKey}
+              reloadKey={catalogReloadKey + libraryVersion}
               addingKey={adding}
               addingNextKey={addingNext}
               onAdd={add}
@@ -1521,6 +1547,7 @@ export const Remote = ({
               canEnqueueAlbum={canEditMetadata}
               onEditTrack={setEditingTrack}
               onMatchTrack={setMatchingTrack}
+              onDeleteTracks={canEditMetadata ? (trackIds, label) => setDeleteTarget({ trackIds, label }) : undefined}
               onCategoriesLoaded={(cats) => setCategorySuggestions(mergeCategorySuggestions(cats))}
               onPlaylistsChanged={() => setCatalogReloadKey((k) => k + 1)}
               onToast={toast.show}
@@ -1677,6 +1704,21 @@ export const Remote = ({
                                     <span>{addingToPlaylistKey === key ? 'Preparando…' : '+ Playlist'}</span>
                                   </button>
                                 )}
+                                {canEditMetadata && result.trackId && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    aria-label={`Excluir ${display.title} do acervo`}
+                                    onClick={() => {
+                                      setOpenCardMenuKey(null);
+                                      setDeleteTarget({ trackIds: [result.trackId!], label: display.title });
+                                    }}
+                                    className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-red-200 hover:bg-red-500/15"
+                                  >
+                                    <TrashIcon className="h-4 w-4 text-red-400" />
+                                    <span>Excluir do acervo</span>
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -1811,6 +1853,11 @@ export const Remote = ({
             onReorder={canEditMetadata ? queueReorder.reorderEntries : undefined}
             onMoveItem={canEditMetadata ? queueReorder.moveEntry : undefined}
             onMatchTrack={canEditMetadata ? (entry) => setMatchingTrack(matchTargetFromTrack(entry.track)) : undefined}
+            onDeleteTrack={
+              canEditMetadata
+                ? (entry) => setDeleteTarget({ trackIds: [entry.track.id], label: entry.track.title })
+                : undefined
+            }
             drag={canEditMetadata ? queueReorder.dragProps : undefined}
             isSpotifyOutput={isSpotifyOutput}
             emptyMessage={predictedUpNext ? null : 'A fila está vazia. Peça uma música!'}
@@ -2075,6 +2122,19 @@ export const Remote = ({
                                   </button>
                                 </>
                               )}
+                              <button
+                                type="button"
+                                role="menuitem"
+                                aria-label={`Excluir ${display.title} do acervo`}
+                                onClick={() => {
+                                  setOpenCardMenuKey(null);
+                                  setDeleteTarget({ trackIds: [entry.track.id], label: entry.track.title });
+                                }}
+                                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-red-200 hover:bg-red-500/15"
+                              >
+                                <TrashIcon className="h-4 w-4 text-red-400" />
+                                <span>Excluir do acervo</span>
+                              </button>
                             </div>
                           )}
                         </div>
@@ -2099,6 +2159,14 @@ export const Remote = ({
           }}
         />
       )}
+      <DeleteTracksConfirmModal
+        target={deleteTarget}
+        busy={deleteBusy}
+        onClose={() => {
+          if (!deleteBusy) setDeleteTarget(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
       {hostPinOpen && (
         <HostPinDialog
           pinInput={pinInput}

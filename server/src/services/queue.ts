@@ -198,6 +198,16 @@ export class QueueService extends EventEmitter<QueueEvents> {
     }
   }
 
+  /** Deletes pending (`queued`) entries for the given track IDs before track removal. */
+  removeQueuedByTrackIds(trackIds: string[]): number {
+    if (trackIds.length === 0) return 0;
+    const placeholders = trackIds.map(() => '?').join(', ');
+    const result = this.db
+      .prepare(`DELETE FROM queue WHERE status = 'queued' AND track_id IN (${placeholders})`)
+      .run(...trackIds);
+    return Number(result.changes);
+  }
+
   /** Removes all queued items whose track download failed (`status = 'error'`). */
   clearFailed(): number {
     const result = this.db

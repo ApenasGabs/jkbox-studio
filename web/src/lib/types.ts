@@ -456,7 +456,8 @@ export type ServerMessage =
   | { type: 'mdns'; mdns: MdnsStatus }
   | { type: 'network'; network: NetworkInfo }
   | { type: 'kiosk_control'; control: KioskControl }
-  | { type: 'youtube_login'; youtubeLogin: YoutubeLoginStateEvent };
+  | { type: 'youtube_login'; youtubeLogin: YoutubeLoginStateEvent }
+  | { type: 'library_updated'; deletedTrackIds: string[] };
 
 export type HostPinSource = 'env' | 'auto' | 'none';
 

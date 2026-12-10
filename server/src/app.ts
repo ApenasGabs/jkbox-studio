@@ -779,6 +779,30 @@ export const createApp = ({
     res.json(tracks.get(track.id));
   });
 
+  api.post('/tracks/batch-delete', requireHost, (req, res) => {
+    const rawIds = req.body?.trackIds;
+    if (!Array.isArray(rawIds)) {
+      return void res.status(400).json({ error: 'trackIds deve ser uma lista de IDs' });
+    }
+    const trackIds = rawIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+    if (trackIds.length === 0) {
+      return void res.status(400).json({ error: 'Informe ao menos uma faixa válida' });
+    }
+    if (trackIds.length > 2000) {
+      return void res.status(400).json({ error: 'Limite de 2000 faixas por exclusão em lote' });
+    }
+    res.json(jukebox.deleteTracks(trackIds));
+  });
+
+  api.delete('/tracks/:id', requireHost, (req, res) => {
+    const id = str(req.params.id).trim();
+    if (!id || !tracks.get(id)) {
+      return void res.status(404).json({ error: 'Faixa não encontrada' });
+    }
+    const result = jukebox.deleteTracks([id]);
+    res.json({ deleted: result.deletedCount > 0, ...result });
+  });
+
   api.get('/downloads', (_req, res) => {
     res.json({ downloads: jukebox.downloadQueue(), activeCount: downloads.activeCount });
   });

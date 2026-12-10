@@ -76,7 +76,8 @@ export type ServerMessage =
   | { type: 'mdns'; mdns: MdnsStatus }
   | { type: 'network'; network: EffectivePublicUrlResult }
   | { type: 'kiosk_control'; control: KioskControl }
-  | { type: 'youtube_login'; youtubeLogin: YoutubeLoginStateEvent };
+  | { type: 'youtube_login'; youtubeLogin: YoutubeLoginStateEvent }
+  | { type: 'library_updated'; deletedTrackIds: string[] };
 
 export type ClientMessage =
   | { type: 'progress'; queueId: number; positionSec: number; paused: boolean }
@@ -221,6 +222,9 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
   const onSmartShuffle = (smartShuffle: SmartShuffleState) =>
     broadcast({ type: 'smart_shuffle', smartShuffle });
   jukebox.on('smart_shuffle', onSmartShuffle);
+  const onLibraryDeleted = (deletedTrackIds: string[]) =>
+    broadcast({ type: 'library_updated', deletedTrackIds });
+  jukebox.on('library_deleted', onLibraryDeleted);
   queue.on('progress', (positionSec, paused) => broadcast({ type: 'progress', positionSec, paused }));
   const onDownload = (track: { id: string; status: string; progress: number; error: string | null }) =>
     broadcast({ type: 'download', trackId: track.id, status: track.status, progress: track.progress, error: track.error });
@@ -495,6 +499,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
     jukebox.off('kiosk_control', onKioskControl);
     jukebox.off('kiosk_settings', onKioskSettings);
     jukebox.off('smart_shuffle', onSmartShuffle);
+    jukebox.off('library_deleted', onLibraryDeleted);
     jukebox.off('follow', onSpotifyFollow);
     jukebox.off('follow_progress', onSpotifyFollowProgress);
   });

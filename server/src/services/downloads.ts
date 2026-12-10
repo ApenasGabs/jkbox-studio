@@ -67,6 +67,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
   private readonly videoPromises = new Map<string, Promise<string | null>>();
   private readonly videoRetryAfterMs = new Map<string, number>();
   private readonly youtubeIdResolvers = new Map<string, Promise<string | null>>();
+  private readonly cancelled = new Set<string>();
   private readonly lastEmit = new Map<string, number>();
   private readonly videoMode: VideoMode;
   private readonly videoMaxHeight: number;
@@ -231,6 +232,45 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     }
     // Pending in the DB but unknown to this manager (should not happen after resume): queue it.
     return this.ensure(trackId, priority) ? 'ready' : 'retried';
+  }
+
+  /** Cancels any pending or active audio/video download for `trackId` (e.g. before track deletion). */
+  cancel(trackId: string): void {
+    let changed = false;
+    const audioLevel = this.pendingLevel(trackId);
+    if (audioLevel) {
+      const idx = this.pending[audioLevel].indexOf(trackId);
+      if (idx !== -1) this.pending[audioLevel].splice(idx, 1);
+      changed = true;
+    }
+    if (this.priorities.delete(trackId)) changed = true;
+    const videoLenBefore = DOWNLOAD_PRIORITIES.reduce((sum, l) => sum + this.pendingVideos[l].length, 0);
+    this.removePendingVideo(trackId);
+    const videoLenAfter = DOWNLOAD_PRIORITIES.reduce((sum, l) => sum + this.pendingVideos[l].length, 0);
+    if (videoLenAfter < videoLenBefore) changed = true;
+    this.videoRetryAfterMs.delete(trackId);
+    this.lastEmit.delete(trackId);
+    if (this.active.has(trackId) || this.activeVideos.has(trackId) || this.videoPromises.has(trackId)) {
+      this.cancelled.add(trackId);
+      changed = true;
+    }
+    if (changed) this.emit('queue');
+  }
+
+  private isCancelled(trackId: string): boolean {
+    return this.cancelled.has(trackId) || !this.tracks.get(trackId);
+  }
+
+  private unlinkSafeIfCancelled(filePath: string): void {
+    try {
+      const resolvedRoot = path.resolve(this.musicDir);
+      const resolvedFile = path.resolve(filePath);
+      if (resolvedFile.startsWith(resolvedRoot + path.sep) && fs.existsSync(resolvedFile)) {
+        fs.unlinkSync(resolvedFile);
+      }
+    } catch {
+      // Best-effort cleanup
+    }
   }
 
   /** Current priority of a pending/running download, or null when it is not in the download queue. */
@@ -468,6 +508,9 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     this.run(id).finally(() => {
       this.active.delete(id);
       this.priorities.delete(id);
+      if (!this.activeVideos.has(id) && !this.videoPromises.has(id)) {
+        this.cancelled.delete(id);
+      }
       this.emit('queue');
       this.lastEmit.delete(id);
       this.pump();
@@ -492,6 +535,9 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
       this.activeVideos.add(trackId);
       void this.startVideoDownload(trackId, youtubeId).finally(() => {
         this.activeVideos.delete(trackId);
+        if (!this.active.has(trackId)) {
+          this.cancelled.delete(trackId);
+        }
         this.pump();
       });
       return true;
@@ -647,14 +693,20 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     onProgress: (fraction: number) => void = () => {},
   ): Promise<string | null> {
     if (this.videoMode !== 'cache' || !this.media.downloadVideo) return null;
+    if (this.isCancelled(trackId)) return null;
     try {
       await this.acquireDownloadSlot();
+      if (this.isCancelled(trackId)) return null;
       const { filePath } = await this.media.downloadVideo(
         youtubeId,
         path.join(this.musicDir, `${trackId}.video`),
         this.videoMaxHeight,
         onProgress,
       );
+      if (this.isCancelled(trackId)) {
+        this.unlinkSafeIfCancelled(filePath);
+        return null;
+      }
       if (!fs.existsSync(filePath)) {
         this.log(`[video] arquivo de vídeo não encontrado após download: ${filePath}`);
         this.markVideoCooldown(trackId);
@@ -671,22 +723,27 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
   }
 
   private async run(trackId: string): Promise<void> {
+    if (this.isCancelled(trackId)) return;
     const track = this.tracks.get(trackId);
     if (!track) return;
     const videoPriority = this.videoPriorityForAudio(this.priorities.get(trackId) ?? 'normal');
     try {
       this.tracks.update(trackId, { status: 'downloading', progress: 0 });
-      this.emit('progress', this.tracks.get(trackId)!);
+      const started = this.tracks.get(trackId);
+      if (!started || this.isCancelled(trackId)) return;
+      this.emit('progress', started);
 
       let youtubeId = track.youtubeId;
       if (!youtubeId) {
         youtubeId = await this.resolveAndPersistYoutubeId(trackId);
+        if (this.isCancelled(trackId)) return;
         if (!youtubeId) throw new Error('Nenhum áudio correspondente encontrado no YouTube');
         const twin = this.tracks.findReadyByYoutubeId(youtubeId);
         if (twin && twin.id !== trackId && this.tracks.isCached(twin)) {
           const videoPath = this.tracks.isVideoCached(twin) ? twin.videoPath : null;
           this.tracks.update(trackId, { status: 'ready', progress: 1, filePath: twin.filePath, videoPath, error: null });
-          const ready = this.tracks.get(trackId)!;
+          const ready = this.tracks.get(trackId);
+          if (!ready || this.isCancelled(trackId)) return;
           this.emit('ready', ready);
           if (!videoPath) this.ensureVideoBackfill(ready, false, videoPriority);
           return;
@@ -694,12 +751,21 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
       }
 
       await this.acquireDownloadSlot();
+      if (this.isCancelled(trackId)) return;
       const { filePath } = await this.media.download(youtubeId, path.join(this.musicDir, trackId), (fraction) => {
-        this.emitThrottledProgress(trackId, fraction);
+        if (!this.isCancelled(trackId)) this.emitThrottledProgress(trackId, fraction);
       });
+      if (this.isCancelled(trackId)) {
+        this.unlinkSafeIfCancelled(filePath);
+        return;
+      }
       if (!fs.existsSync(filePath)) throw new Error(`Arquivo baixado não encontrado: ${filePath}`);
 
       const fresh = this.tracks.get(trackId);
+      if (!fresh || this.isCancelled(trackId)) {
+        this.unlinkSafeIfCancelled(filePath);
+        return;
+      }
       let videoPath: string | null = fresh && this.hasVideoFile(fresh) ? fresh.videoPath : null;
       if (!videoPath) {
         const twin = this.tracks.findReadyByYoutubeId(youtubeId);
@@ -709,14 +775,17 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
       }
 
       this.tracks.update(trackId, { status: 'ready', progress: 1, filePath, videoPath, error: null });
-      const ready = this.tracks.get(trackId)!;
+      const ready = this.tracks.get(trackId);
+      if (!ready || this.isCancelled(trackId)) return;
       this.emit('ready', ready);
       if (!videoPath) this.ensureVideoBackfill(ready, false, videoPriority);
     } catch (err) {
+      if (this.isCancelled(trackId)) return;
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof YtdlpError) this.log(`[download] falha (${err.kind}) em ${trackId}: ${err.detail}`);
       this.tracks.update(trackId, { status: 'error', error: message });
-      this.emit('failed', this.tracks.get(trackId)!);
+      const failed = this.tracks.get(trackId);
+      if (failed) this.emit('failed', failed);
     }
   }
 }
