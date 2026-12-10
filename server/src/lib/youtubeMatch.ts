@@ -6,7 +6,8 @@ const OFFICIAL_VIDEO_RE =
   /\b(official\s*(music\s*)?video|clipe\s*oficial|videoclipe|v[ií]deo\s*oficial|music\s*video|mv)\b/i;
 const VIDEO_HINT_RE = /\b(video|v[ií]deo|clipe)\b/i;
 const AUDIO_ONLY_RE = /\b(official\s*audio|audio\s*only|[áa]udio\s*oficial|audio)\b/i;
-const LYRIC_VIDEO_RE = /\b(lyric\s*video|lyrics|letra|legendado)\b/i;
+const LYRIC_VIDEO_RE = /\b(lyric\s*video|lyrics?|com\s+letra|letra|legendado)\b/i;
+const OFFICIAL_CHANNEL_RE = /(?:vevo|official|oficial)$/i;
 
 /** Removes parenthetical/bracketed suffixes (e.g. "(Remastered)", "[Live]") and normalizes spacing. */
 export function stripTitleBrackets(value: string): string {
@@ -51,6 +52,7 @@ function hasPhrase(haystack: string, phrase: string): boolean {
 export function isDurationCompatible(
   candidateSec: number | null | undefined,
   targetSec: number | null | undefined,
+  options?: { isOfficialVideo?: boolean },
 ): boolean {
   if (typeof targetSec !== 'number' || !Number.isFinite(targetSec) || targetSec <= 0) {
     return typeof candidateSec !== 'number' || (candidateSec >= 30 && candidateSec <= 900);
@@ -59,6 +61,10 @@ export function isDurationCompatible(
     return false;
   }
   const tolerance = Math.max(15, Math.min(45, Math.round(targetSec * 0.2)));
+  if (options?.isOfficialVideo && candidateSec > targetSec) {
+    const maxUpperTolerance = Math.max(tolerance, 90);
+    return candidateSec - targetSec <= maxUpperTolerance;
+  }
   return Math.abs(candidateSec - targetSec) <= tolerance;
 }
 
@@ -79,7 +85,11 @@ export function pickYoutubeVideoCandidate(
   let best: { result: SearchResult; score: number } | null = null;
   for (const candidate of candidates) {
     if (!candidate.sourceId) continue;
-    if (!isDurationCompatible(candidate.durationSec, track.durationSec)) continue;
+
+    const isLyricVideo = LYRIC_VIDEO_RE.test(candidate.title) && !LYRIC_VIDEO_RE.test(track.title);
+    const isOfficialVideo = OFFICIAL_VIDEO_RE.test(candidate.title) && !isLyricVideo;
+
+    if (!isDurationCompatible(candidate.durationSec, track.durationSec, { isOfficialVideo })) continue;
 
     const noiseMatch = candidate.title.match(NON_CLIP_RE);
     if (noiseMatch && !track.title.toLowerCase().includes(noiseMatch[1].toLowerCase())) continue;
@@ -102,11 +112,12 @@ export function pickYoutubeVideoCandidate(
       artistTokens.some((token) => candidateHaystackWords.has(token));
 
     let score = 0;
-    if (OFFICIAL_VIDEO_RE.test(candidate.title)) score += 4;
-    else if (VIDEO_HINT_RE.test(candidate.title)) score += 2;
-    if (LYRIC_VIDEO_RE.test(candidate.title) && !LYRIC_VIDEO_RE.test(track.title)) score -= 1;
+    if (isOfficialVideo) score += 4;
+    else if (!isLyricVideo && VIDEO_HINT_RE.test(candidate.title)) score += 2;
+    if (isLyricVideo) score -= 4;
     if (AUDIO_ONLY_RE.test(candidate.title) && !AUDIO_ONLY_RE.test(track.title)) score -= 3;
     if (/-\s*topic$/i.test(candidate.artist)) score -= 3;
+    else if (!isLyricVideo && OFFICIAL_CHANNEL_RE.test(candidate.artist)) score += 1;
     if (hasPhrase(normCandidateTitle, normTitle)) score += 3;
     else if (titleMatches) score += 1;
     if (artistMatches) score += 1;
