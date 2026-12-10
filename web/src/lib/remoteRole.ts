@@ -7,7 +7,7 @@ export const REMOTE_HOST_TABS: { id: RemoteHostTab; label: string }[] = [
   { id: 'player', label: 'Player & TV' },
   { id: 'autodj', label: 'Auto-DJ' },
   { id: 'spotify', label: 'Spotify' },
-  { id: 'library', label: 'Acervo & Rede' },
+  { id: 'library', label: 'Acervo' },
 ];
 
 /**

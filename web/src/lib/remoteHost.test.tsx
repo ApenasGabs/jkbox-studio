@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
+import { formatPlaybackToggleLabel, GestureControlPanel, toggleActivePlayback } from '../components/HostControls';
 import { RemoteHostPanel, type RemoteHostPanelProps } from '../components/RemoteHostPanel';
+import { ToastBanner } from '../components/Toast';
+import { DEFAULT_GESTURE_SETTINGS } from './gestureEngine';
 import { Remote } from '../pages/Remote';
 import { api } from './api';
 import { activateHostPin, buildHostControllerUrl, takePinFromUrl } from './hostPin';
@@ -357,5 +359,73 @@ describe('Host vs Convidado no /remote', () => {
     expect(unlockedHtml).toContain('Volume da saída Spotify Connect');
     expect(unlockedHtml).toContain('Diminuir volume da saída ativa');
     expect(unlockedHtml).toContain('Aumentar volume da saída ativa');
+  });
+
+  it('recolhe visualização padrão do palco e gestos em acordeões, rebaixa Instalar, consolida Onde tocar e limpa microcopy (#128)', () => {
+    const playerHtml = renderToStaticMarkup(
+      <RemoteHostPanel
+        {...baseProps}
+        kioskSettings={{
+          defaultStageView: 'video-lyrics',
+          videoLyricsOverlay: true,
+          reactionsEnabled: true,
+          qrAddressMode: 'mdns',
+          gesture: { ...DEFAULT_GESTURE_SETTINGS, enabled: true, dwellMs: 560 },
+        }}
+      />,
+    );
+
+    // Acordeões recolhidos por padrão
+    expect(playerHtml).toContain('data-stage-default-accordion="true"');
+    expect(playerHtml).toContain('aria-expanded="false"');
+    expect(playerHtml).not.toContain('Modo Longa Distância (~2m+)');
+
+    // Instalar rebaixado após Player & TV e Gestos
+    const controlsIdx = playerHtml.indexOf('Player &amp; TV');
+    const gesturesIdx = playerHtml.indexOf('Controle por Gestos (Webcam)');
+    const installIdx = playerHtml.indexOf('data-pwa-install-panel="true"');
+    expect(controlsIdx).toBeGreaterThan(-1);
+    expect(gesturesIdx).toBeGreaterThan(controlsIdx);
+    expect(installIdx).toBeGreaterThan(gesturesIdx);
+
+    // Onde tocar consolidado na aba Spotify (não duplicado em Player & TV)
+    expect(playerHtml).not.toContain('aria-label="Onde tocar"');
+    const spotifyHtml = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="spotify" />);
+    expect(spotifyHtml).toContain('aria-label="Onde tocar"');
+
+    // 4ª aba sem truncamento em 375px e sem Explorar catálogo duplicado
+    expect(REMOTE_HOST_TABS.find((t) => t.id === 'library')?.label).toBe('Acervo');
+    const libraryHtml = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="library" />);
+    expect(libraryHtml).not.toContain('Explorar catálogo');
+
+    // Microcopy limpa (sem jargões técnicos nem emoji ↗)
+    for (const html of [playerHtml, spotifyHtml, libraryHtml]) {
+      expect(html).not.toContain('./data/music');
+      expect(html).not.toContain('Dwell');
+      expect(html).not.toContain('560 ms');
+      expect(html).not.toContain('Mini-HUD');
+      expect(html).not.toContain('↗');
+    }
+    expect(playerHtml).not.toContain('Kiosk');
+
+    // Gestos expandido (ex: no Kiosk) continua usando "Tempo de resposta" em segundos e "Privacidade na TV"
+    const expandedGesturesHtml = renderToStaticMarkup(
+      <GestureControlPanel
+        settings={{ ...DEFAULT_GESTURE_SETTINGS, enabled: true, dwellMs: 560 }}
+        onChange={() => {}}
+      />,
+    );
+    expect(expandedGesturesHtml).toContain('Privacidade na TV');
+    expect(expandedGesturesHtml).toContain('Tempo de resposta');
+    expect(expandedGesturesHtml).toContain('0,56 s');
+    expect(expandedGesturesHtml).not.toContain('Dwell');
+    expect(expandedGesturesHtml).not.toContain('560 ms');
+    expect(expandedGesturesHtml).not.toContain('Mini-HUD');
+
+    // Toast posicionado no topo para não cobrir controles do rodapé
+    const toastHtml = renderToStaticMarkup(<ToastBanner text="Salvo" />);
+    expect(toastHtml).toContain('top-4');
+    expect(toastHtml).toContain('pointer-events-none');
+    expect(toastHtml).not.toContain('bottom-6');
   });
 });

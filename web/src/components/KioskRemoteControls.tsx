@@ -8,7 +8,7 @@ import type {
   KioskStageView,
   VideoMode,
 } from '../lib/types';
-import { VolumeIcon } from './Icons';
+import { ChevronDownIcon, ChevronRightIcon, VolumeIcon } from './Icons';
 
 const STAGE_VIEWS: { id: KioskStageView; label: string }[] = [
   { id: 'cover', label: 'Capa' },
@@ -51,7 +51,9 @@ export function KioskRemoteControls({
   const [reactions, setReactions] = useState(kioskSettings?.reactionsEnabled ?? true);
   const [videoLyricsOverlay, setVideoLyricsOverlay] = useState(kioskSettings?.videoLyricsOverlay ?? false);
   const [defaultView, setDefaultView] = useState<DefaultStageView>(kioskSettings?.defaultStageView ?? 'cover');
+  const [defaultViewOpen, setDefaultViewOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const activeDefaultLabel = DEFAULT_VIEW_OPTIONS.find((o) => o.id === defaultView)?.label ?? 'Capa';
 
   useEffect(() => {
     if (!kioskSettings) return;
@@ -92,7 +94,7 @@ export function KioskRemoteControls({
     <section className="glass flex flex-col gap-3 p-3" aria-label="Player e TV">
       <div className="min-w-0">
         <h3 className="text-sm font-semibold">Player &amp; TV</h3>
-        <p className="text-xs text-zinc-400">Controla o player local e o palco da tela Kiosk em tempo real.</p>
+        <p className="text-xs text-zinc-400">Controla o player local e o palco da TV em tempo real.</p>
       </div>
       <label className="flex items-center gap-2 text-xs text-zinc-300">
         <span className="inline-flex shrink-0 items-center gap-1.5">
@@ -127,39 +129,54 @@ export function KioskRemoteControls({
         ))}
       </div>
 
-      <div className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Visualização padrão do palco
-        </span>
-        <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Visualização padrão do palco da TV">
-          {DEFAULT_VIEW_OPTIONS.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              disabled={busy}
-              aria-pressed={defaultView === option.id}
-              onClick={() => {
-                setDefaultView(option.id);
-                setVideoLyricsOverlay(option.id === 'video-lyrics');
-                void persistSettings(
-                  { defaultStageView: option.id, videoLyricsOverlay: option.id === 'video-lyrics' },
-                  `Padrão do palco: ${option.label}`,
-                );
-              }}
-              className={`min-h-11 rounded-lg px-2.5 py-2 text-xs font-semibold transition disabled:opacity-50 ${
-                defaultView === option.id
-                  ? 'bg-accent text-white'
-                  : 'bg-white/10 text-zinc-200 hover:bg-white/20'
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-        {videoMode === 'off' && (
-          <p className="text-[11px] text-zinc-400">
-            <code>VIDEO_MODE=off</code> no servidor — opções de Clipe usam fallback automático para Capa/Letra.
-          </p>
+      <div className="flex flex-col gap-2 border-t border-white/10 pt-2.5" data-stage-default-accordion="true">
+        <button
+          type="button"
+          aria-expanded={defaultViewOpen}
+          onClick={() => setDefaultViewOpen((open) => !open)}
+          className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-medium text-zinc-200 hover:bg-white/15"
+        >
+          <span className="font-semibold text-zinc-200">Visualização padrão do palco</span>
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-zinc-400">
+            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-zinc-200">
+              {activeDefaultLabel}
+            </span>
+            {defaultViewOpen ? <ChevronDownIcon className="h-4 w-4" /> : <ChevronRightIcon className="h-4 w-4" />}
+          </span>
+        </button>
+        {defaultViewOpen && (
+          <div className="flex flex-col gap-1.5 pt-0.5">
+            <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Visualização padrão do palco da TV">
+              {DEFAULT_VIEW_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={defaultView === option.id}
+                  onClick={() => {
+                    setDefaultView(option.id);
+                    setVideoLyricsOverlay(option.id === 'video-lyrics');
+                    void persistSettings(
+                      { defaultStageView: option.id, videoLyricsOverlay: option.id === 'video-lyrics' },
+                      `Padrão do palco: ${option.label}`,
+                    );
+                  }}
+                  className={`min-h-11 rounded-lg px-2.5 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+                    defaultView === option.id
+                      ? 'bg-accent text-white'
+                      : 'bg-white/10 text-zinc-200 hover:bg-white/20'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            {videoMode === 'off' && (
+              <p className="text-[11px] text-zinc-400">
+                Modo de clipe desativado no servidor — opções de Clipe usam fallback automático para Capa/Letra.
+              </p>
+            )}
+          </div>
         )}
       </div>
 

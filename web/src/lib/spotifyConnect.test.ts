@@ -4,6 +4,7 @@ import {
   describeSpotifyConnectError,
   formatSpotifyOutputBadge,
   formatSpotifyVideoSyncBadge,
+  spotifyDeviceDisambiguator,
   spotifyDeviceIcon,
   spotifyDeviceLabel,
 } from './spotifyConnect';
@@ -60,5 +61,24 @@ describe('spotifyConnect helpers', () => {
     expect(describeSpotifyConnectError(new Error('Falha de rede'))).toEqual({
       message: 'Falha de rede',
     });
+  });
+
+  it('diferencia dispositivos Spotify Connect homônimos por sufixo de ID ou índice', () => {
+    const unique = {
+      id: 'abc1234',
+      name: 'Sala',
+      type: 'Speaker',
+      isActive: false,
+      isRestricted: false,
+      volumePercent: 50,
+      supportsVolume: true,
+    };
+    const fire1 = { ...unique, id: 'dev-fire-ef56', name: 'Amazon FireTV Stick 4K', type: 'TV', volumePercent: 0 };
+    const fire2 = { ...unique, id: 'dev-fire-ab12', name: 'Amazon FireTV Stick 4K', type: 'TV', volumePercent: 0 };
+    const list = [unique, fire1, fire2];
+
+    expect(spotifyDeviceDisambiguator(unique, list)).toBeNull();
+    expect(spotifyDeviceDisambiguator(fire1, list)).toBe('#ef56');
+    expect(spotifyDeviceDisambiguator(fire2, list)).toBe('#ab12');
   });
 });

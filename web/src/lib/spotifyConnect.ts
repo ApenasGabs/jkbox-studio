@@ -1,5 +1,18 @@
 import { ApiError } from './api';
-import type { PlaybackOutput } from './types';
+import type { PlaybackOutput, SpotifyDevice } from './types';
+
+/** Returns a deterministic disambiguator (e.g. `#ef56` or `#2`) when multiple devices share the same name. */
+export function spotifyDeviceDisambiguator(device: SpotifyDevice, devices: SpotifyDevice[]): string | null {
+  const normalized = device.name.trim().toLowerCase();
+  const sameName = devices.filter((d) => d.name.trim().toLowerCase() === normalized);
+  if (sameName.length <= 1) return null;
+  const suffix = device.id.trim().slice(-4);
+  if (suffix && sameName.filter((d) => d.id.trim().slice(-4) === suffix).length === 1) {
+    return `#${suffix}`;
+  }
+  const idx = sameName.findIndex((d) => d.id === device.id);
+  return `#${idx >= 0 ? idx + 1 : 1}`;
+}
 
 const DEVICE_ICONS: Record<string, string> = {
   Speaker: '🔊',

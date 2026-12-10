@@ -20,7 +20,7 @@ import type {
   PlaylistSummary,
   SpotifyStatus,
 } from '../lib/types';
-import { ImageIcon, LibraryIcon, MicIcon, RefreshIcon, SparkleIcon } from './Icons';
+import { ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, ImageIcon, LibraryIcon, MicIcon, RefreshIcon, SparkleIcon } from './Icons';
 
 /** Shared Host controls used by the Kiosk (`⚙︎ Host`) and the Main Controller (`/remote`). */
 export type RunFn = <T>(action: () => Promise<T>, ok?: string | ((result: T) => string)) => Promise<void>;
@@ -423,8 +423,9 @@ export function SpotifyAccountPanel({ spotify, onChanged, run }: SpotifyAccountP
             </a>
           )}
           {spotify.playlistUrl && (
-            <a href={spotify.playlistUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center text-sm text-green-300 underline">
-              Abrir playlist compartilhada ↗
+            <a href={spotify.playlistUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1.5 text-sm text-green-300 underline">
+              <span>Abrir playlist compartilhada</span>
+              <ExternalLinkIcon className="h-3.5 w-3.5 shrink-0" />
             </a>
           )}
           <form
@@ -478,7 +479,7 @@ export function SpotifyAccountPanel({ spotify, onChanged, run }: SpotifyAccountP
 
 interface LibraryMaintenancePanelProps {
   onCatalogChanged: () => void;
-  onOpenCatalog: () => void;
+  onOpenCatalog?: () => void;
   onDiscoverQueueVibe?: () => void;
   run: RunFn;
   children?: ReactNode;
@@ -606,17 +607,19 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
     <section className="glass flex flex-col gap-2 p-4">
       <h3 className="font-semibold">Acervo local &amp; catálogo</h3>
       <p className="text-sm text-zinc-400">
-        Coloque arquivos de áudio em <code>./data/music</code> (formato sugerido: <code>Categoria/Artista/Álbum/01 - Título.mp3</code>) ou organize categorias e álbuns pela interface.
+        Adicione músicas na pasta configurada do servidor (ex.: <code>Categoria/Artista/Álbum/01 - Título.mp3</code>) ou organize categorias e álbuns pela interface.
       </p>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <button
-          type="button"
-          onClick={onOpenCatalog}
-          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:brightness-110"
-        >
-          <LibraryIcon className="h-4 w-4" />
-          <span>Explorar catálogo</span>
-        </button>
+      <div className={`grid grid-cols-1 gap-2 ${onOpenCatalog ? 'sm:grid-cols-2' : ''}`}>
+        {onOpenCatalog && (
+          <button
+            type="button"
+            onClick={onOpenCatalog}
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:brightness-110"
+          >
+            <LibraryIcon className="h-4 w-4" />
+            <span>Explorar catálogo</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() =>
@@ -780,6 +783,8 @@ interface GestureControlPanelProps {
   fps?: number;
   delegate?: 'GPU' | 'CPU' | null;
   onChange: (next: GestureSettings) => void;
+  /** Collapses the advanced gesture controls into an accordion when false (used on `/remote`). */
+  defaultExpanded?: boolean;
 }
 
 const HUD_MODE_OPTIONS: { id: GestureHudMode; label: string; hint: string }[] = [
@@ -807,31 +812,52 @@ export const GestureControlPanel = ({
   fps = 0,
   delegate = null,
   onChange,
+  defaultExpanded = true,
 }: GestureControlPanelProps) => {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const minScalePercent = Math.round(settings.minHandScale * 100);
+  const responseSeconds = (settings.dwellMs / 1000).toFixed(2).replace('.', ',');
 
   return (
     <section className="glass flex flex-col gap-3 p-4" data-kiosk-gesture-panel="true">
       <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-semibold">Controle por Gestos (Webcam)</h3>
-            {settings.enabled && (
-              <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                {status === 'ready'
-                  ? `Ativo${delegate ? ` · ${delegate}` : ''} · ${fps} fps`
-                  : status === 'loading'
-                    ? 'Carregando…'
-                    : status === 'error'
-                      ? 'Erro'
-                      : 'Parado'}
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((open) => !open)}
+          className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 text-left"
+        >
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-semibold">Controle por Gestos (Webcam)</h3>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  settings.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-zinc-400'
+                }`}
+              >
+                {!settings.enabled
+                  ? 'Desativado'
+                  : status === 'ready'
+                    ? `Ativo${delegate ? ` · ${delegate}` : ''} · ${fps} fps`
+                    : status === 'loading'
+                      ? 'Carregando…'
+                      : status === 'error'
+                        ? 'Erro'
+                        : 'Parado'}
               </span>
+            </div>
+            {expanded && (
+              <p className="text-xs text-zinc-400">
+                Comande a TV sem tocar na tela (100% offline, stand-by automático e filtro anti-festa).
+              </p>
             )}
           </div>
-          <p className="text-xs text-zinc-400">
-            Comande o Kiosk sem tocar na tela (100% offline, stand-by a 4 FPS e filtro anti-festa).
-          </p>
-        </div>
+          {expanded ? (
+            <ChevronDownIcon className="h-4 w-4 shrink-0 text-zinc-400" />
+          ) : (
+            <ChevronRightIcon className="h-4 w-4 shrink-0 text-zinc-400" />
+          )}
+        </button>
         <button
           type="button"
           role="switch"
@@ -855,7 +881,13 @@ export const GestureControlPanel = ({
         </button>
       </div>
 
-      {settings.enabled && (
+      {expanded && !settings.enabled && (
+        <p className="border-t border-white/10 pt-2.5 text-xs text-zinc-400">
+          Ative o interruptor acima para ajustar alcance, resolução da câmera e privacidade na TV.
+        </p>
+      )}
+
+      {expanded && settings.enabled && (
         <div className="flex flex-col gap-3 border-t border-white/10 pt-3">
           <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5">
             <div className="min-w-0">
@@ -917,7 +949,7 @@ export const GestureControlPanel = ({
 
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-              Privacidade do Mini-HUD
+              Privacidade na TV
             </span>
             <div className="flex flex-col gap-2">
               {HUD_MODE_OPTIONS.map((opt) => {
@@ -945,8 +977,8 @@ export const GestureControlPanel = ({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-xs">
               <span className="flex justify-between text-zinc-300">
-                <span>Sustentação (Dwell)</span>
-                <span className="font-mono">{settings.dwellMs} ms</span>
+                <span>Tempo de resposta</span>
+                <span className="font-mono">{responseSeconds} s</span>
               </span>
               <input
                 type="range"
