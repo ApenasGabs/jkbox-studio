@@ -89,6 +89,7 @@ import {
   useJukebox,
 } from '../lib/useJukebox';
 import { useKioskInput } from '../lib/useKioskInput';
+import { createStandbyWakeTrigger } from '../lib/kioskStandby';
 import {
   type GestureAction,
   type GestureContextMode,
@@ -180,6 +181,8 @@ export function Kiosk() {
     smartShuffle,
     setSmartShuffle,
     kioskSettings: liveKioskSettings,
+    standby,
+    setStandby,
     position,
     downloads,
     lyricsOffset,
@@ -337,7 +340,7 @@ export function Kiosk() {
   const current = isSpotifyFollow ? followCurrentEntry : nowPlaying?.item;
   const spotifyTimeSec = useInterpolatedTime(
     activePosition,
-    Boolean(current) && isSpotifyOutput,
+    Boolean(current) && isSpotifyOutput && !standby,
     connected,
     current?.track.durationSec,
   );
@@ -378,7 +381,17 @@ export function Kiosk() {
     lyricsOffset,
   );
 
-  const refreshConfig = useCallback(() => api.config().then(setConfig).catch(() => {}), []);
+  const refreshConfig = useCallback(
+    () =>
+      api
+        .config()
+        .then((next) => {
+          setConfig(next);
+          if (typeof next.standby === 'boolean') setStandby(next.standby);
+        })
+        .catch(() => {}),
+    [setStandby],
+  );
   usePwaAccessSync({
     hasHostAccess: Boolean(config && (!config.hostPinRequired || kioskHostAuthorized)) && !guestModeOpen,
   });
@@ -563,13 +576,13 @@ export function Kiosk() {
     video.muted = true;
     video.defaultMuted = true;
     video.src = api.videoUrl(mediaTargets.videoTrackId, current?.track.youtubeId);
-    if (!initialPaused) {
+    if (!initialPaused && !standby) {
       video.play().catch((err) => {
         // Muted autoplay or rapid stage-switch abort is retried on the next sync tick.
         void err;
       });
     }
-  }, [mediaTargets.videoQueueId, mediaTargets.videoTrackId, current?.track.youtubeId, isSpotifyOutput, clearMediaElement]);
+  }, [mediaTargets.videoQueueId, mediaTargets.videoTrackId, current?.track.youtubeId, isSpotifyOutput, clearMediaElement, standby]);
 
   useEffect(() => {
     setFollowStageOverride(null);
@@ -580,6 +593,10 @@ export function Kiosk() {
   useEffect(() => {
     const video = videoRef.current;
     if (mediaTargets.videoQueueId === null || !current || !video) {
+      return;
+    }
+    if (standby) {
+      if (!video.paused) video.pause();
       return;
     }
     video.muted = true;
@@ -632,6 +649,7 @@ export function Kiosk() {
     activePosition.paused,
     time.current,
     playing,
+    standby,
   ]);
 
   useEffect(() => {
@@ -661,7 +679,7 @@ export function Kiosk() {
 
   // Manage YouTube embed URL only when entering/leaving Clipe mode in embed mode (never on time ticks).
   useEffect(() => {
-    if (effectiveStageMode === 'video' && !videoAvailableInCache && videoAvailableInEmbed && current?.track.youtubeId) {
+    if (!standby && effectiveStageMode === 'video' && !videoAvailableInCache && videoAvailableInEmbed && current?.track.youtubeId) {
       const startSec = latestEmbedStartSecRef.current;
       const shouldPlay = latestEmbedPlayingRef.current;
       embedSyncRef.current = {
@@ -676,7 +694,7 @@ export function Kiosk() {
       embedSyncRef.current = null;
       setEmbedSrc(null);
     }
-  }, [effectiveStageMode, videoAvailableInCache, videoAvailableInEmbed, current?.id, current?.track.youtubeId, isSpotifyOutput]);
+  }, [standby, effectiveStageMode, videoAvailableInCache, videoAvailableInEmbed, current?.id, current?.track.youtubeId, isSpotifyOutput]);
 
   // Listen to YouTube embed postMessage time reports when active so drift sync stays accurate.
   useEffect(() => {
@@ -1312,8 +1330,52 @@ export function Kiosk() {
     };
   }, [autoHideActive, effectiveStageMode, current?.id]);
 
+  const standbyRef = useRef(standby);
+  standbyRef.current = standby;
+  const standbyEnteredAtRef = useRef(0);
+
+  useEffect(() => {
+    if (standby) {
+      standbyEnteredAtRef.current = Date.now();
+    }
+  }, [standby]);
+
+  const wakeFromStandbyViaApi = useMemo(
+    () =>
+      createStandbyWakeTrigger({
+        isStandby: () => standbyRef.current,
+        wakeApi: () => api.kioskStandby(false),
+        onWakeResolved: setStandby,
+      }),
+    [setStandby],
+  );
+
+  useEffect(() => {
+    if (!standby) return;
+    const onWakeEvent = () => wakeFromStandbyViaApi();
+    const onMouseMove = () => {
+      if (Date.now() - standbyEnteredAtRef.current > 1000) {
+        wakeFromStandbyViaApi();
+      }
+    };
+    window.addEventListener('keydown', onWakeEvent);
+    window.addEventListener('pointerdown', onWakeEvent, { passive: true });
+    window.addEventListener('touchstart', onWakeEvent, { passive: true });
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    return () => {
+      window.removeEventListener('keydown', onWakeEvent);
+      window.removeEventListener('pointerdown', onWakeEvent);
+      window.removeEventListener('touchstart', onWakeEvent);
+      window.removeEventListener('mousemove', onMouseMove);
+    };
+  }, [standby, wakeFromStandbyViaApi]);
+
   const handleKioskCommand = useCallback(
     (command: KioskCommand) => {
+      if (standbyRef.current) {
+        wakeFromStandbyViaApi();
+        return;
+      }
       wakeCinemaRef.current?.();
 
       if (!unlocked) {
@@ -1468,6 +1530,10 @@ export function Kiosk() {
 
   const handleGestureAction = useCallback(
     (action: GestureAction) => {
+      if (standbyRef.current) {
+        wakeFromStandbyViaApi();
+        return;
+      }
       wakeCinemaRef.current?.();
 
       if (!unlocked) {
@@ -1545,6 +1611,7 @@ export function Kiosk() {
       effectiveConfig?.videoMode,
       catalogOpen,
       handleKioskCommand,
+      wakeFromStandbyViaApi,
     ],
   );
 
@@ -1636,12 +1703,13 @@ export function Kiosk() {
     // Desktop (lg+): fixed full-height split layout.
     <div
       ref={kioskRef}
+      data-standby={standby ? 'true' : 'false'}
       className={`relative flex min-h-full flex-col overflow-x-hidden bg-ink lg:h-full lg:flex-row lg:overflow-hidden ${
         controlsHidden ? 'cursor-none' : ''
       }`}
     >
       {/* Blurred backdrop from the album art */}
-      {backdrop && (
+      {backdrop && !standby && (
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <div className="absolute inset-0 scale-110 bg-cover bg-center opacity-25 blur-3xl" style={{ backgroundImage: backdrop }} />
         </div>
@@ -2249,7 +2317,7 @@ export function Kiosk() {
         </div>
       )}
 
-      <LiveReactionsOverlay reactions={reactions} enabled={reactionsEnabled} />
+      <LiveReactionsOverlay reactions={reactions} enabled={reactionsEnabled && !standby} />
 
       {queueDrawerOpen && sidebarCollapsed && (
         <div
@@ -2326,7 +2394,7 @@ export function Kiosk() {
       )}
 
       <GestureHudOverlay
-        enabled={gestureSettings.enabled}
+        enabled={gestureSettings.enabled && !standby}
         hudMode={gestureSettings.hudMode}
         longRange={gestureSettings.longRange}
         context={gestureContext}
@@ -2341,6 +2409,18 @@ export function Kiosk() {
         videoRef={gestureWebcam.videoRef}
         canvasRef={gestureWebcam.canvasRef}
       />
+
+      {standby && (
+        <div
+          data-testid="kiosk-standby-overlay"
+          role="status"
+          aria-label="Tela em standby"
+          onClick={wakeFromStandbyViaApi}
+          className="fixed inset-0 z-50 flex cursor-pointer items-center justify-center bg-black text-zinc-700 select-none"
+        >
+          <span className="sr-only">Tela em standby. Toque ou pressione qualquer tecla para acordar.</span>
+        </div>
+      )}
 
       {settingsOpen && (
         <HostPanel

@@ -10,6 +10,7 @@ import type {
   GuestLimitsConfig,
   GuestLimitsPatch,
   KioskControl,
+  KioskPowerStatus,
   KioskSettings,
   KioskSettingsPatch,
   MdnsStatus,
@@ -87,6 +88,9 @@ export interface RemoteHostPanelProps {
   initialMediaStatus?: MediaStatus | null;
   /** Overrides the TV transport (tests). */
   kioskSend?: (control: KioskControl) => Promise<unknown>;
+  standby?: boolean;
+  powerStatus?: KioskPowerStatus | null;
+  onToggleStandby?: (on: boolean) => Promise<unknown>;
 }
 
 /** Main Controller panel on `/remote`: full parity with the Kiosk `⚙︎ Host`, split in phone-friendly tabs. */
@@ -125,6 +129,9 @@ export function RemoteHostPanel({
   initialTab = 'player',
   initialMediaStatus,
   kioskSend,
+  standby,
+  powerStatus,
+  onToggleStandby,
 }: RemoteHostPanelProps) {
   const [tab, setTab] = useState<RemoteHostTab>(initialTab);
   const [mediaStatus, setMediaStatus] = useState<MediaStatus | null>(initialMediaStatus ?? null);
@@ -366,6 +373,9 @@ export function RemoteHostPanel({
                 onUpdateKioskSettings={onUpdateKioskSettings}
                 volume={localVolume}
                 onVolumeChange={onLocalVolumeChange}
+                standby={standby}
+                powerStatus={powerStatus}
+                onToggleStandby={onToggleStandby}
                 send={kioskSend}
               />
               <GuestLimitsPanel
