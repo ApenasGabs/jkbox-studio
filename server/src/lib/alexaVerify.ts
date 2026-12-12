@@ -33,6 +33,8 @@ export function validateCertChainUrl(raw: string | undefined): string {
   } catch {
     throw new AlexaVerificationError('SignatureCertChainUrl inválida');
   }
+  // Decoded backslashes/`?`/`#`/`%` would be re-interpreted by the URL parser (`\` → `/`) and escape /echo.api/.
+  if (/[\\?#%]/.test(decodedPath)) throw new AlexaVerificationError('SignatureCertChainUrl inválida');
   const normalizedPath = path.posix.normalize(decodedPath);
   if (
     url.protocol !== 'https:' ||
@@ -47,7 +49,11 @@ export function validateCertChainUrl(raw: string | undefined): string {
     throw new AlexaVerificationError('SignatureCertChainUrl fora do domínio da Amazon');
   }
   // Canonical cache key: no port/query/fragment variations can create new entries.
-  return `https://s3.amazonaws.com${normalizedPath}`;
+  const canonical = new URL(normalizedPath, 'https://s3.amazonaws.com');
+  if (canonical.search !== '' || canonical.hash !== '' || !canonical.pathname.startsWith('/echo.api/')) {
+    throw new AlexaVerificationError('SignatureCertChainUrl fora do domínio da Amazon');
+  }
+  return canonical.toString();
 }
 
 export function parsePemChain(pem: string): X509Certificate[] {

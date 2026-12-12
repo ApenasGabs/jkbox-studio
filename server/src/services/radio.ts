@@ -82,6 +82,8 @@ interface DecoderState {
 
 const RESTART_MIN_MS = 1_000;
 const RESTART_MAX_MS = 30_000;
+/** The encoder must stay up this long before a crash resets the restart backoff. */
+const STABLE_UPTIME_MS = 30_000;
 
 export class RadioService {
   private readonly listeners = new Set<RadioListener>();
@@ -221,10 +223,8 @@ export class RadioService {
   private startEncoder(): void {
     const proc = this.spawn(this.ffmpegPath, encoderArgs(this.bitrateKbps));
     this.encoder = proc;
-    proc.stdout?.on('data', (chunk: Buffer) => {
-      this.restartDelayMs = RESTART_MIN_MS; // healthy again
-      this.broadcast(chunk);
-    });
+    const startedAt = this.now();
+    proc.stdout?.on('data', (chunk: Buffer) => this.broadcast(chunk));
     proc.stderr?.on('data', (chunk: Buffer) => this.log(`[radio] ffmpeg(encoder): ${String(chunk).trim()}`));
     proc.stdin?.on('error', () => undefined); // EPIPE when the encoder dies; handled on 'exit'.
     // spawn failures (e.g. ENOENT) may emit 'error' without 'exit': both paths share one idempotent handler.
@@ -232,6 +232,7 @@ export class RadioService {
       if (this.encoder !== proc) return;
       this.encoder = null;
       if (!this.running) return;
+      if (this.now() - startedAt >= STABLE_UPTIME_MS) this.restartDelayMs = RESTART_MIN_MS; // was healthy
       const delay = this.restartDelayMs;
       this.restartDelayMs = Math.min(RESTART_MAX_MS, delay * 2);
       this.log(`[radio] encoder parou (${reason}); reiniciando em ${Math.round(delay / 1000)} s`);

@@ -45,6 +45,10 @@ describe('validateCertChainUrl', () => {
     'https://s3.amazonaws.com/echo.api/echo-api-cert.pem?x=1',
     'https://s3.amazonaws.com/echo.api/echo-api-cert.pem#frag',
     'https://user:pw@s3.amazonaws.com/echo.api/echo-api-cert.pem',
+    'https://s3.amazonaws.com/echo.api/..%5C..%5Cevil%5Ccert.pem',
+    'https://s3.amazonaws.com/echo.api/a%3Fx=1',
+    'https://s3.amazonaws.com/echo.api/a%23frag',
+    'https://s3.amazonaws.com/echo.api/a%2525.pem',
   ])('rejects %s', (url) => {
     expect(() => validateCertChainUrl(url)).toThrow(AlexaVerificationError);
   });

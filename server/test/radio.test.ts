@@ -217,6 +217,25 @@ describe('RadioService (#157)', () => {
     expect(t.logs.some((m) => m.includes('ENOENT'))).toBe(true);
   });
 
+  it('keeps backing off for an encoder that crashes soon after producing output; resets after stable uptime', async () => {
+    const t = setup(null);
+    t.radio.addListener(listener().stream);
+    t.encoders()[0]!.stdout.write(Buffer.from('frame')); // output before crashing must NOT reset the backoff
+    t.encoders()[0]!.emit('exit', 1, null);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.encoders()).toHaveLength(2);
+    t.encoders()[1]!.stdout.write(Buffer.from('frame'));
+    t.encoders()[1]!.emit('exit', 1, null);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(t.encoders()).toHaveLength(2); // 2 s backoff, not reset to 1 s
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.encoders()).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(30_000); // stable for 30 s
+    t.encoders()[2]!.emit('exit', 1, null);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.encoders()).toHaveLength(4);
+  });
+
   it('restarts a crashed encoder while listeners remain', async () => {
     const t = setup(null);
     t.radio.addListener(listener().stream);
