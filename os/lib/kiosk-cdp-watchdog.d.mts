@@ -9,6 +9,7 @@ export interface WatchdogConfig {
   cdpPort: number;
   kioskUrl: string;
   healthUrl: string;
+  powerUrl?: string;
   intervalMs: number;
   threshold: number;
 }
@@ -17,6 +18,12 @@ export function parseWatchdogArgs(argv: string[], env?: NodeJS.ProcessEnv): Watc
 export function isKioskTabCandidate(target: unknown): target is CdpTarget;
 export function selectKioskPage(targets: unknown, kioskUrl: string): CdpTarget | null;
 export function isPageBroken(target: unknown): boolean;
+export function derivePowerUrl(healthUrl: string): string;
+export function isBackendInStandby(options?: {
+  healthUrl?: string;
+  powerUrl?: string;
+  fetchFn?: typeof fetch;
+}): Promise<boolean>;
 export function isBackendHealthy(healthUrl: string, fetchFn?: typeof fetch): Promise<boolean>;
 export function sendCdpNavigate(
   wsUrl: string,
@@ -27,6 +34,7 @@ export function createWatchdogState(options: {
   cdpPort: number;
   kioskUrl: string;
   healthUrl: string;
+  powerUrl?: string;
   threshold?: number;
   fetchFn?: typeof fetch;
   navigateFn?: (wsUrl: string, targetUrl: string) => Promise<boolean>;
@@ -36,6 +44,7 @@ export function createWatchdogState(options: {
     | 'cdp_unavailable'
     | 'no_page'
     | 'healthy'
+    | 'standby'
     | 'broken_pending'
     | 'backend_unhealthy'
     | 'healed'

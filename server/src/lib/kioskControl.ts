@@ -6,6 +6,8 @@ export type KioskControl =
   | { action: 'play' }
   | { action: 'pause' }
   | { action: 'toggle' }
+  | { action: 'standby' }
+  | { action: 'wake' }
   | { action: 'volume'; value: number }
   | { action: 'stage'; value: KioskStageView }
   | { action: 'reactions'; value: boolean }
@@ -22,6 +24,8 @@ export function parseKioskControl(body: unknown): ParseKioskControlResult {
     case 'play':
     case 'pause':
     case 'toggle':
+    case 'standby':
+    case 'wake':
       return { ok: true, control: { action } };
     case 'volume':
       if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) {
@@ -38,6 +42,9 @@ export function parseKioskControl(body: unknown): ParseKioskControlResult {
       if (typeof value !== 'boolean') return { ok: false, error: 'value deve ser booleano' };
       return { ok: true, control: { action, value } };
     default:
-      return { ok: false, error: 'action deve ser play, pause, toggle, volume, stage, reactions ou videoLyricsOverlay' };
+      return {
+        ok: false,
+        error: 'action deve ser play, pause, toggle, standby, wake, volume, stage, reactions ou videoLyricsOverlay',
+      };
   }
 }

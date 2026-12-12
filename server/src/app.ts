@@ -133,6 +133,7 @@ export const createApp = ({
       spotifyFollow: jukebox.spotifyFollowState,
       kioskSettings: jukebox.kioskSettings,
       guestLimits: jukebox.guestLimits,
+      standby: jukebox.standby,
       spotify: spotify.status(),
       mdns: mdns?.status() ?? null,
     });
@@ -292,9 +293,35 @@ export const createApp = ({
       jukebox.updateKioskSettings({ reactionsEnabled: parsed.control.value });
     } else if (parsed.control.action === 'videoLyricsOverlay') {
       jukebox.updateKioskSettings({ videoLyricsOverlay: parsed.control.value });
+    } else if (parsed.control.action === 'standby') {
+      jukebox.setStandby(true, 'kiosk_control');
+    } else if (parsed.control.action === 'wake') {
+      jukebox.setStandby(false, 'kiosk_control');
+    } else if (
+      (parsed.control.action === 'play' || parsed.control.action === 'toggle') &&
+      jukebox.playbackOutput.type === 'local'
+    ) {
+      jukebox.wakeFromStandby('kiosk_control');
     }
     jukebox.emit('kiosk_control', parsed.control);
     res.json({ ok: true, control: parsed.control });
+  });
+
+  api.post('/kiosk/standby', requireHost, (req, res) => {
+    const on = req.body?.on;
+    if (typeof on !== 'boolean') {
+      return void res.status(400).json({ error: 'on deve ser booleano' });
+    }
+    jukebox.setStandby(on, 'api');
+    res.json({ ok: true, standby: jukebox.standby });
+  });
+
+  api.get('/kiosk/power', async (_req, res, next) => {
+    try {
+      res.json(await jukebox.getPowerStatus());
+    } catch (err) {
+      next(err);
+    }
   });
 
   api.patch('/kiosk/settings', requireHost, (req, res) => {
@@ -421,6 +448,7 @@ export const createApp = ({
       autoDj: jukebox.autoDjConfig,
       autoDjNext: jukebox.autoDjNextTrack,
       guestLimits: jukebox.guestLimits,
+      standby: jukebox.standby,
     });
   });
 
@@ -886,6 +914,9 @@ export const createApp = ({
         playNext: playNext === true,
         bypassGuestLimits: isHost(req),
       });
+      if (playNext === true && jukebox.playbackOutput.type === 'local') {
+        jukebox.wakeFromStandby('play_next');
+      }
       res.status(outcome.duplicate ? 200 : 201).json(outcome);
     } catch (err) {
       next(err);
@@ -927,6 +958,9 @@ export const createApp = ({
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id < 1) throw new QueueError('ID inválido', 400);
       const item = queue.playNext(id);
+      if (jukebox.playbackOutput.type === 'local') {
+        jukebox.wakeFromStandby('play_next');
+      }
       res.json({ item, ...queue.state() });
     } catch (err) {
       next(err);

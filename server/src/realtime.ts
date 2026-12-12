@@ -63,7 +63,9 @@ export type ServerMessage =
       smartShuffle: SmartShuffleState;
       kioskSettings: KioskSettings;
       guestLimits: GuestLimitsConfig;
+      standby: boolean;
     }
+  | { type: 'standby'; standby: boolean }
   | { type: 'spotify_follow'; spotifyFollow: SpotifyFollowState }
   | { type: 'spotify_follow_progress'; positionSec: number; paused: boolean }
   | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
@@ -204,6 +206,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         smartShuffle: jukebox.smartShuffleState,
         kioskSettings: jukebox.kioskSettings,
         guestLimits: jukebox.guestLimits,
+        standby: jukebox.standby,
       });
     });
   };
@@ -231,6 +234,8 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
   const onLibraryDeleted = (deletedTrackIds: string[]) =>
     broadcast({ type: 'library_updated', deletedTrackIds });
   jukebox.on('library_deleted', onLibraryDeleted);
+  const onStandby = (standby: boolean) => broadcast({ type: 'standby', standby });
+  jukebox.on('standby', onStandby);
   queue.on('progress', (positionSec, paused) => broadcast({ type: 'progress', positionSec, paused }));
   const onDownload = (track: { id: string; status: string; progress: number; error: string | null }) =>
     broadcast({ type: 'download', trackId: track.id, status: track.status, progress: track.progress, error: track.error });
@@ -306,6 +311,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         smartShuffle: jukebox.smartShuffleState,
         kioskSettings: jukebox.kioskSettings,
         guestLimits: jukebox.guestLimits,
+        standby: jukebox.standby,
       } satisfies ServerMessage),
     );
     socket.send(
@@ -356,6 +362,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         const phase = msg.phase === undefined ? 'press' : String(msg.phase).trim().toLowerCase();
         if (!ALLOWED_INPUT_PHASES.has(phase)) return;
         const source = sanitizeInputSource(msg.source);
+        jukebox.wakeFromStandby('kiosk_input');
         broadcast({
           type: 'input',
           command: command as KioskCommand,

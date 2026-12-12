@@ -3,12 +3,13 @@ import { api } from '../lib/api';
 import type {
   DefaultStageView,
   KioskControl,
+  KioskPowerStatus,
   KioskSettings,
   KioskSettingsPatch,
   KioskStageView,
   VideoMode,
 } from '../lib/types';
-import { ChevronDownIcon, ChevronRightIcon, VolumeIcon } from './Icons';
+import { ChevronDownIcon, ChevronRightIcon, PowerIcon, VolumeIcon } from './Icons';
 
 const STAGE_VIEWS: { id: KioskStageView; label: string }[] = [
   { id: 'cover', label: 'Capa' },
@@ -24,6 +25,15 @@ const DEFAULT_VIEW_OPTIONS: { id: DefaultStageView; label: string }[] = [
   { id: 'lyrics', label: 'Letra' },
 ];
 
+const AUTO_STANDBY_OPTIONS: { value: number; label: string }[] = [
+  { value: 0, label: 'Desligado' },
+  { value: 5, label: '5 min' },
+  { value: 10, label: '10 min' },
+  { value: 15, label: '15 min' },
+  { value: 30, label: '30 min' },
+  { value: 60, label: '60 min' },
+];
+
 interface KioskRemoteControlsProps {
   onToast: (message: string, error?: boolean) => void;
   kioskSettings?: KioskSettings | null;
@@ -31,6 +41,9 @@ interface KioskRemoteControlsProps {
   onUpdateKioskSettings?: (patch: KioskSettingsPatch) => Promise<unknown>;
   volume?: number;
   onVolumeChange?: (volume: number) => void;
+  standby?: boolean;
+  powerStatus?: KioskPowerStatus | null;
+  onToggleStandby?: (on: boolean) => Promise<unknown>;
   /** Overrides the transport (tests). */
   send?: (control: KioskControl) => Promise<unknown>;
 }
@@ -43,6 +56,9 @@ export function KioskRemoteControls({
   onUpdateKioskSettings,
   volume: controlledVolume,
   onVolumeChange,
+  standby: controlledStandby,
+  powerStatus: controlledPowerStatus,
+  onToggleStandby,
   send = api.kioskControl,
 }: KioskRemoteControlsProps) {
   const [uncontrolledVolume, setUncontrolledVolume] = useState(80);
@@ -51,15 +67,39 @@ export function KioskRemoteControls({
   const [reactions, setReactions] = useState(kioskSettings?.reactionsEnabled ?? true);
   const [videoLyricsOverlay, setVideoLyricsOverlay] = useState(kioskSettings?.videoLyricsOverlay ?? false);
   const [defaultView, setDefaultView] = useState<DefaultStageView>(kioskSettings?.defaultStageView ?? 'cover');
+  const [autoStandbyMinutes, setAutoStandbyMinutes] = useState<number>(kioskSettings?.autoStandbyMinutes ?? 0);
+  const [fetchedPowerStatus, setFetchedPowerStatus] = useState<KioskPowerStatus | null>(null);
   const [defaultViewOpen, setDefaultViewOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const activeDefaultLabel = DEFAULT_VIEW_OPTIONS.find((o) => o.id === defaultView)?.label ?? 'Capa';
+  const effectivePowerStatus = controlledPowerStatus !== undefined ? controlledPowerStatus : fetchedPowerStatus;
+  const effectiveStandby = controlledStandby ?? effectivePowerStatus?.standby ?? false;
+  const powerUnavailable = effectivePowerStatus?.backend === 'none';
+
+  useEffect(() => {
+    if (controlledPowerStatus !== undefined) return;
+    let cancelled = false;
+    api
+      .kioskPower()
+      .then((status) => {
+        if (!cancelled) setFetchedPowerStatus(status);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.warn('[KioskRemoteControls] Falha ao carregar status de energia:', err);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [controlledPowerStatus]);
 
   useEffect(() => {
     if (!kioskSettings) return;
     setReactions(kioskSettings.reactionsEnabled);
     setVideoLyricsOverlay(kioskSettings.videoLyricsOverlay);
     setDefaultView(kioskSettings.defaultStageView);
+    setAutoStandbyMinutes(kioskSettings.autoStandbyMinutes ?? 0);
   }, [kioskSettings]);
 
   const dispatch = async (control: KioskControl, ok?: string) => {
@@ -90,11 +130,62 @@ export function KioskRemoteControls({
     }
   };
 
+  const handleStandbyToggle = async (nextOn: boolean) => {
+    setBusy(true);
+    try {
+      if (onToggleStandby) {
+        await onToggleStandby(nextOn);
+      } else {
+        await api.kioskStandby(nextOn);
+        const status = await api.kioskPower().catch(() => null);
+        if (status) setFetchedPowerStatus(status);
+      }
+      onToast(nextOn ? 'Tela em standby' : 'Tela ligada');
+    } catch (err) {
+      onToast((err as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="glass flex flex-col gap-3 p-3" aria-label="Player e TV">
-      <div className="min-w-0">
-        <h3 className="text-sm font-semibold">Player &amp; TV</h3>
-        <p className="text-xs text-zinc-400">Controla o player local e o palco da TV em tempo real.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold">Player &amp; TV</h3>
+          <p className="text-xs text-zinc-400">Controla o player local e o palco da TV em tempo real.</p>
+        </div>
+        {effectiveStandby && (
+          <span
+            data-testid="kiosk-controls-standby-badge"
+            className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200"
+          >
+            <PowerIcon className="h-3 w-3" />
+            <span>Tela em standby</span>
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-1.5 rounded-xl border border-white/10 bg-white/5 p-2.5">
+        <button
+          type="button"
+          data-testid="kiosk-standby-toggle"
+          disabled={busy || powerUnavailable}
+          onClick={() => void handleStandbyToggle(!effectiveStandby)}
+          className={`inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+            effectiveStandby
+              ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
+              : 'border-white/15 bg-white/10 text-zinc-100 hover:bg-white/20'
+          }`}
+        >
+          <PowerIcon className="h-4 w-4" />
+          <span>{effectiveStandby ? 'Ligar tela' : 'Desligar tela'}</span>
+        </button>
+        {powerUnavailable && (
+          <p data-testid="kiosk-power-unavailable-hint" className="text-[11px] text-zinc-400">
+            Controle de energia da tela indisponível neste ambiente (nenhum backend DPMS/backlight/CEC detectado).
+          </p>
+        )}
       </div>
       <label className="flex items-center gap-2 text-xs text-zinc-300">
         <span className="inline-flex shrink-0 items-center gap-1.5">
@@ -219,6 +310,42 @@ export function KioskRemoteControls({
         <span>Reações ao vivo na TV</span>
         <span className={reactions ? 'text-emerald-300' : 'text-zinc-400'}>{reactions ? 'Ligadas' : 'Desligadas'}</span>
       </button>
+
+      <div className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-zinc-200">Standby automático</span>
+          <span className="text-[11px] text-zinc-400">
+            {autoStandbyMinutes === 0 ? 'Desligado' : `${autoStandbyMinutes} min sem tocar`}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Standby automático da tela">
+          {AUTO_STANDBY_OPTIONS.map((option) => {
+            const active = autoStandbyMinutes === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                disabled={busy}
+                aria-pressed={active}
+                onClick={() => {
+                  setAutoStandbyMinutes(option.value);
+                  void persistSettings(
+                    { autoStandbyMinutes: option.value },
+                    option.value === 0 ? 'Standby automático desligado' : `Standby automático: ${option.label}`,
+                  );
+                }}
+                className={`min-h-11 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                  active
+                    ? 'border-white bg-white text-zinc-900'
+                    : 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/15'
+                }`}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </section>
   );
 }

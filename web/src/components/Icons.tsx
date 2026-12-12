@@ -20,6 +20,15 @@ function IconBase({ className = 'h-4 w-4', children, ...props }: IconProps) {
   );
 }
 
+export function PowerIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 2v10" />
+      <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+    </IconBase>
+  );
+}
+
 export function SearchIcon(props: IconProps) {
   return (
     <IconBase {...props}>

@@ -25,6 +25,7 @@ describe('Phase 2 Etapa 3 OS scripts & manifests', () => {
       'os/jkbox-usb-mount.sh',
       'os/jkbox-wifi-fallback.sh',
       'os/jkbox-kiosk-browser.sh',
+      'os/jkbox-display.sh',
       'os/jkbox-hostname.sh',
     ];
     for (const rel of scripts) {
@@ -81,6 +82,12 @@ describe('Phase 2 Etapa 3 OS scripts & manifests', () => {
       '3000',
     ]);
     expect(normalizedOut).toContain('http://gabisa.local:3000');
+
+    const installScript = fs.readFileSync(path.join(REPO_ROOT, 'os', 'install-kiosk.sh'), 'utf8');
+    expect(installScript).toContain('v4l-utils');
+    expect(installScript).toContain('cec-utils');
+    expect(installScript).toContain('video');
+    expect(installScript).toContain('jkbox-display.sh');
   });
 
   it('automounts USB drive read-only into /data/music/usb-* and triggers /api/library/rescan with HOST_PIN', async () => {

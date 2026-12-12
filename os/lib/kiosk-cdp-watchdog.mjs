@@ -22,6 +22,7 @@ export function parseWatchdogArgs(argv, env = process.env) {
   }
   let kioskUrl = env.JKBOX_KIOSK_URL || '';
   let healthUrl = '';
+  let powerUrl = env.JKBOX_KIOSK_POWER_URL || '';
   let intervalMs = Number.parseInt(env.JKBOX_KIOSK_WATCHDOG_INTERVAL_MS || String(DEFAULT_INTERVAL_MS), 10);
   if (!Number.isInteger(intervalMs) || intervalMs < 50) {
     intervalMs = DEFAULT_INTERVAL_MS;
@@ -42,6 +43,8 @@ export function parseWatchdogArgs(argv, env = process.env) {
       kioskUrl = argv[++i];
     } else if (arg === '--health-url' && i + 1 < argv.length) {
       healthUrl = argv[++i];
+    } else if (arg === '--power-url' && i + 1 < argv.length) {
+      powerUrl = argv[++i];
     } else if (arg === '--interval-ms' && i + 1 < argv.length) {
       const parsed = Number.parseInt(argv[++i], 10);
       if (Number.isInteger(parsed) && parsed >= 50) {
@@ -55,7 +58,11 @@ export function parseWatchdogArgs(argv, env = process.env) {
     }
   }
 
-  return { cdpPort, kioskUrl, healthUrl, intervalMs, threshold };
+  if (!powerUrl && healthUrl) {
+    powerUrl = derivePowerUrl(healthUrl);
+  }
+
+  return { cdpPort, kioskUrl, healthUrl, powerUrl, intervalMs, threshold };
 }
 
 /**
@@ -110,6 +117,44 @@ export function isPageBroken(target) {
   if (url === 'about:blank' || url.startsWith('about:blank#')) return true;
   if (url.startsWith('chrome-error://')) return true;
   if (title.length === 0) return true;
+  return false;
+}
+
+/**
+ * Derives `/api/kiosk/power` URL from a `/api/health` URL on the same origin.
+ */
+export function derivePowerUrl(healthUrl) {
+  if (!healthUrl) return '';
+  try {
+    const url = new URL(healthUrl);
+    url.pathname = '/api/kiosk/power';
+    url.search = '';
+    return url.toString();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Checks whether the backend reports standby mode via `/api/kiosk/power` or `/api/health`.
+ */
+export async function isBackendInStandby({ healthUrl = '', powerUrl = '', fetchFn = fetch } = {}) {
+  const candidates = [powerUrl, healthUrl].filter(Boolean);
+  for (const url of candidates) {
+    try {
+      const res = await fetchFn(url, {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(2000),
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data && (data.standby === true || data.kioskStandby === true)) {
+        return true;
+      }
+    } catch {
+      // ignore unreachable/unsupported endpoint and try next candidate
+    }
+  }
   return false;
 }
 
@@ -208,12 +253,14 @@ export function createWatchdogState({
   cdpPort,
   kioskUrl,
   healthUrl,
+  powerUrl,
   threshold = DEFAULT_THRESHOLD,
   fetchFn = fetch,
   navigateFn = sendCdpNavigate,
   log = console.error,
 }) {
   let consecutiveBroken = 0;
+  const resolvedPowerUrl = powerUrl ?? derivePowerUrl(healthUrl);
 
   return async function tick() {
     let targets;
@@ -240,6 +287,11 @@ export function createWatchdogState({
     if (!isPageBroken(page)) {
       consecutiveBroken = 0;
       return { action: 'healthy' };
+    }
+
+    if (await isBackendInStandby({ healthUrl, powerUrl: resolvedPowerUrl, fetchFn })) {
+      consecutiveBroken = 0;
+      return { action: 'standby' };
     }
 
     consecutiveBroken += 1;

@@ -20,6 +20,7 @@ import {
   MoreHorizontalIcon,
   PauseIcon,
   PlayIcon,
+  PowerIcon,
   QueueIcon,
   RefreshIcon,
   SearchIcon,
@@ -111,6 +112,7 @@ import {
   type AppConfig,
   type GuestLimitsPatch,
   type JukeboxState,
+  type KioskPowerStatus,
   type KioskSettingsPatch,
   type PlaylistImportResult,
   type PlaylistSummary,
@@ -168,6 +170,7 @@ export interface RemoteProps {
   initialConfig?: AppConfig | null;
   initialHostVerified?: boolean;
   initialHostPanelOpen?: boolean;
+  initialPowerStatus?: KioskPowerStatus | null;
   initialOpenCardMenuKey?: string | null;
   initialResults?: SearchResult[];
   initialSearchedQuery?: string | null;
@@ -192,6 +195,7 @@ export const Remote = ({
   initialConfig = null,
   initialHostVerified = false,
   initialHostPanelOpen = false,
+  initialPowerStatus,
   initialOpenCardMenuKey = null,
   initialResults = [],
   initialSearchedQuery = null,
@@ -212,6 +216,8 @@ export const Remote = ({
     setKioskSettings,
     guestLimits,
     setGuestLimits,
+    standby,
+    setStandby,
     position,
     downloads: liveDownloads,
     downloadQueue,
@@ -394,6 +400,8 @@ export const Remote = ({
   );
   const effectiveKioskSettings = kioskSettings ?? config?.kioskSettings ?? null;
   const effectiveGuestLimits = guestLimits ?? config?.guestLimits ?? null;
+  const effectiveStandby = standby || Boolean(!connected && config?.standby);
+  const [powerStatus, setPowerStatus] = useState<KioskPowerStatus | null>(initialPowerStatus ?? null);
   const activeDownloadsCount = Object.values(downloads).filter(
     (d) => d.status === 'downloading' || d.status === 'pending',
   ).length;
@@ -448,6 +456,40 @@ export const Remote = ({
     }
   }, [current, lyricsSyncBusy, reloadLyrics, toast.show]);
   const canEditMetadata = resolveEffectiveRemoteRole(config, hostVerified, embedded) === 'host';
+
+  useEffect(() => {
+    if (!canEditMetadata || initialPowerStatus !== undefined) return;
+    let cancelled = false;
+    api
+      .kioskPower()
+      .then((status) => {
+        if (!cancelled) setPowerStatus(status);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.warn('[Remote] Falha ao carregar status de energia do Kiosk:', err);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canEditMetadata, initialPowerStatus, effectiveStandby]);
+
+  const toggleStandby = useCallback(
+    async (on: boolean) => {
+      const res = await api.kioskStandby(on);
+      setStandby(res.standby);
+      setConfig((prev) => (prev ? { ...prev, standby: res.standby } : prev));
+      api
+        .kioskPower()
+        .then((status) => setPowerStatus(status))
+        .catch((err) => {
+          console.warn('[Remote] Falha ao atualizar status de energia do Kiosk:', err);
+        });
+      return res;
+    },
+    [setStandby],
+  );
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || deleteTarget.trackIds.length === 0) return;
@@ -551,6 +593,7 @@ export const Remote = ({
       .then(async (cfg) => {
         if (cancelled) return;
         setConfig(cfg);
+        if (typeof cfg.standby === 'boolean') setStandby(cfg.standby);
         if (embedded || !cfg.hostPinRequired) return;
         if (urlPin) {
           const ok = await activateHostPin(urlPin, { getPin: getHostPin, setPin: setHostPin, verify: api.verifyPin });
@@ -1145,6 +1188,41 @@ export const Remote = ({
             </span>
           </div>
         </div>
+
+        {effectiveStandby && (
+          <div
+            data-testid="remote-standby-status"
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-xs text-amber-100"
+          >
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <PowerIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>Tela em standby</span>
+            </span>
+            {canEditMetadata && (
+              <button
+                type="button"
+                data-testid="remote-header-wake-btn"
+                disabled={powerStatus?.backend === 'none'}
+                onClick={() =>
+                  void toggleStandby(false).then(
+                    () => toast.show('Tela ligada'),
+                    (err) => toast.show((err as Error).message, true),
+                  )
+                }
+                title={
+                  powerStatus?.backend === 'none'
+                    ? 'Controle de energia da tela indisponível neste ambiente'
+                    : 'Acordar a tela da TV'
+                }
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <PowerIcon className="h-3.5 w-3.5" />
+                <span>Ligar tela</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {current && currentDisplay && (
           <div className="glass flex flex-col gap-2 p-2">
@@ -2236,6 +2314,9 @@ export const Remote = ({
           onToggleSmartShuffle={toggleSmartShuffle}
           kioskSettings={effectiveKioskSettings}
           onUpdateKioskSettings={updateKioskSettings}
+          standby={effectiveStandby}
+          powerStatus={powerStatus}
+          onToggleStandby={toggleStandby}
           guestLimits={effectiveGuestLimits}
           onUpdateGuestLimits={updateGuestLimits}
           network={network}

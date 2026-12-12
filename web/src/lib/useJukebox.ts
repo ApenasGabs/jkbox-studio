@@ -124,6 +124,7 @@ export function useJukebox() {
   const [smartShuffle, setSmartShuffle] = useState<SmartShuffleState | null>(null);
   const [kioskSettings, setKioskSettings] = useState<KioskSettings | null>(null);
   const [guestLimits, setGuestLimits] = useState<GuestLimitsConfig | null>(null);
+  const [standby, setStandby] = useState(false);
   const [position, setPosition] = useState({ positionSec: 0, paused: false });
   const [downloads, setDownloads] = useState<Record<string, DownloadInfo>>({});
   /** Bumped whenever the server's download queue order/priorities change (refetch GET /api/downloads). */
@@ -198,7 +199,10 @@ export function useJukebox() {
           if (msg.smartShuffle) setSmartShuffle(msg.smartShuffle);
           if (msg.kioskSettings) setKioskSettings(msg.kioskSettings);
           if (msg.guestLimits) setGuestLimits(msg.guestLimits);
+          if (typeof msg.standby === 'boolean') setStandby(msg.standby);
           setPosition({ positionSec: msg.state.nowPlaying?.positionSec ?? 0, paused: msg.state.nowPlaying?.paused ?? false });
+        } else if (msg.type === 'standby') {
+          if (typeof msg.standby === 'boolean') setStandby(msg.standby);
         } else if (msg.type === 'spotify_follow') {
           setSpotifyFollow(msg.spotifyFollow);
           setFollowPosition({
@@ -313,6 +317,8 @@ export function useJukebox() {
     setKioskSettings,
     guestLimits,
     setGuestLimits,
+    standby,
+    setStandby,
     position,
     downloads,
     downloadQueue,

@@ -3,6 +3,7 @@ import { openDb, Settings } from './db.js';
 import { ClassifierService } from './services/classifier.js';
 import { CoverCacheService } from './services/coverCache.js';
 import { DiscoveryService } from './services/discovery.js';
+import { DisplayPowerService, type DisplayHelperRunner } from './services/displayPower.js';
 import { DownloadManager } from './services/downloads.js';
 import { Jukebox } from './services/jukebox.js';
 import { LyricsService } from './services/lyrics.js';
@@ -20,6 +21,7 @@ export interface ContainerOverrides {
   log?: (msg: string) => void;
   externalClassifierLookup?: boolean;
   runKioskBrowser?: (args: string[]) => Promise<void>;
+  runDisplayHelper?: DisplayHelperRunner;
 }
 
 /** Wires all services together (overridable for tests). */
@@ -90,6 +92,11 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
     cdpPort: config.youtubeLoginCdpPort,
     fetchFn: overrides.fetchFn,
     log: overrides.log ?? console.log,
+  });
+  jukebox.displayPower = new DisplayPowerService({
+    displayHelper: config.displayHelper,
+    runDisplayHelper: overrides.runDisplayHelper,
+    log: overrides.log ?? console.warn,
   });
   jukebox.lyricsPrefetchEnabled = config.lyricsPrefetch;
   jukebox.discovery = new DiscoveryService(

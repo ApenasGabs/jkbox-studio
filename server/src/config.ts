@@ -37,6 +37,8 @@ export interface Config {
   ytdlpKioskProfileDir: string;
   /** Kiosk browser helper script used to open/close the TV YouTube login window (`os/jkbox-kiosk-browser.sh`). */
   kioskBrowserHelper: string;
+  /** Display power helper script used to turn the TV/monitor off/on via CEC/DPMS (`os/jkbox-display.sh`). */
+  displayHelper: string;
   /** Localhost-only Chrome DevTools Protocol port used to mirror YouTube login into `/remote` (#125). */
   youtubeLoginCdpPort: number;
   /** Local bgutil PO token HTTP provider base URL (`http://127.0.0.1:4416`). */
@@ -189,6 +191,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     kioskBrowserHelper:
       (env.JKBOX_KIOSK_BROWSER_HELPER ?? '').trim() ||
       path.join(env.JKBOX_BASE_DIR || '/opt/jkbox', 'current', 'os', 'jkbox-kiosk-browser.sh'),
+    displayHelper:
+      (env.JKBOX_DISPLAY_HELPER ?? '').trim() ||
+      path.join(env.JKBOX_BASE_DIR || '/opt/jkbox', 'current', 'os', 'jkbox-display.sh'),
     youtubeLoginCdpPort: (() => {
       const p = int(env.JKBOX_YOUTUBE_LOGIN_CDP_PORT, 9223);
       return p >= 1024 && p <= 65535 ? p : 9223;

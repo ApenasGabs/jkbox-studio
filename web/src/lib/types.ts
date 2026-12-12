@@ -347,6 +347,7 @@ export interface KioskSettings {
   videoLyricsOverlay: boolean;
   reactionsEnabled: boolean;
   qrAddressMode: QrAddressMode | null;
+  autoStandbyMinutes?: number;
   gesture: KioskGestureSettings;
 }
 
@@ -355,6 +356,7 @@ export interface KioskSettingsPatch {
   videoLyricsOverlay?: boolean;
   reactionsEnabled?: boolean;
   qrAddressMode?: QrAddressMode | null;
+  autoStandbyMinutes?: number;
   gesture?: Partial<KioskGestureSettings>;
 }
 
@@ -378,6 +380,7 @@ export interface AppConfig {
   spotifyFollow?: SpotifyFollowState;
   kioskSettings?: KioskSettings;
   guestLimits?: GuestLimitsConfig;
+  standby?: boolean;
   spotify: SpotifyStatus;
   mdns?: MdnsStatus | null;
 }
@@ -457,7 +460,9 @@ export type ServerMessage =
       smartShuffle?: SmartShuffleState;
       kioskSettings?: KioskSettings;
       guestLimits?: GuestLimitsConfig;
+      standby?: boolean;
     }
+  | { type: 'standby'; standby: boolean }
   | { type: 'spotify_follow'; spotifyFollow: SpotifyFollowState }
   | { type: 'spotify_follow_progress'; positionSec: number; paused: boolean }
   | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
@@ -487,10 +492,23 @@ export interface HostPinStatus {
 
 export type KioskStageView = 'cover' | 'lyrics' | 'video' | 'cinema';
 
+export type DisplayBackend = 'dpms' | 'dpms+backlight' | 'cec' | 'none';
+export type PanelPowerState = 'on' | 'off';
+
+export interface KioskPowerStatus {
+  standby: boolean;
+  backend: DisplayBackend;
+  panel: PanelPowerState;
+  drm: string;
+  lastError: string | null;
+}
+
 export type KioskControl =
   | { action: 'play' }
   | { action: 'pause' }
   | { action: 'toggle' }
+  | { action: 'standby' }
+  | { action: 'wake' }
   | { action: 'volume'; value: number }
   | { action: 'stage'; value: KioskStageView }
   | { action: 'reactions'; value: boolean }

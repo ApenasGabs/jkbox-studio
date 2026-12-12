@@ -39,6 +39,7 @@ import type {
   GuestLimitsConfig,
   GuestLimitsPatch,
   KioskControl,
+  KioskPowerStatus,
   KioskSettings,
   KioskSettingsPatch,
   MediaStatus,
@@ -266,6 +267,8 @@ export const api = {
   updateHostPin: (patch: { pin?: string; enabled?: boolean }) =>
     request<HostPinStatus>('/api/host/pin', { method: 'PATCH', body: JSON.stringify(patch) }),
   kioskControl: (control: KioskControl) => post<{ ok: boolean; control: KioskControl }>('/api/kiosk/control', control),
+  kioskStandby: (on: boolean) => post<{ ok: boolean; standby: boolean }>('/api/kiosk/standby', { on }),
+  kioskPower: () => request<KioskPowerStatus>('/api/kiosk/power'),
   updateKioskSettings: (patch: KioskSettingsPatch) =>
     request<{ kioskSettings: KioskSettings }>('/api/kiosk/settings', {
       method: 'PATCH',

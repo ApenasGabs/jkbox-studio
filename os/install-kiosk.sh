@@ -299,6 +299,8 @@ install_packages() {
     udev ntfs-3g exfatprogs dosfstools
 
   apt_install_optional \
+    v4l-utils \
+    cec-utils \
     polkitd policykit-1 \
     chromium chromium-browser \
     firmware-linux firmware-linux-nonfree firmware-misc-nonfree \
@@ -438,7 +440,7 @@ install_application() {
   fi
 
   if [ "$DRY_RUN" -eq 0 ] && [ -d "${JKBOX_BASE_DIR}/current/os" ]; then
-    chmod +x "${JKBOX_BASE_DIR}/current/os/"*.sh "${JKBOX_BASE_DIR}/current/os/jkbox-buttons" 2>/dev/null || true
+    chmod +x "${JKBOX_BASE_DIR}/current/os/"*.sh "${JKBOX_BASE_DIR}/current/os/jkbox-display.sh" "${JKBOX_BASE_DIR}/current/os/jkbox-buttons" 2>/dev/null || true
   fi
 }
 
@@ -599,13 +601,18 @@ configure_udev_and_systemd() {
   fi
 
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "[dry-run] Instalaria /etc/udev/rules.d/99-jkbox-usb-music.rules, /etc/polkit-1/rules.d/50-jkbox-update.rules (usuário ${JKBOX_USER}) e units systemd de ${os_src}"
+    log "[dry-run] Instalaria /etc/udev/rules.d/99-jkbox-usb-music.rules, /etc/udev/rules.d/99-jkbox-backlight.rules, /etc/polkit-1/rules.d/50-jkbox-update.rules (usuário ${JKBOX_USER}) e units systemd de ${os_src}"
     return 0
   fi
 
   cp "${os_src}/udev/99-jkbox-usb-music.rules" /etc/udev/rules.d/99-jkbox-usb-music.rules
   chmod 0644 /etc/udev/rules.d/99-jkbox-usb-music.rules
+  if [ -f "${os_src}/udev/99-jkbox-backlight.rules" ]; then
+    cp "${os_src}/udev/99-jkbox-backlight.rules" /etc/udev/rules.d/99-jkbox-backlight.rules
+    chmod 0644 /etc/udev/rules.d/99-jkbox-backlight.rules
+  fi
   udevadm control --reload-rules >/dev/null 2>&1 || true
+  udevadm trigger --subsystem-match=backlight >/dev/null 2>&1 || true
 
   mkdir -p /etc/polkit-1/rules.d
   write_file /etc/polkit-1/rules.d/.50-jkbox-update.rules.tmp <<EOF
