@@ -594,7 +594,9 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
             this.wakeFromStandby('dpms_wake');
           }
         })
-        .catch(() => {})
+        .catch((err) => {
+          this.log(`[standby] falha ao consultar status do display: ${errorMessage(err)}`);
+        })
         .finally(() => {
           this.standbyPowerCheckInFlight = false;
         });
