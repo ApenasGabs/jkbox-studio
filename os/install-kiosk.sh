@@ -292,13 +292,14 @@ install_packages() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     curl ca-certificates tar util-linux ffmpeg sqlite3 python3 sudo dbus \
     zram-tools \
-    xserver-xorg x11-xserver-utils xinit openbox unclutter \
+    xserver-xorg x11-xserver-utils xinit openbox unclutter v4l-utils \
     fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
     network-manager avahi-daemon libnss-mdns dnsmasq-base \
     pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth bluez alsa-utils \
     udev ntfs-3g exfatprogs dosfstools
 
   apt_install_optional \
+    cec-utils \
     polkitd policykit-1 \
     chromium chromium-browser \
     firmware-linux firmware-linux-nonfree firmware-misc-nonfree \
@@ -438,7 +439,7 @@ install_application() {
   fi
 
   if [ "$DRY_RUN" -eq 0 ] && [ -d "${JKBOX_BASE_DIR}/current/os" ]; then
-    chmod +x "${JKBOX_BASE_DIR}/current/os/"*.sh "${JKBOX_BASE_DIR}/current/os/jkbox-buttons" 2>/dev/null || true
+    chmod +x "${JKBOX_BASE_DIR}/current/os/"*.sh "${JKBOX_BASE_DIR}/current/os/jkbox-display.sh" "${JKBOX_BASE_DIR}/current/os/jkbox-buttons" 2>/dev/null || true
   fi
 }
 

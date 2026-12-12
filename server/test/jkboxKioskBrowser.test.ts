@@ -448,4 +448,71 @@ while true; do sleep 0.1; done
     const exitCode = await exitPromise;
     expect(exitCode).toBe(0);
   });
+
+  it('does not heal or reload Chromium when backend is in standby (/api/kiosk/power or /api/health)', async () => {
+    let standbyViaPower = true;
+    let standbyViaHealth = false;
+    let navigateCalls = 0;
+
+    const fakeFetch = (async (input: string | URL) => {
+      const url = String(input);
+      if (url.endsWith('/json/list')) {
+        return new Response(
+          JSON.stringify([
+            {
+              type: 'page',
+              url: 'about:blank',
+              title: '',
+              webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/page/1',
+            },
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/kiosk/power')) {
+        return new Response(JSON.stringify({ standby: standbyViaPower }), {
+          status: standbyViaPower ? 200 : 404,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/health')) {
+        return new Response(JSON.stringify({ ok: true, standby: standbyViaHealth }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+
+    const tick = createWatchdogState({
+      cdpPort: 9223,
+      kioskUrl: 'http://127.0.0.1/?kiosk=1',
+      healthUrl: 'http://127.0.0.1/api/health',
+      threshold: 2,
+      fetchFn: fakeFetch,
+      navigateFn: async () => {
+        navigateCalls += 1;
+        return true;
+      },
+      log: () => {},
+    });
+
+    // Standby reported via /api/kiosk/power -> never heals
+    expect((await tick()).action).toBe('standby');
+    expect((await tick()).action).toBe('standby');
+    expect((await tick()).action).toBe('standby');
+    expect(navigateCalls).toBe(0);
+
+    // Standby reported via /api/health even if /api/kiosk/power is 404
+    standbyViaPower = false;
+    standbyViaHealth = true;
+    expect((await tick()).action).toBe('standby');
+    expect(navigateCalls).toBe(0);
+
+    // Once standby exits and page remains broken, normal threshold + heal resumes
+    standbyViaHealth = false;
+    expect((await tick()).action).toBe('broken_pending');
+    expect((await tick()).action).toBe('healed');
+    expect(navigateCalls).toBe(1);
+  });
 });
