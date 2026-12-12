@@ -60,6 +60,10 @@ docker compose up --build -d
 | `SPOTIFY_REDIRECT_URI` | `${PUBLIC_URL}/api/spotify/callback` | Redirect URI cadastrada no Spotify. |
 | `SPOTIFY_PLAYLIST_NAME` | `jkbox-studio` | Nome da playlist compartilhada criada. |
 | `SPOTIFY_IMPORT_INTERVAL` | `60` | Segundos entre importações da playlist (0 desativa). |
+| `ALEXA_SKILL_ID` / `ALEXA_PUBLIC_URL` / `RADIO_TOKEN` | _(vazio)_ | Liga a **Rádio Alexa** (opcional). As três são obrigatórias; configuração parcial mantém a rádio desligada e registra o motivo no log. Ver [docs/alexa](docs/alexa/README.md). |
+| `ALEXA_PORT` | `3010` | Porta dedicada que expõe **somente** `/radio/live.mp3` e `/alexa` — a única a publicar no túnel. |
+| `RADIO_BITRATE_KBPS` | `128` | Bitrate do MP3 da rádio. |
+| `ALEXA_VERIFY_SIGNATURE` | `true` | Verificação de assinatura das requisições da Alexa. `false` só para depuração local. |
 
 ## Configurando o Spotify (opcional)
 
@@ -130,6 +134,10 @@ web/      React + Vite + Tailwind CSS (páginas Kiosk "/" e Remote "/remote")
 docker/   entrypoint do container
 os/       auto-updater nativo atômico (jkbox-update.sh) e units systemd
 ```
+
+## Rádio Alexa (opcional)
+
+As caixas Echo tocam ao vivo o que a Jukebox está tocando (*"Alexa, abrir rádio da jukebox"*). A fila, os pedidos dos convidados e o Auto-DJ continuam funcionando normalmente. Passo a passo (skill, túnel e token): **[docs/alexa/README.md](docs/alexa/README.md)**.
 
 ## Segurança e limitações conhecidas
 
