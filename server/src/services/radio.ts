@@ -76,7 +76,12 @@ interface DecoderState {
   key: string;
   startPositionSec: number;
   startedAt: number;
+  /** Last position reported by the kiosk; drift is only acted on when it moves (fresh report). */
+  lastReportedSec: number;
 }
+
+const RESTART_MIN_MS = 1_000;
+const RESTART_MAX_MS = 30_000;
 
 export class RadioService {
   private readonly listeners = new Set<RadioListener>();
@@ -91,6 +96,7 @@ export class RadioService {
   private restartTimer: NodeJS.Timeout | null = null;
   private unsubscribe: (() => void) | null = null;
   private running = false;
+  private restartDelayMs = RESTART_MIN_MS;
   /** Entry whose decoder hit EOF before the kiosk reported "ended" (avoids replaying its tail). */
   private lastFinishedKey: string | null = null;
 
@@ -113,7 +119,7 @@ export class RadioService {
     this.driftToleranceSec = deps.driftToleranceSec ?? 8;
     this.maxBacklog = deps.maxListenerBacklogBytes ?? 1024 * 1024;
     this.now = deps.now ?? Date.now;
-    this.log = deps.log ?? ((m) => console.log(m));
+    this.log = deps.log ?? ((m) => void process.stdout.write(`${m}\n`));
   }
 
   get listenerCount(): number {
@@ -165,6 +171,10 @@ export class RadioService {
       return;
     }
     if (current && current.key === wantOnAir.key) {
+      // A frozen report (kiosk closed/crashed while "playing") must never seek us back in a loop:
+      // only a position that moved since the last check is evidence of a real seek.
+      if (wantOnAir.positionSec === current.lastReportedSec) return;
+      current.lastReportedSec = wantOnAir.positionSec;
       const fedPosition = current.startPositionSec + (this.now() - current.startedAt) / 1000;
       if (Math.abs(fedPosition - wantOnAir.positionSec) <= this.driftToleranceSec) return;
     } else if (!current && this.lastFinishedKey === wantOnAir.key) {
@@ -197,6 +207,7 @@ export class RadioService {
 
   private start(): void {
     this.running = true;
+    this.restartDelayMs = RESTART_MIN_MS;
     this.lastFinishedKey = null;
     this.startEncoder();
     this.startSilence();
@@ -210,21 +221,28 @@ export class RadioService {
   private startEncoder(): void {
     const proc = this.spawn(this.ffmpegPath, encoderArgs(this.bitrateKbps));
     this.encoder = proc;
-    proc.stdout?.on('data', (chunk: Buffer) => this.broadcast(chunk));
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      this.restartDelayMs = RESTART_MIN_MS; // healthy again
+      this.broadcast(chunk);
+    });
     proc.stderr?.on('data', (chunk: Buffer) => this.log(`[radio] ffmpeg(encoder): ${String(chunk).trim()}`));
     proc.stdin?.on('error', () => undefined); // EPIPE when the encoder dies; handled on 'exit'.
-    proc.on('error', (err) => this.log(`[radio] falha ao iniciar ffmpeg: ${err.message}`));
-    proc.on('exit', (code) => {
+    // spawn failures (e.g. ENOENT) may emit 'error' without 'exit': both paths share one idempotent handler.
+    const onGone = (reason: string) => {
       if (this.encoder !== proc) return;
       this.encoder = null;
       if (!this.running) return;
-      this.log(`[radio] encoder saiu (código ${code ?? 'null'}); reiniciando em 1 s`);
+      const delay = this.restartDelayMs;
+      this.restartDelayMs = Math.min(RESTART_MAX_MS, delay * 2);
+      this.log(`[radio] encoder parou (${reason}); reiniciando em ${Math.round(delay / 1000)} s`);
       this.restartTimer = setTimeout(() => {
         this.restartTimer = null;
         if (this.running && !this.encoder) this.startEncoder();
-      }, 1_000);
+      }, delay);
       this.restartTimer.unref?.();
-    });
+    };
+    proc.on('error', (err) => onGone(`erro: ${err.message}`));
+    proc.on('exit', (code) => onGone(`código ${code ?? 'null'}`));
   }
 
   private writePcm(chunk: Buffer): void {
@@ -239,7 +257,7 @@ export class RadioService {
     for (const listener of this.listeners) {
       if (listener.writableLength > this.maxBacklog) {
         this.log('[radio] ouvinte lento desconectado');
-        this.listeners.delete(listener);
+        this.removeListener(listener); // arms the idle stop when it was the last one
         listener.destroy();
         continue;
       }
@@ -257,6 +275,7 @@ export class RadioService {
       key: target.key,
       startPositionSec: target.positionSec,
       startedAt: this.now(),
+      lastReportedSec: target.positionSec,
     };
     this.decoder = state;
     proc.stdout?.on('data', (chunk: Buffer) => {

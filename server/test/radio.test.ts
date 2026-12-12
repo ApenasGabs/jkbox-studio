@@ -179,6 +179,44 @@ describe('RadioService (#157)', () => {
     expect(t.logs).toContain('[radio] ouvinte lento desconectado');
   });
 
+  it('stops after the idle grace when the only listener is dropped for being slow', async () => {
+    const t = setup(TRACK_A);
+    const slow = new PassThrough();
+    Object.defineProperty(slow, 'writableLength', { get: () => 1_000 });
+    t.radio.addListener(slow as unknown as RadioListener);
+    t.encoders()[0]!.stdout.write(Buffer.from('frame'));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(t.radio.isRunning).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.radio.isRunning).toBe(false);
+    expect(t.encoders()[0]!.killedWith).toBe('SIGTERM');
+  });
+
+  it('never seeks back in a loop when the kiosk position freezes (kiosk closed while playing)', async () => {
+    const t = setup(TRACK_A); // reported position stays 42 forever
+    t.radio.addListener(listener().stream);
+    for (let i = 0; i < 15; i += 1) {
+      await vi.advanceTimersByTimeAsync(2_000);
+      t.set({ ...TRACK_A });
+    }
+    expect(t.decoders()).toHaveLength(1);
+    expect(t.decoders()[0]!.killedWith).toBeNull();
+  });
+
+  it('treats a spawn error without exit as a crash and backs off exponentially', async () => {
+    const t = setup(null);
+    t.radio.addListener(listener().stream);
+    t.encoders()[0]!.emit('error', new Error('spawn ffmpeg ENOENT'));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.encoders()).toHaveLength(2);
+    t.encoders()[1]!.emit('error', new Error('spawn ffmpeg ENOENT'));
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(t.encoders()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.encoders()).toHaveLength(3);
+    expect(t.logs.some((m) => m.includes('ENOENT'))).toBe(true);
+  });
+
   it('restarts a crashed encoder while listeners remain', async () => {
     const t = setup(null);
     t.radio.addListener(listener().stream);

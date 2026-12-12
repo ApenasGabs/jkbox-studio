@@ -42,9 +42,18 @@ describe('validateCertChainUrl', () => {
     'https://s3.amazonaws.com/invalid.path/echo-api-cert.pem',
     'https://s3.amazonaws.com/echo.api/../invalid.path/cert.pem',
     'https://s3.amazonaws.com/echo.api/%E0%A4%A.pem',
+    'https://s3.amazonaws.com/echo.api/echo-api-cert.pem?x=1',
+    'https://s3.amazonaws.com/echo.api/echo-api-cert.pem#frag',
+    'https://user:pw@s3.amazonaws.com/echo.api/echo-api-cert.pem',
   ])('rejects %s', (url) => {
     expect(() => validateCertChainUrl(url)).toThrow(AlexaVerificationError);
   });
+});
+
+it('normalizes accepted URLs to one canonical cache key', () => {
+  expect(validateCertChainUrl('HTTPS://s3.AmazonAws.com:443/echo.api/../echo.api/echo-api-cert.pem')).toBe(
+    'https://s3.amazonaws.com/echo.api/echo-api-cert.pem',
+  );
 });
 
 describe('verifyTimestamp', () => {
@@ -61,14 +70,18 @@ describe.skipIf(!hasOpenssl)('AlexaRequestVerifier (certificados gerados com ope
   let caPem = '';
   let goodChain = '';
   let wrongSanChain = '';
+  let wildcardChain = '';
+  let wildcardKey: crypto.KeyObject;
+  let nonCaChain = '';
+  let nonCaKey: crypto.KeyObject;
   let leafKey: crypto.KeyObject;
   let wrongKey: crypto.KeyObject;
 
   const ssl = (...args: string[]) => execFileSync('openssl', args, { cwd: dir, stdio: 'pipe' });
-  const makeLeaf = (name: string, san: string) => {
-    ssl('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${name}.key`, '-out', `${name}.csr`, '-subj', `/CN=${san}`);
-    fs.writeFileSync(path.join(dir, `${name}.ext`), `subjectAltName=DNS:${san}\n`);
-    ssl('x509', '-req', '-in', `${name}.csr`, '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial',
+  const makeLeaf = (name: string, san: string, issuer = 'ca') => {
+    ssl('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${name}.key`, '-out', `${name}.csr`, '-subj', `/CN=${name}`);
+    fs.writeFileSync(path.join(dir, `${name}.ext`), `subjectAltName=DNS:${san}\nbasicConstraints=CA:FALSE\n`);
+    ssl('x509', '-req', '-in', `${name}.csr`, '-CA', `${issuer}.pem`, '-CAkey', `${issuer}.key`, '-CAcreateserial',
       '-out', `${name}.pem`, '-days', '2', '-sha256', '-extfile', `${name}.ext`);
     return {
       pem: fs.readFileSync(path.join(dir, `${name}.pem`), 'utf8'),
@@ -87,6 +100,13 @@ describe.skipIf(!hasOpenssl)('AlexaRequestVerifier (certificados gerados com ope
     wrongSanChain = wrong.pem + caPem;
     leafKey = good.key;
     wrongKey = wrong.key;
+    const wildcard = makeLeaf('wild', '*.amazon.com');
+    wildcardChain = wildcard.pem + caPem;
+    wildcardKey = wildcard.key;
+    // "Intermediate" that is a plain leaf (CA:FALSE) illegitimately issuing an echo-api certificate.
+    const forged = makeLeaf('forged', 'echo-api.amazon.com', 'wrong');
+    nonCaChain = forged.pem + wrong.pem + caPem;
+    nonCaKey = forged.key;
   });
 
   afterAll(() => {
@@ -140,6 +160,31 @@ describe.skipIf(!hasOpenssl)('AlexaRequestVerifier (certificados gerados com ope
     const { v } = verifier(wrongSanChain, [caPem]);
     const raw = body();
     await expect(v.verify(raw, { certChainUrl: CHAIN_URL, signature256: sign(raw, wrongKey) })).rejects.toThrow('SAN');
+  });
+
+  it('rejects a wildcard SAN (exact echo-api.amazon.com required)', async () => {
+    const { v } = verifier(wildcardChain, [caPem]);
+    const raw = body();
+    await expect(v.verify(raw, { certChainUrl: CHAIN_URL, signature256: sign(raw, wildcardKey) })).rejects.toThrow('SAN');
+  });
+
+  it('rejects a chain whose intermediate is not a CA', async () => {
+    const { v } = verifier(nonCaChain, [caPem]);
+    const raw = body();
+    await expect(v.verify(raw, { certChainUrl: CHAIN_URL, signature256: sign(raw, nonCaKey) })).rejects.toThrow(
+      'cadeia de certificados quebrada',
+    );
+  });
+
+  it('de-duplicates concurrent certificate downloads', async () => {
+    const { v, fetches } = verifier(goodChain, [caPem]);
+    const a = body();
+    const b = body();
+    await Promise.all([
+      v.verify(a, { certChainUrl: CHAIN_URL, signature256: sign(a, leafKey) }),
+      v.verify(b, { certChainUrl: CHAIN_URL, signature256: sign(b, leafKey) }),
+    ]);
+    expect(fetches()).toBe(1);
   });
 
   it('rejects a chain that does not end at a trusted root', async () => {

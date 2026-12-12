@@ -185,7 +185,7 @@ async function startAlexaRadio(config: ReturnType<typeof loadConfig>, jukebox: R
     log: writeStdout,
   });
   try {
-    const server = await listenAlexaApp(app, alexaConfig.port);
+    const server = await listenAlexaApp(app, alexaConfig.port, writeStdout);
     writeStdout(
       `[jkbox] Rádio Alexa ouvindo em :${alexaConfig.port} (${RADIO_PATH}, ${SKILL_PATH}) — público: ${alexaConfig.publicUrl}`,
     );

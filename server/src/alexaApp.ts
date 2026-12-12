@@ -57,7 +57,7 @@ export interface AlexaAppDeps {
 
 export function createAlexaApp(deps: AlexaAppDeps): express.Express {
   const { config, radio, verifier } = deps;
-  const log = deps.log ?? ((m) => console.log(m));
+  const log = deps.log ?? ((m: string) => void process.stdout.write(`${m}\n`));
   const app = express();
   app.disable('x-powered-by');
 
@@ -100,14 +100,20 @@ export function createAlexaApp(deps: AlexaAppDeps): express.Express {
   return app;
 }
 
-export function listenAlexaApp(app: express.Express, port: number): Promise<http.Server> {
+export function listenAlexaApp(
+  app: express.Express,
+  port: number,
+  log: (message: string) => void = (m) => void process.stdout.write(`${m}\n`),
+): Promise<http.Server> {
   return new Promise((resolve, reject) => {
+    // Node's default requestTimeout only bounds receiving the request, so long MP3 responses are unaffected
+    // while slow-body uploads to POST /alexa stay protected.
     const server = http.createServer(app);
-    // Streams are long-lived: never time them out at the HTTP layer.
-    server.requestTimeout = 0;
     server.on('error', reject);
     server.listen(port, '0.0.0.0', () => {
       server.off('error', reject);
+      // Runtime errors on this optional listener must never crash the Jukebox process.
+      server.on('error', (err) => log(`[alexa] erro no servidor da rádio: ${err.message}`));
       resolve(server);
     });
   });

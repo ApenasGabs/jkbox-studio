@@ -38,12 +38,16 @@ export function validateCertChainUrl(raw: string | undefined): string {
     url.protocol !== 'https:' ||
     url.hostname.toLowerCase() !== 's3.amazonaws.com' ||
     (url.port !== '' && url.port !== '443') ||
+    url.search !== '' ||
+    url.hash !== '' ||
+    url.username !== '' ||
+    url.password !== '' ||
     !normalizedPath.startsWith('/echo.api/')
   ) {
     throw new AlexaVerificationError('SignatureCertChainUrl fora do domínio da Amazon');
   }
-  url.pathname = normalizedPath;
-  return url.toString();
+  // Canonical cache key: no port/query/fragment variations can create new entries.
+  return `https://s3.amazonaws.com${normalizedPath}`;
 }
 
 export function parsePemChain(pem: string): X509Certificate[] {
@@ -59,7 +63,7 @@ function withinValidity(cert: X509Certificate, nowMs: number): boolean {
 export function validateChain(chain: X509Certificate[], trustedRoots: X509Certificate[], nowMs: number): X509Certificate {
   const leaf = chain[0];
   if (!leaf) throw new AlexaVerificationError('cadeia de certificados vazia');
-  if (!leaf.checkHost(ALEXA_SAN, { subject: 'never' })) {
+  if (!leaf.checkHost(ALEXA_SAN, { subject: 'never', wildcards: false })) {
     throw new AlexaVerificationError(`certificado não contém ${ALEXA_SAN} no SAN`);
   }
   for (const cert of chain) {
@@ -68,13 +72,14 @@ export function validateChain(chain: X509Certificate[], trustedRoots: X509Certif
   for (let i = 0; i < chain.length - 1; i += 1) {
     const cert = chain[i]!;
     const issuer = chain[i + 1]!;
-    if (!cert.checkIssued(issuer) || !cert.verify(issuer.publicKey)) {
+    if (!issuer.ca || !cert.checkIssued(issuer) || !cert.verify(issuer.publicKey)) {
       throw new AlexaVerificationError('cadeia de certificados quebrada');
     }
   }
   const top = chain[chain.length - 1]!;
   const anchored = trustedRoots.some(
     (root) =>
+      root.ca &&
       withinValidity(root, nowMs) &&
       (root.fingerprint256 === top.fingerprint256 || (top.checkIssued(root) && top.verify(root.publicKey))),
   );
@@ -121,8 +126,12 @@ export interface AlexaHeaders {
   signature256?: string;
 }
 
+/** Amazon uses a single chain URL; a small cap keeps memory bounded even under abuse. */
+const CERT_CACHE_MAX = 8;
+
 export class AlexaRequestVerifier {
   private readonly cache = new Map<string, { leaf: X509Certificate; expiresAt: number }>();
+  private readonly inflight = new Map<string, Promise<X509Certificate>>();
   private readonly fetchFn: typeof fetch;
   private readonly now: () => number;
   private roots: X509Certificate[] | null = null;
@@ -167,12 +176,20 @@ export class AlexaRequestVerifier {
     return this.roots;
   }
 
-  private async leafFor(url: string, nowMs: number): Promise<X509Certificate> {
+  private leafFor(url: string, nowMs: number): Promise<X509Certificate> {
     const cached = this.cache.get(url);
-    if (cached && nowMs < cached.expiresAt) return cached.leaf;
+    if (cached && nowMs < cached.expiresAt) return Promise.resolve(cached.leaf);
+    const pending = this.inflight.get(url);
+    if (pending) return pending;
+    const job = this.fetchLeaf(url, nowMs).finally(() => this.inflight.delete(url));
+    this.inflight.set(url, job);
+    return job;
+  }
+
+  private async fetchLeaf(url: string, nowMs: number): Promise<X509Certificate> {
     let pem: string;
     try {
-      const res = await this.fetchFn(url, { signal: AbortSignal.timeout(5_000) });
+      const res = await this.fetchFn(url, { signal: AbortSignal.timeout(5_000), redirect: 'error' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       pem = await res.text();
     } catch (err) {
@@ -181,6 +198,10 @@ export class AlexaRequestVerifier {
     const chain = parsePemChain(pem);
     const leaf = validateChain(chain, this.trustedRoots(), nowMs);
     const expiresAt = Math.min(...chain.map((cert) => Date.parse(cert.validTo)));
+    if (this.cache.size >= CERT_CACHE_MAX) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
     this.cache.set(url, { leaf, expiresAt });
     return leaf;
   }
