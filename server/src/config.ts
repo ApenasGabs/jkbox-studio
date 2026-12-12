@@ -50,12 +50,65 @@ export interface Config {
   hostnameHelper: string;
   updateRepo: string;
   versionFile: string;
+  /** Alexa "modo rádio" (#157): dedicated listener exposing only the radio stream + skill endpoint. */
+  alexa: AlexaConfig;
   spotify: {
     clientId: string;
     clientSecret: string;
     redirectUri: string;
     playlistName: string;
     importIntervalSec: number;
+  };
+}
+
+export interface AlexaConfig {
+  /** True only when skill id, public HTTPS URL and radio token are all valid. */
+  enabled: boolean;
+  /** Human-readable reasons the feature stayed off despite partial configuration. */
+  problems: string[];
+  port: number;
+  skillId: string;
+  /** Public HTTPS base URL that reaches `port` through the tunnel (no trailing slash). */
+  publicUrl: string;
+  radioToken: string;
+  /** Alexa request signature verification; only disable for local debugging. */
+  verifySignature: boolean;
+  bitrateKbps: number;
+}
+
+export const RADIO_TOKEN_MIN_LENGTH = 24;
+
+export function loadAlexaConfig(env: NodeJS.ProcessEnv): AlexaConfig {
+  const skillId = (env.ALEXA_SKILL_ID ?? '').trim();
+  const publicUrl = (env.ALEXA_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
+  const radioToken = (env.RADIO_TOKEN ?? '').trim();
+  const rawPort = int(env.ALEXA_PORT, 3010);
+  const port = rawPort >= 1 && rawPort <= 65535 ? rawPort : 3010;
+  const bitrate = int(env.RADIO_BITRATE_KBPS, 128);
+  const bitrateKbps = [64, 96, 128, 160, 192, 256, 320].includes(bitrate) ? bitrate : 128;
+  const verifySignature = (env.ALEXA_VERIFY_SIGNATURE ?? 'true').trim().toLowerCase() !== 'false';
+
+  const problems: string[] = [];
+  const anySet = !!(skillId || publicUrl || radioToken);
+  if (anySet) {
+    if (!skillId) problems.push('ALEXA_SKILL_ID ausente');
+    if (!publicUrl) problems.push('ALEXA_PUBLIC_URL ausente');
+    else if (!/^https:\/\/[^/\s]+/i.test(publicUrl)) problems.push('ALEXA_PUBLIC_URL precisa ser https:// (exigência da Alexa)');
+    if (!radioToken) problems.push('RADIO_TOKEN ausente');
+    else if (radioToken.length < RADIO_TOKEN_MIN_LENGTH) {
+      problems.push(`RADIO_TOKEN precisa ter pelo menos ${RADIO_TOKEN_MIN_LENGTH} caracteres`);
+    }
+  }
+
+  return {
+    enabled: anySet && problems.length === 0,
+    problems,
+    port,
+    skillId,
+    publicUrl,
+    radioToken,
+    verifySignature,
+    bitrateKbps,
   };
 }
 
@@ -148,6 +201,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     hostnameHelper: (env.JKBOX_HOSTNAME_HELPER ?? '').trim(),
     updateRepo: (env.JKBOX_REPO || 'ApenasGabs/jkbox-studio').trim(),
     versionFile: env.JKBOX_VERSION_FILE || path.join(env.JKBOX_BASE_DIR || '/opt/jkbox', 'current', 'VERSION'),
+    alexa: loadAlexaConfig(env),
     spotify: {
       clientId: env.SPOTIFY_CLIENT_ID ?? '',
       clientSecret: env.SPOTIFY_CLIENT_SECRET ?? '',

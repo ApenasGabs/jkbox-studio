@@ -4,6 +4,9 @@ import { loadConfig } from './config.js';
 import { createJukebox } from './container.js';
 import { normalizePublicUrlForPort, startPort80CompatServers } from './lib/port80Compat.js';
 import { attachRealtime } from './realtime.js';
+import { createAlexaApp, listenAlexaApp, nowPlayingLabel, radioSnapshot, RADIO_PATH, SKILL_PATH } from './alexaApp.js';
+import { AlexaRequestVerifier } from './lib/alexaVerify.js';
+import { RadioService } from './services/radio.js';
 import { scanLibrary } from './services/library.js';
 import { HostAuth, memorySettings } from './services/hostAuth.js';
 import { MdnsService } from './services/mdns.js';
@@ -115,8 +118,12 @@ async function main() {
     `[jkbox] Spotify: ${jukebox.spotify.configured ? (jukebox.spotify.connected ? 'conectado' : 'configurado (aguardando login)') : 'desativado'}`,
   );
 
+  const alexa = await startAlexaRadio(config, jukebox);
+
   const shutdown = () => {
     writeStdout('[jkbox] encerrando...');
+    alexa?.radio.stop();
+    alexa?.server.close();
     mdns.stop();
     jukebox.stop();
     void listeners.closeAll().finally(() => process.exit(0));
@@ -124,6 +131,70 @@ async function main() {
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
+}
+
+/** Alexa "modo rádio" (#157): optional, isolated listener on ALEXA_PORT. Never crashes the Jukebox. */
+async function startAlexaRadio(config: ReturnType<typeof loadConfig>, jukebox: ReturnType<typeof createJukebox>) {
+  const alexaConfig = config.alexa;
+  if (!alexaConfig.enabled) {
+    if (alexaConfig.problems.length > 0) {
+      console.error(`[jkbox] Rádio Alexa DESATIVADA — configuração incompleta: ${alexaConfig.problems.join('; ')}`);
+    }
+    return null;
+  }
+  if (!alexaConfig.verifySignature) {
+    console.warn('[jkbox] AVISO: ALEXA_VERIFY_SIGNATURE=false — use só para depuração local, nunca exposto no túnel');
+  }
+  const { queue } = jukebox;
+  const radio = new RadioService({
+    current: () => radioSnapshot(queue.state(), jukebox.playbackOutput),
+    subscribe: (onChange) => {
+      let lastPaused: boolean | null = null;
+      const onProgress = (_positionSec: number, paused: boolean) => {
+        if (paused !== lastPaused) {
+          lastPaused = paused;
+          onChange();
+        }
+      };
+      queue.on('change', onChange);
+      queue.on('started', onChange);
+      queue.on('ended', onChange);
+      queue.on('progress', onProgress);
+      return () => {
+        queue.off('change', onChange);
+        queue.off('started', onChange);
+        queue.off('ended', onChange);
+        queue.off('progress', onProgress);
+      };
+    },
+    bitrateKbps: alexaConfig.bitrateKbps,
+    log: writeStdout,
+  });
+  const app = createAlexaApp({
+    config: alexaConfig,
+    radio,
+    verifier: new AlexaRequestVerifier({ skillId: alexaConfig.skillId, verifySignature: alexaConfig.verifySignature }),
+    skill: {
+      nowPlayingLabel: () => nowPlayingLabel(queue.state()),
+      skip: () => {
+        if (jukebox.playbackOutput.type === 'spotify_follow' || !queue.state().nowPlaying) return false;
+        queue.skip();
+        return true;
+      },
+    },
+    log: writeStdout,
+  });
+  try {
+    const server = await listenAlexaApp(app, alexaConfig.port, writeStdout);
+    writeStdout(
+      `[jkbox] Rádio Alexa ouvindo em :${alexaConfig.port} (${RADIO_PATH}, ${SKILL_PATH}) — público: ${alexaConfig.publicUrl}`,
+    );
+    return { radio, server };
+  } catch (err) {
+    console.error(`[jkbox] Rádio Alexa não iniciou na porta ${alexaConfig.port}: ${(err as Error).message}`);
+    radio.stop();
+    return null;
+  }
 }
 
 main().catch((err) => {
