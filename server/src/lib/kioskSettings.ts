@@ -26,6 +26,7 @@ export interface KioskSettings {
   videoLyricsOverlay: boolean;
   reactionsEnabled: boolean;
   qrAddressMode: QrAddressMode | null;
+  autoStandbyMinutes: number;
   gesture: KioskGestureSettings;
 }
 
@@ -34,6 +35,7 @@ export interface KioskSettingsPatch {
   videoLyricsOverlay?: boolean;
   reactionsEnabled?: boolean;
   qrAddressMode?: QrAddressMode | null;
+  autoStandbyMinutes?: number;
   gesture?: Partial<KioskGestureSettings>;
 }
 
@@ -51,6 +53,7 @@ export const DEFAULT_KIOSK_SETTINGS: KioskSettings = {
   videoLyricsOverlay: false,
   reactionsEnabled: true,
   qrAddressMode: null,
+  autoStandbyMinutes: 0,
   gesture: { ...DEFAULT_KIOSK_GESTURE_SETTINGS },
 };
 
@@ -83,6 +86,10 @@ export function normalizeKioskSettings(raw: unknown): KioskSettings {
     typeof obj.qrAddressMode === 'string' && QR_MODE_SET.has(obj.qrAddressMode)
       ? (obj.qrAddressMode as QrAddressMode)
       : null;
+  const autoStandbyMinutes =
+    typeof obj.autoStandbyMinutes === 'number' && Number.isFinite(obj.autoStandbyMinutes) && obj.autoStandbyMinutes >= 0
+      ? Math.round(obj.autoStandbyMinutes)
+      : DEFAULT_KIOSK_SETTINGS.autoStandbyMinutes;
 
   const rawGesture = obj.gesture && typeof obj.gesture === 'object' ? (obj.gesture as Record<string, unknown>) : {};
   const gesture: KioskGestureSettings = {
@@ -114,6 +121,7 @@ export function normalizeKioskSettings(raw: unknown): KioskSettings {
     videoLyricsOverlay,
     reactionsEnabled,
     qrAddressMode,
+    autoStandbyMinutes,
     gesture,
   };
 }
@@ -132,6 +140,8 @@ export function mergeKioskSettings(current: KioskSettings, patch: KioskSettingsP
     videoLyricsOverlay: nextOverlay,
     reactionsEnabled: patch.reactionsEnabled !== undefined ? patch.reactionsEnabled : current.reactionsEnabled,
     qrAddressMode: patch.qrAddressMode !== undefined ? patch.qrAddressMode : current.qrAddressMode,
+    autoStandbyMinutes:
+      patch.autoStandbyMinutes !== undefined ? patch.autoStandbyMinutes : current.autoStandbyMinutes,
     gesture: {
       ...current.gesture,
       ...(patch.gesture ?? {}),
@@ -176,6 +186,17 @@ export function parseKioskSettingsPatch(body: unknown): ParseKioskSettingsResult
       return { ok: false, error: 'qrAddressMode deve ser mdns, ip ou null' };
     }
     patch.qrAddressMode = raw.qrAddressMode as QrAddressMode | null;
+  }
+
+  if (raw.autoStandbyMinutes !== undefined) {
+    if (
+      typeof raw.autoStandbyMinutes !== 'number' ||
+      !Number.isFinite(raw.autoStandbyMinutes) ||
+      raw.autoStandbyMinutes < 0
+    ) {
+      return { ok: false, error: 'autoStandbyMinutes deve ser um número >= 0' };
+    }
+    patch.autoStandbyMinutes = Math.round(raw.autoStandbyMinutes);
   }
 
   if (raw.gesture !== undefined) {
