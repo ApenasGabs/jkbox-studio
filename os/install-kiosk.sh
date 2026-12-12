@@ -292,13 +292,14 @@ install_packages() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     curl ca-certificates tar util-linux ffmpeg sqlite3 python3 sudo dbus \
     zram-tools \
-    xserver-xorg x11-xserver-utils xinit openbox unclutter v4l-utils \
+    xserver-xorg x11-xserver-utils xinit openbox unclutter \
     fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
     network-manager avahi-daemon libnss-mdns dnsmasq-base \
     pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth bluez alsa-utils \
     udev ntfs-3g exfatprogs dosfstools
 
   apt_install_optional \
+    v4l-utils \
     cec-utils \
     polkitd policykit-1 \
     chromium chromium-browser \
@@ -600,13 +601,18 @@ configure_udev_and_systemd() {
   fi
 
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "[dry-run] Instalaria /etc/udev/rules.d/99-jkbox-usb-music.rules, /etc/polkit-1/rules.d/50-jkbox-update.rules (usuário ${JKBOX_USER}) e units systemd de ${os_src}"
+    log "[dry-run] Instalaria /etc/udev/rules.d/99-jkbox-usb-music.rules, /etc/udev/rules.d/99-jkbox-backlight.rules, /etc/polkit-1/rules.d/50-jkbox-update.rules (usuário ${JKBOX_USER}) e units systemd de ${os_src}"
     return 0
   fi
 
   cp "${os_src}/udev/99-jkbox-usb-music.rules" /etc/udev/rules.d/99-jkbox-usb-music.rules
   chmod 0644 /etc/udev/rules.d/99-jkbox-usb-music.rules
+  if [ -f "${os_src}/udev/99-jkbox-backlight.rules" ]; then
+    cp "${os_src}/udev/99-jkbox-backlight.rules" /etc/udev/rules.d/99-jkbox-backlight.rules
+    chmod 0644 /etc/udev/rules.d/99-jkbox-backlight.rules
+  fi
   udevadm control --reload-rules >/dev/null 2>&1 || true
+  udevadm trigger --subsystem-match=backlight >/dev/null 2>&1 || true
 
   mkdir -p /etc/polkit-1/rules.d
   write_file /etc/polkit-1/rules.d/.50-jkbox-update.rules.tmp <<EOF

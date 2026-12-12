@@ -4,15 +4,14 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-export type DisplayBackend = 'cec' | 'dpms' | 'none';
-export type TvPowerState = 'on' | 'standby' | 'unknown';
-export type DpmsState = 'on' | 'off' | 'unknown';
+export type DisplayBackend = 'dpms' | 'dpms+backlight' | 'cec' | 'none';
+export type PanelPowerState = 'on' | 'off';
 export type DisplayPowerAction = 'on' | 'off' | 'status';
 
 export interface DisplayStatus {
   backend: DisplayBackend;
-  tvPower: TvPowerState;
-  dpms: DpmsState;
+  panel: PanelPowerState;
+  drm: string;
 }
 
 export interface KioskPowerStatus extends DisplayStatus {
@@ -31,20 +30,20 @@ export interface DisplayPowerOptions {
 
 const DEFAULT_DISPLAY_STATUS: DisplayStatus = {
   backend: 'none',
-  tvPower: 'unknown',
-  dpms: 'unknown',
+  panel: 'on',
+  drm: 'unknown',
 };
 
 function normalizeBackend(value: unknown): DisplayBackend {
-  return value === 'cec' || value === 'dpms' || value === 'none' ? value : 'none';
+  return value === 'dpms' || value === 'dpms+backlight' || value === 'cec' || value === 'none' ? value : 'none';
 }
 
-function normalizeTvPower(value: unknown): TvPowerState {
-  return value === 'on' || value === 'standby' || value === 'unknown' ? value : 'unknown';
+function normalizePanel(value: unknown): PanelPowerState {
+  return value === 'on' || value === 'off' ? value : 'on';
 }
 
-function normalizeDpms(value: unknown): DpmsState {
-  return value === 'on' || value === 'off' || value === 'unknown' ? value : 'unknown';
+function normalizeDrm(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value.trim() : 'unknown';
 }
 
 function errorMessage(err: unknown): string {
@@ -52,8 +51,8 @@ function errorMessage(err: unknown): string {
 }
 
 /**
- * Safely invokes `os/jkbox-display.sh` (CEC + DPMS) without blocking audio playback
- * or crashing the server if hardware/X11 is unavailable.
+ * Safely invokes `os/jkbox-display.sh` (DPMS + optional ACPI backlight + optional CEC)
+ * without blocking audio playback or crashing the server if hardware/X11 is unavailable.
  */
 export class DisplayPowerService {
   private readonly displayHelper: string | null;
@@ -127,8 +126,8 @@ export class DisplayPowerService {
       const parsed = JSON.parse(stdout) as Record<string, unknown>;
       return {
         backend: normalizeBackend(parsed.backend),
-        tvPower: normalizeTvPower(parsed.tvPower),
-        dpms: normalizeDpms(parsed.dpms),
+        panel: normalizePanel(parsed.panel),
+        drm: normalizeDrm(parsed.drm),
       };
     } catch (err) {
       const msg = errorMessage(err);

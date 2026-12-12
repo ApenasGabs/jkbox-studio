@@ -52,7 +52,7 @@ import type {
 import { isCanonicalCategory, type AutocategorizeSummary, type ClassifierService } from './classifier.js';
 import type { CoverCacheService } from './coverCache.js';
 import { normalizeTrackDedupeKey, type DiscoveryService } from './discovery.js';
-import { DisplayPowerService, type KioskPowerStatus } from './displayPower.js';
+import { DisplayPowerService, type DisplayStatus, type KioskPowerStatus } from './displayPower.js';
 import type { MediaHealthService } from './mediaHealth.js';
 import type { YoutubeRemoteLoginService } from './youtubeRemoteLogin.js';
 import { sanitizeYtdlpError, YtdlpError } from '../lib/ytdlpErrors.js';
@@ -303,6 +303,11 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private _guestLimits: GuestLimitsConfig;
   private _standby: boolean;
   private autoStandbyTimer: NodeJS.Timeout | null = null;
+  private standbyEnteredAtMs = 0;
+  private standbyPowerMonitorTimer: NodeJS.Timeout | null = null;
+  private standbyPowerCheckInFlight = false;
+  public standbyTransitionGraceMs = 5_000;
+  public standbyPowerPollMs = 3_000;
   public standbySpotifyPollMs = 30_000;
   public displayPower: DisplayPowerService = new DisplayPowerService();
   private autocategorizeInFlight: Promise<AutocategorizeSummary> | null = null;
@@ -358,6 +363,9 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     this._kioskSettings = normalizeKioskSettings(this.settings?.get<unknown>('kiosk_settings'));
     this._guestLimits = normalizeGuestLimits(this.settings?.get<unknown>('guest_limits'));
     this._standby = this.settings?.get<boolean>('kiosk_standby') === true;
+    if (this._standby) {
+      this.standbyEnteredAtMs = Date.now();
+    }
     queue.setPlayablePredicate((track) => this.isTrackPlayable(track));
     downloads.on('ready', (track) => {
       if (this._playbackOutput.type !== 'spotify_follow') {
@@ -520,6 +528,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     this.settings?.set('kiosk_standby', on);
 
     if (on) {
+      this.standbyEnteredAtMs = Date.now();
       const np = this.queue.state().nowPlaying;
       if (this._playbackOutput.type === 'local' && np && !np.paused) {
         this.queue.reportProgress(np.positionSec, true);
@@ -528,7 +537,9 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         this.emit('kiosk_control', { action: 'pause' });
       }
       void this.displayPower.setPower('off');
+      this.startStandbyPowerMonitor();
     } else {
+      this.stopStandbyPowerMonitor();
       void this.displayPower.setPower('on');
     }
 
@@ -559,8 +570,50 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     return this.setStandby(false, reason);
   }
 
+  private shouldWakeFromDisplayStatus(status: DisplayStatus): boolean {
+    if (!this._standby) return false;
+    if (status.backend === 'none') return false;
+    if (Date.now() - this.standbyEnteredAtMs < this.standbyTransitionGraceMs) return false;
+    return status.drm.trim().toLowerCase() === 'on' || status.panel === 'on';
+  }
+
+  private startStandbyPowerMonitor(): void {
+    if (this.standbyPowerMonitorTimer || this.standbyPowerPollMs <= 0) return;
+    this.standbyPowerMonitorTimer = setInterval(() => {
+      if (!this._standby) {
+        this.stopStandbyPowerMonitor();
+        return;
+      }
+      if (Date.now() - this.standbyEnteredAtMs < this.standbyTransitionGraceMs) return;
+      if (this.standbyPowerCheckInFlight) return;
+      this.standbyPowerCheckInFlight = true;
+      void this.displayPower
+        .getStatus()
+        .then((status) => {
+          if (this.shouldWakeFromDisplayStatus(status)) {
+            this.wakeFromStandby('dpms_wake');
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.standbyPowerCheckInFlight = false;
+        });
+    }, this.standbyPowerPollMs);
+    this.standbyPowerMonitorTimer.unref();
+  }
+
+  private stopStandbyPowerMonitor(): void {
+    if (this.standbyPowerMonitorTimer) {
+      clearInterval(this.standbyPowerMonitorTimer);
+      this.standbyPowerMonitorTimer = null;
+    }
+  }
+
   async getPowerStatus(): Promise<KioskPowerStatus> {
     const status = await this.displayPower.getStatus();
+    if (this.shouldWakeFromDisplayStatus(status)) {
+      this.wakeFromStandby('dpms_wake');
+    }
     return {
       standby: this._standby,
       ...status,
@@ -981,12 +1034,14 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   /** Resumes Spotify Connect playback/polling or starts Auto-DJ after a server restart when idle. */
   syncStartupPlayback(): void {
     if (this._standby) {
+      this.standbyEnteredAtMs = Date.now();
       const np = this.queue.state().nowPlaying;
       if (this._playbackOutput.type === 'local' && np && !np.paused) {
         this.queue.reportProgress(np.positionSec, true);
       }
       // Re-apply display off on boot/OTA so a reboot never lights up the TV while in standby.
       void this.displayPower.setPower('off');
+      this.startStandbyPowerMonitor();
       if (this._playbackOutput.type === 'spotify_follow') {
         void this.pollSpotifyFollow();
       } else if (this._playbackOutput.type === 'spotify' && !np) {
@@ -3351,6 +3406,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   stop(): void {
     if (this.importTimer) clearInterval(this.importTimer);
     this.clearAutoStandbyTimer();
+    this.stopStandbyPowerMonitor();
     this.stopSpotifyPolling();
     this.stopSpotifyFollowPolling();
     this.youtubeRemoteLogin?.stop();

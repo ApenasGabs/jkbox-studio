@@ -22,7 +22,7 @@ function makePowerSetup(env: Record<string, string> = {}, runner?: DisplayHelper
   const defaultRunner: DisplayHelperRunner = async (action) => {
     displayCalls.push(action);
     if (action === 'status') {
-      return JSON.stringify({ backend: 'cec', tvPower: 'on', dpms: 'on' });
+      return JSON.stringify({ backend: 'dpms', panel: 'on', drm: 'On' });
     }
   };
   const jukebox = createJukebox(config, {
@@ -93,9 +93,9 @@ describe('kioskStandby — parser, settings, power endpoints, wake rules & auto-
     const powerRes = await request(app).get('/api/kiosk/power').expect(200);
     expect(powerRes.body).toEqual({
       standby: true,
-      backend: 'cec',
-      tvPower: 'on',
-      dpms: 'on',
+      backend: 'dpms',
+      panel: 'on',
+      drm: 'On',
       lastError: null,
     });
 
@@ -114,8 +114,8 @@ describe('kioskStandby — parser, settings, power endpoints, wake rules & auto-
 
   it('não derruba o servidor se jkbox-display.sh falhar e expõe lastError em /api/kiosk/power', async () => {
     const { app, jukebox } = makePowerSetup({ HOST_PIN: '4242' }, async (action) => {
-      if (action === 'off') throw new Error('CEC timeout');
-      return JSON.stringify({ backend: 'dpms', tvPower: 'unknown', dpms: 'on' });
+      if (action === 'off') throw new Error('DPMS timeout');
+      return JSON.stringify({ backend: 'dpms+backlight', panel: 'off', drm: 'Off' });
     });
 
     const res = await request(app)
@@ -130,10 +130,10 @@ describe('kioskStandby — parser, settings, power endpoints, wake rules & auto-
     const powerRes = await request(app).get('/api/kiosk/power').expect(200);
     expect(powerRes.body).toEqual({
       standby: true,
-      backend: 'dpms',
-      tvPower: 'unknown',
-      dpms: 'on',
-      lastError: 'CEC timeout',
+      backend: 'dpms+backlight',
+      panel: 'off',
+      drm: 'Off',
+      lastError: 'DPMS timeout',
     });
 
     jukebox.stop();
@@ -148,7 +148,7 @@ describe('kioskStandby — parser, settings, power endpoints, wake rules & auto-
           resolveSlowOn = resolve;
         });
       }
-      return JSON.stringify({ backend: 'cec', tvPower: 'on', dpms: 'on' });
+      return JSON.stringify({ backend: 'dpms', panel: 'on', drm: 'On' });
     });
     const app = createApp({ config, jukebox });
     const server = http.createServer(app);
@@ -443,6 +443,93 @@ describe('kioskStandby — parser, settings, power endpoints, wake rules & auto-
     jukebox.queue.reportProgress(10, true);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(jukebox.standby).toBe(true);
+
+    jukebox.stop();
+  });
+
+  it('acorda explicitamente (standby=false, jkbox-display.sh on e WS) quando drm=On após janela de transição', async () => {
+    let currentDrm = 'Off';
+    let currentPanel = 'off';
+    const { config, jukebox, displayCalls } = makePowerSetup({ HOST_PIN: '4242' }, async (action) => {
+      displayCalls.push(action);
+      if (action === 'off') {
+        currentDrm = 'Off';
+        currentPanel = 'off';
+      } else if (action === 'on') {
+        currentDrm = 'On';
+        currentPanel = 'on';
+      } else if (action === 'status') {
+        return JSON.stringify({ backend: 'dpms+backlight', panel: currentPanel, drm: currentDrm });
+      }
+    });
+
+    const app = createApp({ config, jukebox });
+    const server = http.createServer(app);
+    attachRealtime(server, jukebox);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const messages: Array<{ type: string; standby?: boolean }> = [];
+    await new Promise<void>((resolve) => {
+      ws.on('open', () => resolve());
+      ws.on('message', (raw) => messages.push(JSON.parse(String(raw))));
+    });
+
+    jukebox.standbyTransitionGraceMs = 100;
+    jukebox.standbyPowerPollMs = 60_000;
+    jukebox.setStandby(true, 'manual');
+    expect(jukebox.standby).toBe(true);
+
+    // Simula painel ainda em transição (drm=On dentro da janela de graça): NÃO deve acordar
+    currentDrm = 'On';
+    currentPanel = 'on';
+    const duringGrace = await request(app).get('/api/kiosk/power').expect(200);
+    expect(duringGrace.body.standby).toBe(true);
+
+    // Após janela de graça, drm=On indica que o X11 acordou por toque/mouse/teclado -> sincroniza standby=false
+    await new Promise((r) => setTimeout(r, 120));
+    displayCalls.length = 0;
+    const afterGrace = await request(app).get('/api/kiosk/power').expect(200);
+    expect(afterGrace.body).toEqual({
+      standby: false,
+      backend: 'dpms+backlight',
+      panel: 'on',
+      drm: 'On',
+      lastError: null,
+    });
+    expect(jukebox.standby).toBe(false);
+    expect(displayCalls).toContain('on');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(messages.some((m) => m.type === 'standby' && m.standby === false)).toBe(true);
+
+    ws.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    jukebox.stop();
+  });
+
+  it('monitor periódico acorda standby quando drm=On e ignora backend=none', async () => {
+    let backend: 'dpms' | 'none' = 'none';
+    const { jukebox, displayCalls } = makePowerSetup({}, async (action) => {
+      displayCalls.push(action);
+      if (action === 'status') {
+        return JSON.stringify({ backend, panel: 'on', drm: backend === 'none' ? 'unknown' : 'On' });
+      }
+    });
+
+    jukebox.standbyTransitionGraceMs = 0;
+    jukebox.standbyPowerPollMs = 30;
+    jukebox.setStandby(true, 'manual');
+
+    // Com backend=none não deve acordar
+    await new Promise((r) => setTimeout(r, 80));
+    expect(jukebox.standby).toBe(true);
+
+    // Quando backend=dpms e drm=On, o monitor periódico deve acordar
+    backend = 'dpms';
+    await new Promise((r) => setTimeout(r, 80));
+    expect(jukebox.standby).toBe(false);
+    expect(displayCalls).toContain('on');
 
     jukebox.stop();
   });

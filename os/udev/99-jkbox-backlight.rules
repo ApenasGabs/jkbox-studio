@@ -1,0 +1,2 @@
+# Permite que o usuário jkbox (grupo video) controle bl_power/brightness do painel embutido (ex: HP 220 acpi_video0)
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys$devpath/bl_power /sys$devpath/brightness", RUN+="/bin/chmod 0664 /sys$devpath/bl_power /sys$devpath/brightness"

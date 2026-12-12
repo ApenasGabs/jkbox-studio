@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Controla o desligamento/religamento real da TV/monitor conectado ao Kiosk
-# usando estratégia em camadas:
-#   1. HDMI-CEC: cec-ctl (/dev/cec*) ou cec-client (adaptador USB-CEC)
-#   2. DPMS (sempre aplicado como reforço/fallback): xset dpms force off/on
+# Controla o desligamento/religamento real do painel do Kiosk (all-in-one HP 220 eDP-1):
+#   1. Mecanismo principal: DPMS via xset (xset +dpms && xset dpms force off / xset dpms force on && xset s off -dpms)
+#   2. Reforço opcional: backlight ACPI (/sys/class/backlight/acpi_video0/bl_power) quando gravável
+#   3. Fallback/detecção opcional: HDMI-CEC (cec-ctl / cec-client) caso exista monitor/TV externa
 # Nunca usa xrandr --off para não alterar a geometria do Chromium Kiosk.
 
 ACTION=""
@@ -12,6 +12,11 @@ DRY_RUN=0
 
 JKBOX_USER="${JKBOX_USER:-jkbox}"
 JKBOX_DEV_DIR="${JKBOX_DEV_DIR:-/dev}"
+JKBOX_DRM_DIR="${JKBOX_DRM_DIR:-/sys/class/drm}"
+JKBOX_BACKLIGHT_DIR="${JKBOX_BACKLIGHT_DIR:-/sys/class/backlight}"
+JKBOX_BACKLIGHT_PATH="${JKBOX_BACKLIGHT_PATH:-}"
+JKBOX_BACKLIGHT_OFF_VALUE="${JKBOX_BACKLIGHT_OFF_VALUE:-1}"
+JKBOX_BACKLIGHT_ON_VALUE="${JKBOX_BACKLIGHT_ON_VALUE:-0}"
 JKBOX_CEC_CTL_BIN="${JKBOX_CEC_CTL_BIN:-cec-ctl}"
 JKBOX_CEC_CLIENT_BIN="${JKBOX_CEC_CLIENT_BIN:-cec-client}"
 JKBOX_XSET_BIN="${JKBOX_XSET_BIN:-xset}"
@@ -23,10 +28,10 @@ usage() {
   cat <<'EOF'
 Uso: jkbox-display.sh {off|on|status} [--dry-run]
 
-Controla a TV/tela do Kiosk em camadas (HDMI-CEC + DPMS):
-  off         Coloca a TV em standby (CEC) e força DPMS off (sem xrandr --off)
-  on          Liga a TV / ativa entrada HDMI (CEC) e restaura DPMS on sem screensaver
-  status      Imprime JSON com backend ("cec"|"dpms"|"none"), tvPower e dpms
+Controla o painel/tela do Kiosk (DPMS + backlight ACPI opcional + CEC opcional):
+  off         Força DPMS off (sem xrandr --off), desliga backlight se gravável e envia standby CEC opcional
+  on          Restaura DPMS on sem screensaver, liga backlight se gravável e envia wake CEC opcional
+  status      Imprime JSON com backend ("dpms"|"dpms+backlight"|"cec"|"none"), panel ("on"|"off") e drm
   --dry-run   Simula os comandos sem alterar o hardware ou servidor X
   -h, --help  Exibe esta ajuda
 EOF
@@ -179,6 +184,55 @@ detect_dpms_available() {
   run_with_timeout "$JKBOX_XSET_TIMEOUT_SEC" "$JKBOX_XSET_BIN" q >/dev/null 2>&1
 }
 
+find_backlight_power_file() {
+  if [ -n "$JKBOX_BACKLIGHT_PATH" ]; then
+    if [ -f "$JKBOX_BACKLIGHT_PATH" ]; then
+      printf '%s' "$JKBOX_BACKLIGHT_PATH"
+      return 0
+    fi
+    return 1
+  fi
+
+  local acpi_path="${JKBOX_BACKLIGHT_DIR}/acpi_video0/bl_power"
+  if [ -f "$acpi_path" ]; then
+    printf '%s' "$acpi_path"
+    return 0
+  fi
+
+  local f
+  shopt -s nullglob
+  for f in "${JKBOX_BACKLIGHT_DIR}"/*/bl_power; do
+    if [ -f "$f" ]; then
+      shopt -u nullglob
+      printf '%s' "$f"
+      return 0
+    fi
+  done
+  shopt -u nullglob
+  return 1
+}
+
+backlight_is_writable() {
+  local bl_path="$1"
+  [ -n "$bl_path" ] && [ -f "$bl_path" ] && [ -w "$bl_path" ]
+}
+
+set_backlight_power() {
+  local val="$1"
+  local bl_path
+  bl_path="$(find_backlight_power_file || true)"
+  if ! backlight_is_writable "$bl_path"; then
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log_dry "printf '%s\n' '${val}' > ${bl_path}"
+    return 0
+  fi
+  if ! printf '%s\n' "$val" > "$bl_path" 2>/dev/null; then
+    log_warn "falha ao escrever backlight (${bl_path})."
+  fi
+}
+
 get_cec_ctl_phys_addr() {
   local info=""
   info="$(run_with_timeout "$JKBOX_CEC_TIMEOUT_SEC" "$JKBOX_CEC_CTL_BIN" -d "$CEC_DEV" 2>/dev/null || true)"
@@ -198,7 +252,7 @@ cec_off() {
       return 0
     fi
     if ! run_with_timeout "$JKBOX_CEC_TIMEOUT_SEC" "$JKBOX_CEC_CTL_BIN" -d "$CEC_DEV" --playback --to 0 --standby >/dev/null 2>&1; then
-      log_warn "cec-ctl standby falhou ou expirou (${CEC_DEV}); mantendo fallback DPMS."
+      log_warn "cec-ctl standby falhou ou expirou (${CEC_DEV}); mantendo DPMS."
     fi
   elif [ "$CEC_MODE" = "cec-client" ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -206,7 +260,7 @@ cec_off() {
       return 0
     fi
     if ! printf 'standby 0\n' | run_with_timeout "$JKBOX_CEC_TIMEOUT_SEC" "$JKBOX_CEC_CLIENT_BIN" -s -d 1 >/dev/null 2>&1; then
-      log_warn "cec-client standby falhou ou expirou; mantendo fallback DPMS."
+      log_warn "cec-client standby falhou ou expirou; mantendo DPMS."
     fi
   fi
 }
@@ -298,17 +352,96 @@ query_tv_power() {
   printf 'unknown'
 }
 
-query_dpms_state() {
-  if ! has_cmd "$JKBOX_XSET_BIN"; then
-    printf 'on'
-    return 0
+find_drm_dpms_file() {
+  local f conn_dir
+  shopt -s nullglob
+  for f in "${JKBOX_DRM_DIR}"/card*-eDP-1/dpms; do
+    if [ -f "$f" ]; then
+      shopt -u nullglob
+      printf '%s' "$f"
+      return 0
+    fi
+  done
+  for f in "${JKBOX_DRM_DIR}"/card*-*/dpms; do
+    if [ -f "$f" ]; then
+      conn_dir="$(dirname "$f")"
+      if [ -f "${conn_dir}/status" ] && grep -qi '^connected$' "${conn_dir}/status" 2>/dev/null; then
+        shopt -u nullglob
+        printf '%s' "$f"
+        return 0
+      fi
+    fi
+  done
+  for f in "${JKBOX_DRM_DIR}"/card*-*/dpms; do
+    if [ -f "$f" ]; then
+      shopt -u nullglob
+      printf '%s' "$f"
+      return 0
+    fi
+  done
+  shopt -u nullglob
+  return 1
+}
+
+query_drm_state() {
+  local drm_file="" val=""
+  drm_file="$(find_drm_dpms_file || true)"
+  if [ -n "$drm_file" ] && [ -r "$drm_file" ]; then
+    val="$(tr -cd 'A-Za-z0-9_-' < "$drm_file" 2>/dev/null || true)"
+    if [ -n "$val" ]; then
+      printf '%s' "$val"
+      return 0
+    fi
   fi
-  local q_out=""
-  q_out="$(run_with_timeout "$JKBOX_XSET_TIMEOUT_SEC" "$JKBOX_XSET_BIN" q 2>/dev/null || true)"
-  if printf '%s' "$q_out" | grep -Eqi 'Monitor is (Off|Standby|Suspend)'; then
-    printf 'off'
-    return 0
+
+  if has_cmd "$JKBOX_XSET_BIN"; then
+    local q_out=""
+    q_out="$(run_with_timeout "$JKBOX_XSET_TIMEOUT_SEC" "$JKBOX_XSET_BIN" q 2>/dev/null || true)"
+    if printf '%s' "$q_out" | grep -Eqi 'Monitor is Off'; then
+      printf 'Off'
+      return 0
+    fi
+    if printf '%s' "$q_out" | grep -Eqi 'Monitor is Standby'; then
+      printf 'Standby'
+      return 0
+    fi
+    if printf '%s' "$q_out" | grep -Eqi 'Monitor is Suspend'; then
+      printf 'Suspend'
+      return 0
+    fi
+    if printf '%s' "$q_out" | grep -Eqi 'Monitor is On'; then
+      printf 'On'
+      return 0
+    fi
   fi
+
+  printf 'unknown'
+}
+
+resolve_panel_state() {
+  local drm_state="$1"
+  local lower=""
+  lower="$(printf '%s' "$drm_state" | tr '[:upper:]' '[:lower:]')"
+  case "$lower" in
+    off|standby|suspend)
+      printf 'off'
+      return 0
+      ;;
+    on)
+      printf 'on'
+      return 0
+      ;;
+  esac
+
+  if [ "$CEC_MODE" != "none" ]; then
+    local tv_power=""
+    tv_power="$(query_tv_power)"
+    if [ "$tv_power" = "standby" ]; then
+      printf 'off'
+      return 0
+    fi
+  fi
+
   printf 'on'
 }
 
@@ -317,25 +450,31 @@ detect_cec || true
 
 case "$ACTION" in
   off)
-    cec_off
     dpms_off
+    set_backlight_power "$JKBOX_BACKLIGHT_OFF_VALUE"
+    cec_off
     ;;
   on)
-    cec_on
     dpms_on
+    set_backlight_power "$JKBOX_BACKLIGHT_ON_VALUE"
+    cec_on
     ;;
   status)
     backend="none"
-    tv_power="unknown"
-    dpms_state="$(query_dpms_state)"
-
-    if [ "$CEC_MODE" != "none" ]; then
+    bl_path="$(find_backlight_power_file || true)"
+    if detect_dpms_available; then
+      if backlight_is_writable "$bl_path" || [ "${JKBOX_BACKLIGHT_AVAILABLE:-}" = "1" ]; then
+        backend="dpms+backlight"
+      else
+        backend="dpms"
+      fi
+    elif [ "$CEC_MODE" != "none" ]; then
       backend="cec"
-      tv_power="$(query_tv_power)"
-    elif detect_dpms_available; then
-      backend="dpms"
     fi
 
-    printf '{"backend":"%s","tvPower":"%s","dpms":"%s"}\n' "$backend" "$tv_power" "$dpms_state"
+    drm_state="$(query_drm_state)"
+    panel_state="$(resolve_panel_state "$drm_state")"
+
+    printf '{"backend":"%s","panel":"%s","drm":"%s"}\n' "$backend" "$panel_state" "$drm_state"
     ;;
 esac
