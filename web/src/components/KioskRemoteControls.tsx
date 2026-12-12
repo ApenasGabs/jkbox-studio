@@ -84,7 +84,11 @@ export function KioskRemoteControls({
       .then((status) => {
         if (!cancelled) setFetchedPowerStatus(status);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!cancelled) {
+          console.warn('[KioskRemoteControls] Falha ao carregar status de energia:', err);
+        }
+      });
     return () => {
       cancelled = true;
     };

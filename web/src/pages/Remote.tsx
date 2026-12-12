@@ -465,7 +465,11 @@ export const Remote = ({
       .then((status) => {
         if (!cancelled) setPowerStatus(status);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!cancelled) {
+          console.warn('[Remote] Falha ao carregar status de energia do Kiosk:', err);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -479,7 +483,9 @@ export const Remote = ({
       api
         .kioskPower()
         .then((status) => setPowerStatus(status))
-        .catch(() => {});
+        .catch((err) => {
+          console.warn('[Remote] Falha ao atualizar status de energia do Kiosk:', err);
+        });
       return res;
     },
     [setStandby],

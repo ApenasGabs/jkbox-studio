@@ -389,7 +389,9 @@ export function Kiosk() {
           setConfig(next);
           if (typeof next.standby === 'boolean') setStandby(next.standby);
         })
-        .catch(() => {}),
+        .catch((err) => {
+          console.warn('[Kiosk] Falha ao atualizar configuração:', err);
+        }),
     [setStandby],
   );
   usePwaAccessSync({
