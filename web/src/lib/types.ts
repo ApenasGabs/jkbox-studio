@@ -348,6 +348,8 @@ export interface KioskSettings {
   reactionsEnabled: boolean;
   qrAddressMode: QrAddressMode | null;
   autoStandbyMinutes?: number;
+  localRadioMode?: boolean;
+  localRadioDelaySec?: number;
   gesture: KioskGestureSettings;
 }
 
@@ -357,6 +359,8 @@ export interface KioskSettingsPatch {
   reactionsEnabled?: boolean;
   qrAddressMode?: QrAddressMode | null;
   autoStandbyMinutes?: number;
+  localRadioMode?: boolean;
+  localRadioDelaySec?: number;
   gesture?: Partial<KioskGestureSettings>;
 }
 

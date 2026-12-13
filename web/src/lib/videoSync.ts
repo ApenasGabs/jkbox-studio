@@ -43,6 +43,9 @@ export interface KioskMediaTargetInput {
   trackReady: boolean;
   videoAvailableInCache: boolean;
   effectiveStageMode: 'cover' | 'lyrics' | 'video';
+  /** Optional delayed visual queue/track overrides when Local Radio mode is active (#163). */
+  visualQueueId?: number | null;
+  visualTrackId?: string | null;
 }
 
 export interface KioskMediaTargets {
@@ -64,7 +67,7 @@ export interface KioskMediaTargets {
  *   and `videoAvailableInCache` is true (for both `local` and `spotify` outputs).
  */
 export function resolveKioskMediaTargets(input: KioskMediaTargetInput): KioskMediaTargets {
-  if (!input.hasConfig || input.queueId === null || !input.trackId) {
+  if (!input.hasConfig) {
     return {
       audioQueueId: null,
       audioTrackId: null,
@@ -73,34 +76,34 @@ export function resolveKioskMediaTargets(input: KioskMediaTargetInput): KioskMed
       videoMuted: true,
     };
   }
+
+  const videoQueueIdCandidate = input.visualQueueId !== undefined ? input.visualQueueId : input.queueId;
+  const videoTrackIdCandidate = input.visualTrackId !== undefined ? input.visualTrackId : input.trackId;
+  const hasIndependentVisual = input.visualQueueId !== undefined || input.visualTrackId !== undefined;
+  const driveVideo =
+    videoQueueIdCandidate !== null &&
+    videoTrackIdCandidate !== null &&
+    input.videoAvailableInCache &&
+    input.effectiveStageMode === 'video' &&
+    (hasIndependentVisual || input.isSpotifyOutput || input.trackReady);
 
   if (input.isSpotifyOutput) {
-    const driveVideo = input.videoAvailableInCache && input.effectiveStageMode === 'video';
     return {
       audioQueueId: null,
       audioTrackId: null,
-      videoQueueId: driveVideo ? input.queueId : null,
-      videoTrackId: driveVideo ? input.trackId : null,
+      videoQueueId: driveVideo ? videoQueueIdCandidate : null,
+      videoTrackId: driveVideo ? videoTrackIdCandidate : null,
       videoMuted: true,
     };
   }
 
-  if (!input.trackReady) {
-    return {
-      audioQueueId: null,
-      audioTrackId: null,
-      videoQueueId: null,
-      videoTrackId: null,
-      videoMuted: true,
-    };
-  }
+  const driveAudio = input.queueId !== null && input.trackId !== null && input.trackReady;
 
-  const driveVideo = input.videoAvailableInCache && input.effectiveStageMode === 'video';
   return {
-    audioQueueId: input.queueId,
-    audioTrackId: input.trackId,
-    videoQueueId: driveVideo ? input.queueId : null,
-    videoTrackId: driveVideo ? input.trackId : null,
+    audioQueueId: driveAudio ? input.queueId : null,
+    audioTrackId: driveAudio ? input.trackId : null,
+    videoQueueId: driveVideo ? videoQueueIdCandidate : null,
+    videoTrackId: driveVideo ? videoTrackIdCandidate : null,
     videoMuted: true,
   };
 }

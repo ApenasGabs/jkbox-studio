@@ -22,6 +22,18 @@ describe('kioskSettings — parser, persistência, autorização Host e WebSocke
     expect(parseKioskSettingsPatch({ gesture: { minHandScale: 0.9 } }).ok).toBe(false);
     expect(parseKioskSettingsPatch({ gesture: { minHandScale: 0.02 } }).ok).toBe(false);
     expect(parseKioskSettingsPatch({ gesture: { longRange: 'yes' } }).ok).toBe(false);
+    expect(parseKioskSettingsPatch({ localRadioMode: 'sim' }).ok).toBe(false);
+    expect(parseKioskSettingsPatch({ localRadioDelaySec: -0.5 }).ok).toBe(false);
+    expect(parseKioskSettingsPatch({ localRadioDelaySec: 15.5 }).ok).toBe(false);
+    expect(parseKioskSettingsPatch({ localRadioDelaySec: Number.NaN }).ok).toBe(false);
+
+    const radioParsed = parseKioskSettingsPatch({ localRadioMode: true, localRadioDelaySec: 6.3 });
+    expect(radioParsed.ok).toBe(true);
+    if (radioParsed.ok) {
+      const merged = mergeKioskSettings(DEFAULT_KIOSK_SETTINGS, radioParsed.patch);
+      expect(merged.localRadioMode).toBe(true);
+      expect(merged.localRadioDelaySec).toBe(6.5);
+    }
 
     const parsed = parseKioskSettingsPatch({
       defaultStageView: 'video-lyrics',
