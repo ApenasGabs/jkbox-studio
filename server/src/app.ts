@@ -222,7 +222,12 @@ export const createApp = ({
   api.post('/system/youtube-tv-login/start', requireHost, requireMediaHealth, async (req, res, next) => {
     try {
       const remote = req.body?.remote === true;
-      res.json(await jukebox.mediaHealth!.startTvLogin({ remote }));
+      const status = await jukebox.mediaHealth!.startTvLogin({ remote });
+      if (!remote && jukebox.youtubeRemoteLogin) {
+        // Login typed on the TV itself: watch it and close the tab once YouTube cookies exist (#171).
+        void jukebox.youtubeRemoteLogin.watchTvLogin().catch(() => undefined);
+      }
+      res.json(status);
     } catch (err) {
       if (err instanceof KioskLoginError) return void res.status(err.status).json({ error: err.message });
       next(err);

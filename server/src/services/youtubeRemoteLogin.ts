@@ -96,6 +96,19 @@ interface CdpPending {
 const isLoginOrYoutubeUrl = (url: string): boolean =>
   /^https:\/\/([a-z0-9-]+\.)?(google\.com|youtube\.com)(\/|$)/i.test(url);
 
+/**
+ * Picks the Chromium page targets that belong to a YouTube/Google login (#171).
+ * The kiosk page is served over plain `http://127.0.0.1` and therefore never matches.
+ */
+export function selectLoginTabIds(targets: ReadonlyArray<{ id?: string; type?: string; url?: string }>): string[] {
+  return targets
+    .filter((t) => t.type === 'page' && typeof t.id === 'string' && typeof t.url === 'string' && isLoginOrYoutubeUrl(t.url))
+    .map((t) => t.id as string);
+}
+
+/** `remote`: mirrored on the phone (screencast + input). `tv`: typed on the TV itself, only watched. */
+export type YoutubeLoginWatchMode = 'remote' | 'tv';
+
 const isYoutubeDestinationUrl = (url: string): boolean =>
   /^https:\/\/(www\.|m\.)?youtube\.com(\/|$)/i.test(url);
 
@@ -117,6 +130,7 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
   private socket: CdpSocketLike | null = null;
   private cdpTargetId: string | null = null;
   private createdDedicatedTarget = false;
+  private watchMode: YoutubeLoginWatchMode = 'remote';
   private cmdSeq = 0;
   private readonly pending = new Map<number, CdpPending>();
   private authPollTimer: NodeJS.Timeout | null = null;
@@ -178,7 +192,7 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
 
   /** Starts (or joins) an interactive YouTube login session backed by the TV Chromium CDP. */
   async startSession(): Promise<YoutubeRemoteLoginStatus> {
-    if (this._status.active && this._status.phase === 'ready' && this.socket) {
+    if (this._status.active && this._status.phase === 'ready' && this.socket && this.watchMode === 'remote') {
       this.touchIdleTimer();
       return this.status;
     }
@@ -190,8 +204,52 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
     return this.startingPromise;
   }
 
+  /**
+   * Watches a login typed directly on the TV (no phone mirror) and completes it automatically once
+   * YouTube session cookies exist (#171). Without this the login tab stayed on top of the kiosk.
+   */
+  async watchTvLogin(): Promise<YoutubeRemoteLoginStatus> {
+    if (this.startingPromise) return this.startingPromise;
+    if (this._status.active && this.socket) return this.status;
+    this.startingPromise = this.runWatchTv().finally(() => {
+      this.startingPromise = null;
+    });
+    return this.startingPromise;
+  }
+
+  private async runWatchTv(): Promise<YoutubeRemoteLoginStatus> {
+    this.cleanupCdpOnly();
+    this.completing = false;
+    this.lastFrame = null;
+    this.watchMode = 'tv';
+    try {
+      const target = await this.waitForLoginTarget({ openIfMissing: false });
+      if (!target.webSocketDebuggerUrl) throw new Error('Navegador da TV sem canal CDP disponível.');
+      this.cdpTargetId = target.id;
+      await this.connectCdp(target.webSocketDebuggerUrl);
+      await this.sendCdp('Page.enable');
+      await this.sendCdp('Network.enable');
+      this.setStatus({
+        active: true,
+        phase: 'ready',
+        url: target.url,
+        message: 'Entre na sua conta pela TV. A jukebox volta sozinha quando o login terminar.',
+      });
+      this.startAuthPolling();
+      this.touchIdleTimer();
+      return this.status;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.log(`[youtube-remote-login] não foi possível acompanhar o login na TV: ${msg}`);
+      this.cleanupCdpOnly();
+      this.setStatus({ active: false, phase: 'error', message: msg });
+      throw err;
+    }
+  }
+
   private async runStart(): Promise<YoutubeRemoteLoginStatus> {
     this.cleanupCdpOnly();
+    this.watchMode = 'remote';
     this.completing = false;
     this.lastFrame = null;
     this.setStatus({
@@ -250,7 +308,8 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
     }
   }
 
-  private async waitForLoginTarget(): Promise<CdpTarget> {
+  private async waitForLoginTarget(options: { openIfMissing?: boolean } = {}): Promise<CdpTarget> {
+    const openIfMissing = options.openIfMissing ?? true;
     const base = `http://127.0.0.1:${this.cdpPort}`;
     const deadline = Date.now() + this.connectTimeoutMs;
     let lastErr: unknown = null;
@@ -265,6 +324,10 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
           if (loginPage) {
             this.createdDedicatedTarget = false;
             return loginPage;
+          }
+          if (!openIfMissing) {
+            await new Promise((r) => setTimeout(r, 200));
+            continue;
           }
           // Existing kiosk Chromium already running on this CDP port: open a dedicated login tab.
           const newRes = await this.fetchFn(`${base}/json/new?${encodeURIComponent(LOGIN_URL)}`, {
@@ -376,6 +439,7 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
       if (frame && !frame.parentId && typeof frame.url === 'string') {
         this._status.url = frame.url;
         this.emit('status', this.status);
+        if (this.watchMode === 'tv') this.touchIdleTimer();
         if (isYoutubeDestinationUrl(frame.url)) {
           void this.checkAuthCompletion();
         }
@@ -528,8 +592,7 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
       await new Promise((r) => setTimeout(r, this.cookieFlushDelayMs));
     }
 
-    await this.closeDedicatedTargetIfNeeded();
-    this.cleanupCdpOnly();
+    await this.closeAllLoginTabs();
 
     try {
       const mediaStatus = await this.mediaHealth.finishTvLogin();
@@ -551,8 +614,7 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
   }
 
   async cancelSession(message = 'Login cancelado.'): Promise<void> {
-    await this.closeDedicatedTargetIfNeeded();
-    this.cleanupCdpOnly();
+    await this.closeAllLoginTabs();
     await this.mediaHealth.cancelTvLogin().catch((err) => {
       this.log(`[youtube-remote-login] aviso ao encerrar janela de login: ${err instanceof Error ? err.message : String(err)}`);
     });
@@ -563,17 +625,32 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
     });
   }
 
-  private async closeDedicatedTargetIfNeeded(): Promise<void> {
-    if (!this.createdDedicatedTarget || !this.cdpTargetId) return;
-    const id = this.cdpTargetId;
+  /**
+   * Tears down the CDP session FIRST (so the socket 'close' handler can't turn a cancel into a finish),
+   * then closes every Google/YouTube login tab of the kiosk Chromium. Closing by target id instead of
+   * by PID is what actually works: the login Chromium hands its URL to the running kiosk instance and
+   * exits immediately, so the stored PID is already dead (#171).
+   */
+  private async closeAllLoginTabs(): Promise<void> {
+    const dedicatedId = this.createdDedicatedTarget ? this.cdpTargetId : null;
     this.createdDedicatedTarget = false;
+    this.cleanupCdpOnly();
+    const base = `http://127.0.0.1:${this.cdpPort}`;
+    const ids = new Set<string>(dedicatedId ? [dedicatedId] : []);
     try {
-      await this.fetchFn(`http://127.0.0.1:${this.cdpPort}/json/close/${encodeURIComponent(id)}`, {
-        signal: AbortSignal.timeout(1500),
-      });
+      const res = await this.fetchFn(`${base}/json/list`, { signal: AbortSignal.timeout(1500) });
+      if (res.ok) for (const id of selectLoginTabIds((await res.json()) as CdpTarget[])) ids.add(id);
     } catch {
-      // Best-effort tab close
+      // CDP unavailable (non-kiosk host): nothing to close.
     }
+    for (const id of ids) {
+      try {
+        await this.fetchFn(`${base}/json/close/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(1500) });
+      } catch {
+        // Best-effort tab close
+      }
+    }
+    if (ids.size > 0) this.log(`[youtube-remote-login] ${ids.size} aba(s) de login fechada(s) no navegador da TV`);
   }
 
   private rejectAllPending(err: Error): void {
