@@ -224,6 +224,38 @@ exit 0
     const log = fs.readFileSync(nmcliLog, 'utf8');
     expect(log).toContain('dev wifi hotspot ifname wlan0 con-name jkbox-setup ssid jkbox-setup');
     expect(log).toContain('connection.autoconnect no');
+
+    // Case 3 (#183): large multi-interface output (>64KB pipe buffer) must never trigger SIGPIPE under pipefail
+    const largePad = Array.from({ length: 4000 }, (_, i) => `veth${i}:ethernet`).join('\n');
+    fs.writeFileSync(
+      mockNmcli,
+      `#!/usr/bin/env bash
+set -euo pipefail
+if [ "$*" = "-t -f NAME con show --active" ]; then
+  printf 'other-con\\n'
+  exit 0
+fi
+if [ "$*" = "-t -f TYPE,STATE dev" ]; then
+  cat "${stateFile}"
+  exit 0
+fi
+if [ "$*" = "-t -f DEVICE,TYPE dev" ]; then
+  printf 'wlan0:wifi\\n%s\\n' "${largePad}"
+  exit 0
+fi
+printf '%s\\n' "$*" >> "${nmcliLog}"
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    fs.rmSync(nmcliLog, { force: true });
+    fs.writeFileSync(stateFile, `wifi:connected\n${largePad}\n`);
+    await execFileAsync('bash', [wifiScript], { env: baseEnv });
+    expect(fs.existsSync(nmcliLog)).toBe(false);
+
+    fs.writeFileSync(stateFile, `wifi:disconnected\n${largePad}\n`);
+    await execFileAsync('bash', [wifiScript], { env: baseEnv });
+    expect(fs.readFileSync(nmcliLog, 'utf8')).toContain('dev wifi hotspot ifname wlan0 con-name jkbox-setup');
   });
 
   it('provides systemd units, udev rules, default buttons config, and README documentation', () => {

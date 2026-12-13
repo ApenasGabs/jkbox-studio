@@ -58,11 +58,15 @@ if ! command -v "$JKBOX_NMCLI" >/dev/null 2>&1; then
 fi
 
 has_active_network() {
-  "$JKBOX_NMCLI" -t -f TYPE,STATE dev 2>/dev/null | grep -Eq '^(ethernet|wifi):connected$'
+  local dev_out
+  dev_out="$("$JKBOX_NMCLI" -t -f TYPE,STATE dev 2>/dev/null || true)"
+  grep -Eq '^(ethernet|wifi):connected$' <<< "$dev_out"
 }
 
 hotspot_already_active() {
-  "$JKBOX_NMCLI" -t -f NAME con show --active 2>/dev/null | grep -Fxq "$JKBOX_HOTSPOT_CON"
+  local active_out
+  active_out="$("$JKBOX_NMCLI" -t -f NAME con show --active 2>/dev/null || true)"
+  grep -Fxq "$JKBOX_HOTSPOT_CON" <<< "$active_out"
 }
 
 if hotspot_already_active; then
@@ -85,7 +89,8 @@ if has_active_network; then
   exit 0
 fi
 
-WIFI_IF="$("$JKBOX_NMCLI" -t -f DEVICE,TYPE dev 2>/dev/null | awk -F: '$2 == "wifi" { print $1; exit }')"
+DEV_LIST="$("$JKBOX_NMCLI" -t -f DEVICE,TYPE dev 2>/dev/null || true)"
+WIFI_IF="$(awk -F: '$2 == "wifi" { print $1; exit }' <<< "$DEV_LIST")"
 if [ -z "$WIFI_IF" ]; then
   log "Nenhuma interface Wi-Fi detectada; pulando hotspot de fallback."
   exit 0
