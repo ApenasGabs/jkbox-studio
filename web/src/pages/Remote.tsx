@@ -7,6 +7,15 @@ import { DiscoveryModal, type DiscoveryRequestContext } from '../components/Disc
 import { GenreBadges } from '../components/GenreBadges';
 import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
 import {
+  clampLocalRadioDelaySec,
+  formatLocalRadioDelaySec,
+  LOCAL_RADIO_DEFAULT_DELAY_SEC,
+  LOCAL_RADIO_DELAY_STEP_SEC,
+  LOCAL_RADIO_MAX_DELAY_SEC,
+  LOCAL_RADIO_MIN_DELAY_SEC,
+  stepLocalRadioDelaySec,
+} from '../lib/localRadioDelay';
+import {
   ChevronDownIcon,
   ChevronUpIcon,
   CloseIcon,
@@ -1255,6 +1264,73 @@ export const Remote = ({
                 <span>Ligar tela</span>
               </button>
             )}
+          </div>
+        )}
+
+        {canEditMetadata && effectiveKioskSettings?.localRadioMode && (
+          <div
+            data-testid="remote-local-radio-calibration"
+            role="region"
+            aria-label="Calibração ao vivo da Rádio local (Alexa)"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-400/35 bg-sky-500/15 px-3 py-2 text-xs text-sky-100"
+          >
+            <div className="min-w-0">
+              <p className="font-semibold">Rádio local (Alexa)</p>
+              <p className="text-[11px] text-sky-200/80">
+                Atraso da TV:{' '}
+                <span data-testid="remote-local-radio-delay-value" className="font-semibold tabular-nums">
+                  {formatLocalRadioDelaySec(
+                    clampLocalRadioDelaySec(effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC),
+                  )}
+                </span>
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="remote-local-radio-delay-dec"
+                disabled={
+                  clampLocalRadioDelaySec(effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC) <=
+                  LOCAL_RADIO_MIN_DELAY_SEC
+                }
+                onClick={() => {
+                  const currentDelay = clampLocalRadioDelaySec(
+                    effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC,
+                  );
+                  const next = stepLocalRadioDelaySec(currentDelay, -LOCAL_RADIO_DELAY_STEP_SEC);
+                  void updateKioskSettings({ localRadioDelaySec: next }).then(
+                    () => toast.show(`Atraso da TV: ${formatLocalRadioDelaySec(next)}`),
+                    (err) => toast.show((err as Error).message, true),
+                  );
+                }}
+                aria-label="Diminuir atraso da TV em 0,5 segundo"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-sky-300/35 bg-sky-500/20 px-3 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-40"
+              >
+                − 0,5s
+              </button>
+              <button
+                type="button"
+                data-testid="remote-local-radio-delay-inc"
+                disabled={
+                  clampLocalRadioDelaySec(effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC) >=
+                  LOCAL_RADIO_MAX_DELAY_SEC
+                }
+                onClick={() => {
+                  const currentDelay = clampLocalRadioDelaySec(
+                    effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC,
+                  );
+                  const next = stepLocalRadioDelaySec(currentDelay, LOCAL_RADIO_DELAY_STEP_SEC);
+                  void updateKioskSettings({ localRadioDelaySec: next }).then(
+                    () => toast.show(`Atraso da TV: ${formatLocalRadioDelaySec(next)}`),
+                    (err) => toast.show((err as Error).message, true),
+                  );
+                }}
+                aria-label="Aumentar atraso da TV em 0,5 segundo"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-sky-300/35 bg-sky-500/20 px-3 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-40"
+              >
+                + 0,5s
+              </button>
+            </div>
           </div>
         )}
 

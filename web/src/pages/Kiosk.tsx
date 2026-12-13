@@ -53,6 +53,13 @@ import {
   resolveRemoteAccessUrls,
 } from '../lib/format';
 import { computeStageLayoutFlags, type StageMode } from '../lib/immersiveStage';
+import {
+  appendPlaybackClockSample,
+  formatLocalRadioDelaySec,
+  LOCAL_RADIO_DEFAULT_DELAY_SEC,
+  type PlaybackClockSample,
+  resolveDelayedPlaybackState,
+} from '../lib/localRadioDelay';
 import { interpolatePlaybackSec } from '../lib/lrc';
 import { usePwaAccessSync } from '../lib/pwa';
 import { activateFocusedElement, findNextSpatialCandidate, getFocusableElements } from '../lib/spatialNav';
@@ -272,6 +279,11 @@ export function Kiosk() {
   const latestSpotifyPausedRef = useRef(false);
   const latestLocalTimeSecRef = useRef(0);
   const latestLocalPlayingRef = useRef(false);
+  const latestVisualTimeSecRef = useRef(0);
+  const latestVisualPausedRef = useRef(true);
+  const clockHistoryRef = useRef<PlaybackClockSample<QueueEntry>[]>([]);
+  const [clockTickMs, setClockTickMs] = useState(() => performance.now());
+  const [videoReadyKey, setVideoReadyKey] = useState<string | null>(null);
   const lastVideoSeekMsRef = useRef(0);
   const lastSpotifyEmbedSeekMsRef = useRef(0);
   const embedSyncRef = useRef<{ queueId: number; lastTimeSec: number; updatedAtMs: number; paused: boolean } | null>(null);
@@ -340,6 +352,25 @@ export function Kiosk() {
   ]);
   const nowPlaying = state.nowPlaying;
   const current = isSpotifyFollow ? followCurrentEntry : nowPlaying?.item;
+  const syncedKioskSettings = liveKioskSettings ?? config?.kioskSettings ?? null;
+  const localRadioMode = Boolean(syncedKioskSettings?.localRadioMode);
+  const localRadioDelaySec = syncedKioskSettings?.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC;
+  const localRadioActive = !isSpotifyOutput && localRadioMode;
+
+  const recordClockSample = useCallback(
+    (item: QueueEntry | null, positionSec: number, paused: boolean, atMs = performance.now()) => {
+      appendPlaybackClockSample(clockHistoryRef.current, {
+        atMs,
+        queueId: item?.id ?? null,
+        item,
+        positionSec,
+        paused,
+        durationSec: item?.track.durationSec ?? null,
+      });
+    },
+    [],
+  );
+
   const spotifyTimeSec = useInterpolatedTime(
     activePosition,
     Boolean(current) && isSpotifyOutput && !standby,
@@ -350,14 +381,54 @@ export function Kiosk() {
   latestSpotifyPausedRef.current = activePosition.paused;
   latestLocalTimeSecRef.current = time.current;
   latestLocalPlayingRef.current = playing;
-  const effectivePlaying = isSpotifyOutput ? !activePosition.paused : playing;
-  const effectiveCurrentSec = isSpotifyOutput ? spotifyTimeSec : time.current;
-  latestEmbedStartSecRef.current = isSpotifyOutput ? spotifyTimeSec : (audioRef.current?.currentTime ?? 0);
-  latestEmbedPlayingRef.current = isSpotifyOutput ? !activePosition.paused : (audioRef.current ? !audioRef.current.paused : playing);
+
+  const delayedPlayback = useMemo(() => {
+    if (!localRadioActive) return null;
+    return resolveDelayedPlaybackState(clockHistoryRef.current, clockTickMs, localRadioDelaySec);
+  }, [localRadioActive, clockTickMs, localRadioDelaySec]);
+
+  const visualCurrent = isSpotifyFollow
+    ? followCurrentEntry
+    : localRadioActive
+      ? delayedPlayback
+        ? (delayedPlayback.item ?? undefined)
+        : nowPlaying?.item
+      : nowPlaying?.item;
+  const visualTimeSec = isSpotifyOutput
+    ? spotifyTimeSec
+    : localRadioActive
+      ? delayedPlayback
+        ? delayedPlayback.positionSec
+        : Math.max(0, time.current - localRadioDelaySec)
+      : time.current;
+  const visualPaused = isSpotifyOutput
+    ? activePosition.paused
+    : localRadioActive
+      ? delayedPlayback
+        ? delayedPlayback.paused
+        : true
+      : !playing;
+  const visualHoldingStart = localRadioActive && Boolean(delayedPlayback?.holdingStart);
+
+  latestVisualTimeSecRef.current = visualTimeSec;
+  latestVisualPausedRef.current = visualPaused;
+
+  const effectivePlaying = isSpotifyOutput ? !activePosition.paused : !visualPaused;
+  const effectiveCurrentSec = visualTimeSec;
+  latestEmbedStartSecRef.current = isSpotifyOutput
+    ? spotifyTimeSec
+    : localRadioActive
+      ? visualTimeSec
+      : (audioRef.current?.currentTime ?? 0);
+  latestEmbedPlayingRef.current = isSpotifyOutput
+    ? !activePosition.paused
+    : localRadioActive
+      ? !visualPaused
+      : (audioRef.current ? !audioRef.current.paused : playing);
   const videoAvailableInCache =
-    config?.videoMode === 'cache' && Boolean(current?.track.videoPath) && videoFailedQueueId !== current?.id;
-  const videoAvailableInEmbed = !isSpotifyFollow && config?.videoMode === 'embed' && Boolean(current?.track.youtubeId);
-  const hasVideoAvailable = Boolean(current) && (videoAvailableInCache || videoAvailableInEmbed);
+    config?.videoMode === 'cache' && Boolean(visualCurrent?.track.videoPath) && videoFailedQueueId !== visualCurrent?.id;
+  const videoAvailableInEmbed = !isSpotifyFollow && config?.videoMode === 'embed' && Boolean(visualCurrent?.track.youtubeId);
+  const hasVideoAvailable = Boolean(visualCurrent) && (videoAvailableInCache || videoAvailableInEmbed);
   const activeStagePreference: StageMode = isSpotifyFollow ? (followStageOverride ?? 'video') : stageMode;
   const activeVideoLyricsOverlay = isSpotifyFollow ? (followOverlayOverride ?? true) : videoLyricsOverlay;
   const effectiveStageMode: StageMode =
@@ -372,6 +443,8 @@ export function Kiosk() {
     queueId: current?.id ?? null,
     trackId: current?.trackId ?? null,
     trackReady: current?.track.status === 'ready',
+    visualQueueId: visualCurrent?.id ?? null,
+    visualTrackId: visualCurrent?.trackId ?? null,
     videoAvailableInCache,
     effectiveStageMode,
   });
@@ -379,7 +452,7 @@ export function Kiosk() {
   const getActiveMedia = useCallback((): HTMLAudioElement | null => audioRef.current, []);
 
   const { lyrics, setLyrics, loading: lyricsLoading, error: lyricsError, reload: reloadLyrics } = useTrackLyrics(
-    current?.trackId,
+    visualCurrent?.trackId,
     lyricsOffset,
   );
 
@@ -495,7 +568,7 @@ export function Kiosk() {
       return;
     }
 
-    audio.muted = false;
+    audio.muted = localRadioActive;
 
     if (mediaTargets.audioQueueId === null || !mediaTargets.audioTrackId) {
       if (loadedAudioIdRef.current !== null || audio.getAttribute('src')) {
@@ -537,10 +610,17 @@ export function Kiosk() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaTargets.audioQueueId, mediaTargets.audioTrackId, isSpotifyOutput, unlocked, !current, clearMediaElement, playLocalAudio]);
 
-  // Reset failed-video marker when the active clip changes (#151).
+  useEffect(() => {
+    if (audioRef.current && !isSpotifyOutput) {
+      audioRef.current.muted = localRadioActive;
+    }
+  }, [localRadioActive, isSpotifyOutput]);
+
+  // Reset failed-video and decoded-frame markers when the visual clip changes (#151, #163).
   useEffect(() => {
     setVideoFailedQueueId(null);
-  }, [current?.id, current?.track.youtubeId]);
+    setVideoReadyKey(null);
+  }, [visualCurrent?.id, visualCurrent?.track.youtubeId]);
 
   // Muted `<video>` visual layer: cached `.video.mp4` is video-only DASH (`bestvideo`), so `<video>`
   // always stays muted and attaches only while `Clipe` stage is active (both local and Spotify Connect).
@@ -550,7 +630,7 @@ export function Kiosk() {
     video.muted = true;
     video.defaultMuted = true;
 
-    const videoKey = buildKioskVideoKey(mediaTargets.videoQueueId, mediaTargets.videoTrackId, current?.track.youtubeId);
+    const videoKey = buildKioskVideoKey(mediaTargets.videoQueueId, mediaTargets.videoTrackId, visualCurrent?.track.youtubeId);
     if (videoKey === null || !mediaTargets.videoTrackId) {
       clearMediaElement(video);
       loadedVideoKeyRef.current = null;
@@ -565,38 +645,42 @@ export function Kiosk() {
     const audio = audioRef.current;
     const initialTargetSec = isSpotifyOutput
       ? latestSpotifyTimeSecRef.current
-      : audio && audio.readyState >= 1
-        ? audio.currentTime
-        : latestLocalTimeSecRef.current;
+      : localRadioActive
+        ? latestVisualTimeSecRef.current
+        : audio && audio.readyState >= 1
+          ? audio.currentTime
+          : latestLocalTimeSecRef.current;
     const initialPaused = isSpotifyOutput
       ? latestSpotifyPausedRef.current
-      : audio
-        ? audio.paused
-        : !latestLocalPlayingRef.current;
+      : localRadioActive
+        ? latestVisualPausedRef.current
+        : audio
+          ? audio.paused
+          : !latestLocalPlayingRef.current;
 
     loadedVideoKeyRef.current = videoKey;
     pendingVideoSeek.current = initialTargetSec > 0 ? initialTargetSec : null;
     lastVideoSeekMsRef.current = 0;
     video.muted = true;
     video.defaultMuted = true;
-    video.src = api.videoUrl(mediaTargets.videoTrackId, current?.track.youtubeId);
+    video.src = api.videoUrl(mediaTargets.videoTrackId, visualCurrent?.track.youtubeId);
     if (!initialPaused && !standby) {
       video.play().catch((err) => {
         // Muted autoplay or rapid stage-switch abort is retried on the next sync tick.
         void err;
       });
     }
-  }, [mediaTargets.videoQueueId, mediaTargets.videoTrackId, current?.track.youtubeId, isSpotifyOutput, clearMediaElement, standby]);
+  }, [mediaTargets.videoQueueId, mediaTargets.videoTrackId, visualCurrent?.track.youtubeId, isSpotifyOutput, localRadioActive, clearMediaElement, standby]);
 
   useEffect(() => {
     setFollowStageOverride(null);
     setFollowOverlayOverride(null);
   }, [isSpotifyFollow]);
 
-  // Continuously sync muted `<video>` play/pause & drift against `<audio>` (local) or Spotify Connect.
+  // Continuously sync muted `<video>` play/pause & drift against `<audio>` (local), delayed clock (local radio), or Spotify Connect.
   useEffect(() => {
     const video = videoRef.current;
-    if (mediaTargets.videoQueueId === null || !current || !video) {
+    if (mediaTargets.videoQueueId === null || !visualCurrent || !video) {
       return;
     }
     if (standby) {
@@ -609,10 +693,18 @@ export function Kiosk() {
     const audio = audioRef.current;
     const targetTimeSec = isSpotifyOutput
       ? spotifyTimeSec
-      : audio && audio.readyState >= 1
-        ? audio.currentTime
-        : time.current;
-    const targetPaused = isSpotifyOutput ? activePosition.paused : audio ? audio.paused : !playing;
+      : localRadioActive
+        ? visualTimeSec
+        : audio && audio.readyState >= 1
+          ? audio.currentTime
+          : time.current;
+    const targetPaused = isSpotifyOutput
+      ? activePosition.paused
+      : localRadioActive
+        ? visualPaused
+        : audio
+          ? audio.paused
+          : !playing;
     const nowMs = performance.now();
 
     const plan = planMutedVideoSync({
@@ -620,7 +712,7 @@ export function Kiosk() {
       seeking: video.seeking,
       ended: video.ended,
       currentTime: video.currentTime,
-      duration: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : current.track.durationSec,
+      duration: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : visualCurrent.track.durationSec,
       mediaPaused: video.paused,
       targetTimeSec,
       targetPaused,
@@ -647,10 +739,13 @@ export function Kiosk() {
   }, [
     mediaTargets.videoQueueId,
     isSpotifyOutput,
-    current?.id,
-    current?.track.durationSec,
+    localRadioActive,
+    visualCurrent?.id,
+    visualCurrent?.track.durationSec,
     spotifyTimeSec,
     activePosition.paused,
+    visualTimeSec,
+    visualPaused,
     time.current,
     playing,
     standby,
@@ -679,31 +774,31 @@ export function Kiosk() {
 
   useEffect(() => {
     pendingOffsetRef.current = null;
-  }, [current?.trackId]);
+  }, [visualCurrent?.trackId]);
 
   // Manage YouTube embed URL only when entering/leaving Clipe mode in embed mode (never on time ticks).
   useEffect(() => {
-    if (!standby && effectiveStageMode === 'video' && !videoAvailableInCache && videoAvailableInEmbed && current?.track.youtubeId) {
+    if (!standby && effectiveStageMode === 'video' && !videoAvailableInCache && videoAvailableInEmbed && visualCurrent?.track.youtubeId) {
       const startSec = latestEmbedStartSecRef.current;
       const shouldPlay = latestEmbedPlayingRef.current;
       embedSyncRef.current = {
-        queueId: current.id,
+        queueId: visualCurrent.id,
         lastTimeSec: startSec,
         updatedAtMs: performance.now(),
         paused: !shouldPlay,
       };
       lastSpotifyEmbedSeekMsRef.current = 0;
-      setEmbedSrc(youtubeEmbedUrl(current.track.youtubeId, startSec, shouldPlay));
+      setEmbedSrc(youtubeEmbedUrl(visualCurrent.track.youtubeId, startSec, shouldPlay));
     } else {
       embedSyncRef.current = null;
       setEmbedSrc(null);
     }
-  }, [standby, effectiveStageMode, videoAvailableInCache, videoAvailableInEmbed, current?.id, current?.track.youtubeId, isSpotifyOutput]);
+  }, [standby, effectiveStageMode, videoAvailableInCache, videoAvailableInEmbed, visualCurrent?.id, visualCurrent?.track.youtubeId, isSpotifyOutput]);
 
   // Listen to YouTube embed postMessage time reports when active so drift sync stays accurate.
   useEffect(() => {
-    if (!embedSrc || !current) return;
-    const queueId = current.id;
+    if (!embedSrc || !visualCurrent) return;
+    const queueId = visualCurrent.id;
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== 'https://www.youtube-nocookie.com' && event.origin !== 'https://www.youtube.com') {
         return;
@@ -728,37 +823,37 @@ export function Kiosk() {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [embedSrc, current?.id]);
+  }, [embedSrc, visualCurrent?.id]);
 
-  // Keep muted embed iframe play/pause (and Spotify Connect drift) synced with authoritative playback.
+  // Keep muted embed iframe play/pause (and Spotify Connect / local radio drift) synced with authoritative playback.
   useEffect(() => {
     if (!embedSrc || !embedIframeRef.current?.contentWindow) return;
     const win = embedIframeRef.current.contentWindow;
     const func = effectivePlaying ? 'playVideo' : 'pauseVideo';
     win.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*');
-    if (embedSyncRef.current && current && embedSyncRef.current.queueId === current.id) {
+    if (embedSyncRef.current && visualCurrent && embedSyncRef.current.queueId === visualCurrent.id) {
       const nowMs = performance.now();
       const elapsedMs = embedSyncRef.current.paused ? 0 : Math.max(0, nowMs - embedSyncRef.current.updatedAtMs);
       embedSyncRef.current = {
-        queueId: current.id,
-        lastTimeSec: interpolatePlaybackSec(embedSyncRef.current.lastTimeSec, elapsedMs, embedSyncRef.current.paused, current.track.durationSec),
+        queueId: visualCurrent.id,
+        lastTimeSec: interpolatePlaybackSec(embedSyncRef.current.lastTimeSec, elapsedMs, embedSyncRef.current.paused, visualCurrent.track.durationSec),
         updatedAtMs: nowMs,
         paused: !effectivePlaying,
       };
     }
-  }, [effectivePlaying, embedSrc, current?.id, current?.track.durationSec]);
+  }, [effectivePlaying, embedSrc, visualCurrent?.id, visualCurrent?.track.durationSec]);
 
   useEffect(() => {
     const syncState = embedSyncRef.current;
     if (
-      !isSpotifyConnect ||
+      (!isSpotifyConnect && !localRadioActive) ||
       effectiveStageMode !== 'video' ||
       videoAvailableInCache ||
       !embedSrc ||
-      !current ||
+      !visualCurrent ||
       !embedIframeRef.current?.contentWindow ||
       !syncState ||
-      syncState.queueId !== current.id
+      syncState.queueId !== visualCurrent.id
     ) {
       return;
     }
@@ -768,15 +863,15 @@ export function Kiosk() {
       syncState.lastTimeSec,
       elapsedMs,
       syncState.paused,
-      current.track.durationSec,
+      visualCurrent.track.durationSec,
     );
     const plan = planSpotifyVideoSync({
       readyState: 1,
       currentTime: estimatedEmbedSec,
-      duration: current.track.durationSec,
+      duration: visualCurrent.track.durationSec,
       mediaPaused: syncState.paused,
-      targetTimeSec: spotifyTimeSec,
-      targetPaused: position.paused,
+      targetTimeSec: effectiveCurrentSec,
+      targetPaused: !effectivePlaying,
       nowMs,
       lastSeekAtMs: lastSpotifyEmbedSeekMsRef.current,
     });
@@ -787,27 +882,45 @@ export function Kiosk() {
       );
       lastSpotifyEmbedSeekMsRef.current = nowMs;
       embedSyncRef.current = {
-        queueId: current.id,
+        queueId: visualCurrent.id,
         lastTimeSec: plan.seekSec,
         updatedAtMs: nowMs,
-        paused: position.paused,
+        paused: !effectivePlaying,
       };
     }
-  }, [isSpotifyConnect, effectiveStageMode, videoAvailableInCache, embedSrc, current?.id, current?.track.durationSec, spotifyTimeSec, position.paused]);
+  }, [isSpotifyConnect, localRadioActive, effectiveStageMode, videoAvailableInCache, embedSrc, visualCurrent?.id, visualCurrent?.track.durationSec, effectiveCurrentSec, effectivePlaying]);
 
   useEffect(() => {
-    if (isSpotifyOutput || !playing) return;
+    if (isSpotifyOutput) return;
+    const media = getActiveMedia();
+    const pos = current ? (media && media.readyState >= 1 ? media.currentTime : nowPlaying?.positionSec ?? 0) : 0;
+    const paused = current ? (media ? media.paused : nowPlaying?.paused ?? !playing) : true;
+    const nowMs = performance.now();
+    recordClockSample(current ?? null, pos, paused, nowMs);
+    setClockTickMs(nowMs);
+  }, [isSpotifyOutput, current?.id, recordClockSample]);
+
+  useEffect(() => {
+    if (isSpotifyOutput || (!playing && !localRadioActive)) return;
     const id = window.setInterval(() => {
       const media = getActiveMedia();
+      const nowMs = performance.now();
       if (media && !media.paused) {
         setTime((prev) => ({
           current: media.currentTime,
           duration: Number.isFinite(media.duration) && media.duration > 0 ? media.duration : prev.duration,
         }));
+        recordClockSample(current ?? null, media.currentTime, false, nowMs);
+      } else {
+        const pos = current && media && media.readyState >= 1 ? media.currentTime : 0;
+        recordClockSample(current ?? null, pos, true, nowMs);
+      }
+      if (localRadioActive) {
+        setClockTickMs(nowMs);
       }
     }, 100);
     return () => window.clearInterval(id);
-  }, [isSpotifyOutput, playing, getActiveMedia]);
+  }, [isSpotifyOutput, playing, localRadioActive, getActiveMedia, current, recordClockSample]);
 
   const reportProgress = (force = false, mediaOverride?: HTMLMediaElement | null) => {
     if (isSpotifyOutput) return;
@@ -898,7 +1011,6 @@ export function Kiosk() {
   };
   useEffect(() => subscribeKioskControl((control) => kioskControlRef.current(control)), [subscribeKioskControl]);
 
-  const syncedKioskSettings = liveKioskSettings ?? config?.kioskSettings ?? null;
   const initialLocalDefaultViewRef = useRef(defaultView);
   const lastSyncedDefaultViewRef = useRef<DefaultStageView | null>(null);
   useEffect(() => {
@@ -1044,7 +1156,11 @@ export function Kiosk() {
       return nextMode;
     });
   }, [accessTargets.activeMode, persistKioskSettings]);
-  const effectiveDuration = isSpotifyOutput ? current?.track.durationSec || 0 : time.duration || current?.track.durationSec || 0;
+  const effectiveDuration = isSpotifyOutput
+    ? visualCurrent?.track.durationSec || 0
+    : localRadioActive
+      ? visualCurrent?.track.durationSec || time.duration || 0
+      : time.duration || visualCurrent?.track.durationSec || 0;
   const progressPct = effectiveDuration > 0 ? Math.min(100, (effectiveCurrentSec / effectiveDuration) * 100) : 0;
   const remainingSec = effectiveDuration > 0 ? Math.max(0, effectiveDuration - effectiveCurrentSec) : Number.POSITIVE_INFINITY;
   const queueRemainingSec = current ? (effectiveDuration > 0 ? Math.max(0, effectiveDuration - effectiveCurrentSec) : null) : 0;
@@ -1065,11 +1181,13 @@ export function Kiosk() {
           track: followNextTrack,
         }
       : null
-    : (isSpotifyConnect
-        ? state.queue[0]
-        : state.queue.find((entry) => entry.track.status === 'ready') ?? state.queue[0]) ?? null;
+    : localRadioActive && visualCurrent && current && visualCurrent.id !== current.id
+      ? current
+      : (isSpotifyConnect
+          ? state.queue[0]
+          : state.queue.find((entry) => entry.track.status === 'ready') ?? state.queue[0]) ?? null;
   const showUpNextBanner = Boolean(
-    current && nextUp && effectiveDuration > 0 && remainingSec <= UP_NEXT_WINDOW_SEC && dismissedUpNextId !== current.id,
+    visualCurrent && nextUp && effectiveDuration > 0 && remainingSec <= UP_NEXT_WINDOW_SEC && dismissedUpNextId !== visualCurrent.id,
   );
   const {
     isDesktopImmersive,
@@ -1087,7 +1205,7 @@ export function Kiosk() {
     unlocked,
     idle: cinemaIdle,
   });
-  const backdrop = cssImageUrl(current?.track.thumbnail);
+  const backdrop = cssImageUrl(visualCurrent?.track.thumbnail);
 
   const enqueueFromCatalog = async (result: SearchResult) => {
     const key = `${result.source}:${result.sourceId}`;
@@ -1645,12 +1763,18 @@ export function Kiosk() {
   const handleAudioPlay = (el: HTMLAudioElement) => {
     if (isSpotifyOutput) return;
     setPlaying(true);
+    const nowMs = performance.now();
+    recordClockSample(current ?? null, el.currentTime, false, nowMs);
+    if (localRadioActive) setClockTickMs(nowMs);
     reportProgress(true, el);
   };
 
   const handleAudioPause = (el: HTMLAudioElement) => {
     if (isSpotifyOutput) return;
     setPlaying(false);
+    const nowMs = performance.now();
+    recordClockSample(current ?? null, el.currentTime, true, nowMs);
+    if (localRadioActive) setClockTickMs(nowMs);
     reportProgress(true, el);
   };
 
@@ -1669,9 +1793,11 @@ export function Kiosk() {
     const audio = audioRef.current;
     const fallbackTarget = isSpotifyOutput
       ? latestSpotifyTimeSecRef.current
-      : audio && audio.readyState >= 1
-        ? audio.currentTime
-        : latestLocalTimeSecRef.current;
+      : localRadioActive
+        ? latestVisualTimeSecRef.current
+        : audio && audio.readyState >= 1
+          ? audio.currentTime
+          : latestLocalTimeSecRef.current;
     const target = pendingVideoSeek.current ?? fallbackTarget;
     pendingVideoSeek.current = null;
     const seek = clampVideoSeekSec(target, el.duration);
@@ -1679,7 +1805,11 @@ export function Kiosk() {
       el.currentTime = seek;
       lastVideoSeekMsRef.current = performance.now();
     }
-    const wantPlay = isSpotifyOutput ? !latestSpotifyPausedRef.current : Boolean(audio && !audio.paused);
+    const wantPlay = isSpotifyOutput
+      ? !latestSpotifyPausedRef.current
+      : localRadioActive
+        ? !latestVisualPausedRef.current
+        : Boolean(audio && !audio.paused);
     if (wantPlay && el.paused) {
       el.play().catch((err) => {
         // Muted metadata-ready play rejection/abort is retried by the sync effect.
@@ -1691,6 +1821,9 @@ export function Kiosk() {
   const handleAudioTimeUpdate = (el: HTMLAudioElement) => {
     if (isSpotifyOutput) return;
     setTime({ current: el.currentTime, duration: el.duration || current?.track.durationSec || 0 });
+    const nowMs = performance.now();
+    recordClockSample(current ?? null, el.currentTime, el.paused, nowMs);
+    if (localRadioActive) setClockTickMs(nowMs);
     reportProgress(false, el);
   };
 
@@ -1772,15 +1905,15 @@ export function Kiosk() {
                 </span>
                 <span className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-red-500'}`} title={connected ? 'online' : 'reconectando'} />
               </header>
-              {isDesktopImmersive && current && (
+              {isDesktopImmersive && visualCurrent && (
                 <div className="hidden min-w-0 items-center gap-2.5 border-l border-white/15 pl-3 lg:flex">
-                  <Cover src={current.track.thumbnail} alt={current.track.title} className="h-9 w-9 shrink-0 rounded-lg" />
+                  <Cover src={visualCurrent.track.thumbnail} alt={visualCurrent.track.title} className="h-9 w-9 shrink-0 rounded-lg" />
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-bold leading-tight text-white">{current.track.title}</p>
+                    <p className="truncate text-sm font-bold leading-tight text-white">{visualCurrent.track.title}</p>
                     <p className="truncate text-xs text-zinc-300">
-                      {current.track.artist}
-                      {current.track.album ? ` · ${current.track.album}` : ''}
-                      {` · pedido por ${current.requesterName}`}
+                      {visualCurrent.track.artist}
+                      {visualCurrent.track.album ? ` · ${visualCurrent.track.album}` : ''}
+                      {` · pedido por ${visualCurrent.requesterName}`}
                     </p>
                   </div>
                 </div>
@@ -1845,7 +1978,7 @@ export function Kiosk() {
             </div>
           </div>
 
-          {isDesktopImmersive && current && (
+          {isDesktopImmersive && visualCurrent && (
             <div className={`flex flex-wrap items-center justify-center gap-2 ${controlsHidden ? 'pointer-events-none' : 'pointer-events-auto'}`}>
               <StageTabsControls
                 effectiveStageMode={effectiveStageMode}
@@ -1856,13 +1989,13 @@ export function Kiosk() {
                 onSelectStageMode={selectActiveStageMode}
                 onToggleVideoLyrics={toggleActiveVideoLyricsOverlay}
                 onOpenSettings={() => setSettingsOpen(true)}
-                onAddPlaylist={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
+                onAddPlaylist={() => setPlaylistPickerTrack(playlistTrackFromTrack(visualCurrent.track))}
               />
             </div>
           )}
         </div>
 
-        {showUpNextBanner && nextUp && current && (
+        {showUpNextBanner && nextUp && visualCurrent && (
           <div
             role="status"
             aria-live="polite"
@@ -1878,7 +2011,7 @@ export function Kiosk() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setDismissedUpNextId(current.id)}
+                  onClick={() => setDismissedUpNextId(visualCurrent.id)}
                   aria-label="Dispensar aviso A seguir"
                   className="rounded px-1 text-xs text-zinc-400 hover:bg-white/10 hover:text-white"
                 >
@@ -1900,7 +2033,7 @@ export function Kiosk() {
               : 'flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-4 lg:gap-3 xl:gap-4'
           }
         >
-          {current ? (
+          {visualCurrent ? (
             <>
               {!isDesktopImmersive && (
                 <div
@@ -1917,7 +2050,7 @@ export function Kiosk() {
                     onSelectStageMode={selectActiveStageMode}
                     onToggleVideoLyrics={toggleActiveVideoLyricsOverlay}
                     onOpenSettings={() => setSettingsOpen(true)}
-                    onAddPlaylist={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
+                    onAddPlaylist={() => setPlaylistPickerTrack(playlistTrackFromTrack(visualCurrent.track))}
                   />
                 </div>
               )}
@@ -1930,31 +2063,31 @@ export function Kiosk() {
                   }`}
                 >
                   <Cover
-                    src={current.track.thumbnail}
-                    alt={current.track.title}
+                    src={visualCurrent.track.thumbnail}
+                    alt={visualCurrent.track.title}
                     className={`aspect-square rounded-3xl shadow-2xl shadow-black/60 lg:h-full lg:w-auto lg:max-w-full ${
                       cinemaMode ? 'w-[min(56vh,84vw)]' : 'w-[min(48vh,78vw)]'
                     }`}
                   />
                 </div>
                 <div className="max-w-3xl shrink-0 text-center">
-                  <h1 className="text-3xl font-bold leading-tight [overflow-wrap:anywhere] sm:text-4xl lg:text-5xl">{current.track.title}</h1>
+                  <h1 className="text-3xl font-bold leading-tight [overflow-wrap:anywhere] sm:text-4xl lg:text-5xl">{visualCurrent.track.title}</h1>
                   <p className="mt-2 text-xl text-zinc-300">
-                    {current.track.artist}
-                    {current.track.album ? ` · ${current.track.album}` : ''}
-                    {current.track.year ? ` (${current.track.year})` : ''}
+                    {visualCurrent.track.artist}
+                    {visualCurrent.track.album ? ` · ${visualCurrent.track.album}` : ''}
+                    {visualCurrent.track.year ? ` (${visualCurrent.track.year})` : ''}
                   </p>
                   <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm text-zinc-400">
-                    <SourceBadge source={current.track.source} />
-                    <GenreBadges genre={current.track.genre} subgenre={current.track.subgenre} variant="kiosk-hero" />
-                    <span>pedido por {current.requesterName}</span>
+                    <SourceBadge source={visualCurrent.track.source} />
+                    <GenreBadges genre={visualCurrent.track.genre} subgenre={visualCurrent.track.subgenre} variant="kiosk-hero" />
+                    <span>pedido por {visualCurrent.requesterName}</span>
                   </div>
                 </div>
               </>
             ) : effectiveStageMode === 'lyrics' ? (
               <>
                 {!isDesktopImmersive && (
-                  <CompactTrackHeader track={current.track} requesterName={current.requesterName} maxWidthClass="max-w-3xl" />
+                  <CompactTrackHeader track={visualCurrent.track} requesterName={visualCurrent.requesterName} maxWidthClass="max-w-3xl" />
                 )}
                 <LyricsView
                   variant="kiosk"
@@ -1977,7 +2110,7 @@ export function Kiosk() {
               </>
             ) : (
               !isDesktopImmersive && (
-                <CompactTrackHeader track={current.track} requesterName={current.requesterName} maxWidthClass="max-w-4xl" />
+                <CompactTrackHeader track={visualCurrent.track} requesterName={visualCurrent.requesterName} maxWidthClass="max-w-4xl" />
               )
             )}
 
@@ -1995,23 +2128,39 @@ export function Kiosk() {
               }
               aria-hidden={effectiveStageMode !== 'video'}
             >
+              {effectiveStageMode === 'video' &&
+                videoAvailableInCache &&
+                (visualHoldingStart ||
+                  videoReadyKey !== buildKioskVideoKey(visualCurrent.id, visualCurrent.trackId, visualCurrent.track.youtubeId)) && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/80">
+                    <Cover
+                      src={visualCurrent.track.thumbnail}
+                      alt={visualCurrent.track.title}
+                      className="h-full w-full object-contain opacity-90"
+                    />
+                  </div>
+                )}
               <video
                 ref={videoRef}
                 muted
                 playsInline
                 preload="auto"
-                className={videoAvailableInCache ? 'h-full w-full object-contain' : 'hidden'}
+                poster={visualCurrent.track.thumbnail ?? undefined}
+                className={videoAvailableInCache ? 'relative z-10 h-full w-full object-contain' : 'hidden'}
                 onLoadedMetadata={(e) => handleVideoLoadedMetadata(e.currentTarget)}
+                onLoadedData={() => {
+                  setVideoReadyKey(buildKioskVideoKey(visualCurrent.id, visualCurrent.trackId, visualCurrent.track.youtubeId));
+                }}
                 onError={() => {
                   if (
-                    !current ||
-                    mediaTargets.videoQueueId !== current.id ||
+                    !visualCurrent ||
+                    mediaTargets.videoQueueId !== visualCurrent.id ||
                     !videoRef.current?.getAttribute('src') ||
                     !videoAvailableInCache
                   ) {
                     return;
                   }
-                  setVideoFailedQueueId(current.id);
+                  setVideoFailedQueueId(visualCurrent.id);
                   toast.show(
                     isSpotifyOutput ? 'Videoclipe indisponível no momento.' : 'Videoclipe indisponível — reproduzindo áudio.',
                     true,
@@ -2021,7 +2170,7 @@ export function Kiosk() {
               {effectiveStageMode === 'video' && !videoAvailableInCache && embedSrc && (
                 <iframe
                   ref={embedIframeRef}
-                  title={`Videoclipe de ${current.track.title}`}
+                  title={`Videoclipe de ${visualCurrent.track.title}`}
                   src={embedSrc}
                   allow="autoplay; encrypted-media; picture-in-picture"
                   className="h-full w-full border-0"
@@ -2074,6 +2223,14 @@ export function Kiosk() {
                 </div>
                 <div className="mt-1 flex justify-between text-xs text-zinc-400">
                   <span>{formatTime(effectiveCurrentSec)}</span>
+                  {localRadioActive && (
+                    <span
+                      data-testid="kiosk-local-radio-badge"
+                      className="rounded-full border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-200"
+                    >
+                      Rádio Alexa · TV -{formatLocalRadioDelaySec(localRadioDelaySec)}
+                    </span>
+                  )}
                   <span>{formatTime(effectiveDuration)}</span>
                 </div>
               </div>
@@ -2098,7 +2255,7 @@ export function Kiosk() {
                         {activeSpotifyFollow?.deviceName ? ` · ${activeSpotifyFollow.deviceName}` : ''}
                       </span>
                     </span>
-                    {!videoAvailableInCache && config?.videoMode === 'cache' && current.track.status !== 'error' && (
+                    {!videoAvailableInCache && config?.videoMode === 'cache' && visualCurrent.track.status !== 'error' && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[11px] text-amber-200">
                         <DownloadIcon className="h-3 w-3" />
                         <span>Baixando videoclipe…</span>

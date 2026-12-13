@@ -21,12 +21,19 @@ export interface KioskGestureSettings {
   longRange: boolean;
 }
 
+export const LOCAL_RADIO_MIN_DELAY_SEC = 0;
+export const LOCAL_RADIO_MAX_DELAY_SEC = 15;
+export const LOCAL_RADIO_DELAY_STEP_SEC = 0.5;
+export const LOCAL_RADIO_DEFAULT_DELAY_SEC = 5;
+
 export interface KioskSettings {
   defaultStageView: DefaultStageView;
   videoLyricsOverlay: boolean;
   reactionsEnabled: boolean;
   qrAddressMode: QrAddressMode | null;
   autoStandbyMinutes: number;
+  localRadioMode: boolean;
+  localRadioDelaySec: number;
   gesture: KioskGestureSettings;
 }
 
@@ -36,6 +43,8 @@ export interface KioskSettingsPatch {
   reactionsEnabled?: boolean;
   qrAddressMode?: QrAddressMode | null;
   autoStandbyMinutes?: number;
+  localRadioMode?: boolean;
+  localRadioDelaySec?: number;
   gesture?: Partial<KioskGestureSettings>;
 }
 
@@ -54,6 +63,8 @@ export const DEFAULT_KIOSK_SETTINGS: KioskSettings = {
   reactionsEnabled: true,
   qrAddressMode: null,
   autoStandbyMinutes: 0,
+  localRadioMode: false,
+  localRadioDelaySec: LOCAL_RADIO_DEFAULT_DELAY_SEC,
   gesture: { ...DEFAULT_KIOSK_GESTURE_SETTINGS },
 };
 
@@ -90,6 +101,12 @@ export function normalizeKioskSettings(raw: unknown): KioskSettings {
     typeof obj.autoStandbyMinutes === 'number' && Number.isFinite(obj.autoStandbyMinutes) && obj.autoStandbyMinutes >= 0
       ? Math.round(obj.autoStandbyMinutes)
       : DEFAULT_KIOSK_SETTINGS.autoStandbyMinutes;
+  const localRadioMode =
+    typeof obj.localRadioMode === 'boolean' ? obj.localRadioMode : DEFAULT_KIOSK_SETTINGS.localRadioMode;
+  const localRadioDelaySec =
+    typeof obj.localRadioDelaySec === 'number' && Number.isFinite(obj.localRadioDelaySec)
+      ? Math.round(clamp(obj.localRadioDelaySec, LOCAL_RADIO_MIN_DELAY_SEC, LOCAL_RADIO_MAX_DELAY_SEC) * 2) / 2
+      : DEFAULT_KIOSK_SETTINGS.localRadioDelaySec;
 
   const rawGesture = obj.gesture && typeof obj.gesture === 'object' ? (obj.gesture as Record<string, unknown>) : {};
   const gesture: KioskGestureSettings = {
@@ -122,6 +139,8 @@ export function normalizeKioskSettings(raw: unknown): KioskSettings {
     reactionsEnabled,
     qrAddressMode,
     autoStandbyMinutes,
+    localRadioMode,
+    localRadioDelaySec,
     gesture,
   };
 }
@@ -142,6 +161,9 @@ export function mergeKioskSettings(current: KioskSettings, patch: KioskSettingsP
     qrAddressMode: patch.qrAddressMode !== undefined ? patch.qrAddressMode : current.qrAddressMode,
     autoStandbyMinutes:
       patch.autoStandbyMinutes !== undefined ? patch.autoStandbyMinutes : current.autoStandbyMinutes,
+    localRadioMode: patch.localRadioMode !== undefined ? patch.localRadioMode : current.localRadioMode,
+    localRadioDelaySec:
+      patch.localRadioDelaySec !== undefined ? patch.localRadioDelaySec : current.localRadioDelaySec,
     gesture: {
       ...current.gesture,
       ...(patch.gesture ?? {}),
@@ -197,6 +219,28 @@ export function parseKioskSettingsPatch(body: unknown): ParseKioskSettingsResult
       return { ok: false, error: 'autoStandbyMinutes deve ser um número >= 0' };
     }
     patch.autoStandbyMinutes = Math.round(raw.autoStandbyMinutes);
+  }
+
+  if (raw.localRadioMode !== undefined) {
+    if (typeof raw.localRadioMode !== 'boolean') {
+      return { ok: false, error: 'localRadioMode deve ser booleano' };
+    }
+    patch.localRadioMode = raw.localRadioMode;
+  }
+
+  if (raw.localRadioDelaySec !== undefined) {
+    if (
+      typeof raw.localRadioDelaySec !== 'number' ||
+      !Number.isFinite(raw.localRadioDelaySec) ||
+      raw.localRadioDelaySec < LOCAL_RADIO_MIN_DELAY_SEC ||
+      raw.localRadioDelaySec > LOCAL_RADIO_MAX_DELAY_SEC
+    ) {
+      return {
+        ok: false,
+        error: `localRadioDelaySec deve ser um número entre ${LOCAL_RADIO_MIN_DELAY_SEC} e ${LOCAL_RADIO_MAX_DELAY_SEC}`,
+      };
+    }
+    patch.localRadioDelaySec = Math.round(raw.localRadioDelaySec * 2) / 2;
   }
 
   if (raw.gesture !== undefined) {

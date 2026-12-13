@@ -10,6 +10,15 @@ import type {
   VideoMode,
 } from '../lib/types';
 import { ChevronDownIcon, ChevronRightIcon, PowerIcon, VolumeIcon } from './Icons';
+import {
+  clampLocalRadioDelaySec,
+  formatLocalRadioDelaySec,
+  LOCAL_RADIO_DEFAULT_DELAY_SEC,
+  LOCAL_RADIO_DELAY_STEP_SEC,
+  LOCAL_RADIO_MAX_DELAY_SEC,
+  LOCAL_RADIO_MIN_DELAY_SEC,
+  stepLocalRadioDelaySec,
+} from '../lib/localRadioDelay';
 
 const STAGE_VIEWS: { id: KioskStageView; label: string }[] = [
   { id: 'cover', label: 'Capa' },
@@ -68,6 +77,10 @@ export function KioskRemoteControls({
   const [videoLyricsOverlay, setVideoLyricsOverlay] = useState(kioskSettings?.videoLyricsOverlay ?? false);
   const [defaultView, setDefaultView] = useState<DefaultStageView>(kioskSettings?.defaultStageView ?? 'cover');
   const [autoStandbyMinutes, setAutoStandbyMinutes] = useState<number>(kioskSettings?.autoStandbyMinutes ?? 0);
+  const [localRadioMode, setLocalRadioMode] = useState<boolean>(kioskSettings?.localRadioMode ?? false);
+  const [localRadioDelaySec, setLocalRadioDelaySec] = useState<number>(
+    clampLocalRadioDelaySec(kioskSettings?.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC),
+  );
   const [fetchedPowerStatus, setFetchedPowerStatus] = useState<KioskPowerStatus | null>(null);
   const [defaultViewOpen, setDefaultViewOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -100,6 +113,10 @@ export function KioskRemoteControls({
     setVideoLyricsOverlay(kioskSettings.videoLyricsOverlay);
     setDefaultView(kioskSettings.defaultStageView);
     setAutoStandbyMinutes(kioskSettings.autoStandbyMinutes ?? 0);
+    setLocalRadioMode(Boolean(kioskSettings.localRadioMode));
+    setLocalRadioDelaySec(
+      clampLocalRadioDelaySec(kioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC),
+    );
   }, [kioskSettings]);
 
   const dispatch = async (control: KioskControl, ok?: string) => {
@@ -269,6 +286,92 @@ export function KioskRemoteControls({
             )}
           </div>
         )}
+      </div>
+
+      <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-white/5 p-2.5">
+        <button
+          type="button"
+          role="switch"
+          data-testid="kiosk-local-radio-toggle"
+          aria-checked={localRadioMode}
+          disabled={busy}
+          onClick={() => {
+            const next = !localRadioMode;
+            setLocalRadioMode(next);
+            void persistSettings(
+              { localRadioMode: next },
+              next ? 'Rádio local (Alexa) ativado — TV muda sincronizada com atraso' : 'Rádio local (Alexa) desativado',
+            );
+          }}
+          className="flex min-h-11 items-center justify-between gap-2 text-left text-xs font-medium text-zinc-200"
+        >
+          <span className="font-semibold">Rádio local (Alexa)</span>
+          <span className={localRadioMode ? 'font-semibold text-sky-300' : 'text-zinc-400'}>
+            {localRadioMode ? 'Ligado' : 'Desligado'}
+          </span>
+        </button>
+        <p className="text-[11px] text-zinc-400">
+          TV muda (áudio segue como relógio da rádio) com vídeo e letra atrasados para acompanhar a Echo.
+        </p>
+        <div className="flex items-center gap-1.5 pt-0.5">
+          <button
+            type="button"
+            data-testid="kiosk-local-radio-delay-dec"
+            disabled={busy || localRadioDelaySec <= LOCAL_RADIO_MIN_DELAY_SEC}
+            onClick={() => {
+              const next = stepLocalRadioDelaySec(localRadioDelaySec, -LOCAL_RADIO_DELAY_STEP_SEC);
+              setLocalRadioDelaySec(next);
+              void persistSettings({ localRadioDelaySec: next }, `Atraso da TV: ${formatLocalRadioDelaySec(next)}`);
+            }}
+            aria-label="Diminuir atraso da TV em 0,5 segundo"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2.5 text-xs font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-40"
+          >
+            −0,5s
+          </button>
+          <input
+            type="range"
+            data-testid="kiosk-local-radio-delay-slider"
+            min={LOCAL_RADIO_MIN_DELAY_SEC}
+            max={LOCAL_RADIO_MAX_DELAY_SEC}
+            step={LOCAL_RADIO_DELAY_STEP_SEC}
+            value={localRadioDelaySec}
+            aria-label="Atraso de vídeo e letra na TV em segundos"
+            onChange={(e) => setLocalRadioDelaySec(clampLocalRadioDelaySec(Number(e.target.value)))}
+            onPointerUp={() =>
+              void persistSettings(
+                { localRadioDelaySec },
+                `Atraso da TV: ${formatLocalRadioDelaySec(localRadioDelaySec)}`,
+              )
+            }
+            onKeyUp={() =>
+              void persistSettings(
+                { localRadioDelaySec },
+                `Atraso da TV: ${formatLocalRadioDelaySec(localRadioDelaySec)}`,
+              )
+            }
+            className="min-h-11 min-w-0 flex-1 accent-sky-400"
+          />
+          <button
+            type="button"
+            data-testid="kiosk-local-radio-delay-inc"
+            disabled={busy || localRadioDelaySec >= LOCAL_RADIO_MAX_DELAY_SEC}
+            onClick={() => {
+              const next = stepLocalRadioDelaySec(localRadioDelaySec, LOCAL_RADIO_DELAY_STEP_SEC);
+              setLocalRadioDelaySec(next);
+              void persistSettings({ localRadioDelaySec: next }, `Atraso da TV: ${formatLocalRadioDelaySec(next)}`);
+            }}
+            aria-label="Aumentar atraso da TV em 0,5 segundo"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2.5 text-xs font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-40"
+          >
+            +0,5s
+          </button>
+          <span
+            data-testid="kiosk-local-radio-delay-value"
+            className="w-12 shrink-0 text-right text-xs font-semibold tabular-nums text-sky-200"
+          >
+            {formatLocalRadioDelaySec(localRadioDelaySec)}
+          </span>
+        </div>
       </div>
 
       <button
