@@ -166,7 +166,7 @@ export function GuestMenu({
           role="dialog"
           aria-label="Menu do convidado"
           data-testid="guest-menu-panel"
-          className="absolute right-0 top-full z-40 mt-2 flex w-[min(calc(100vw-2rem),20rem)] flex-col gap-3 rounded-2xl border border-white/15 bg-panel p-4 text-left shadow-2xl"
+          className="absolute right-0 top-full z-40 mt-2 flex w-[min(calc(100vw-2rem),20rem)] flex-col gap-3 rounded-2xl border border-white/15 bg-panel p-4 text-left shadow-lg"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
