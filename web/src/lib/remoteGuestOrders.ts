@@ -74,6 +74,7 @@ export interface GuestOrderItem {
   etaLabel: string | null;
   progress: number | null;
   canCancel: boolean;
+  hasDownloadError?: boolean;
 }
 
 export interface BuildGuestOrdersOptions {
@@ -132,21 +133,22 @@ export function buildGuestOrders({
     const live = downloads[entry.trackId];
     const dlStatus = live?.status ?? entry.track.status;
     const rawProgress = live?.progress ?? entry.track.progress ?? 0;
-    const isError = !isSpotifyOutput && dlStatus === 'error';
+    const hasDownloadError = !isSpotifyOutput && dlStatus === 'error';
     const isDownloading = !isSpotifyOutput && (dlStatus === 'downloading' || dlStatus === 'pending');
-    const orderState: GuestOrderState = isError ? 'error' : isDownloading ? 'downloading' : 'queued';
-    const stateLabel = isError ? 'Com erro' : isDownloading ? 'Baixando' : 'Na fila';
-    const etaSec = isError ? null : (etas[idx] ?? null);
+    const orderState: GuestOrderState = hasDownloadError ? 'error' : isDownloading ? 'downloading' : 'queued';
+    const stateLabel = hasDownloadError ? 'Com erro' : isDownloading ? 'Baixando' : 'Na fila';
+    const etaSec = hasDownloadError ? null : (etas[idx] ?? null);
     const etaLabel = formatEta(etaSec);
     orders.push({
       entry,
       orderState,
       stateLabel,
-      position: isError ? null : idx + 1,
+      position: hasDownloadError ? null : idx + 1,
       etaSec,
       etaLabel,
       progress: isDownloading ? Math.round(rawProgress * 100) : null,
       canCancel: true,
+      hasDownloadError,
     });
   });
 

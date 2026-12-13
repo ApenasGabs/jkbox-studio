@@ -109,6 +109,7 @@ export function TrackMatchModal({
 
   if (!track) return null;
 
+  const isFailedReplacement = track.status === 'error';
   const display = splitDisplayTrackTitle(track.title, track.artist);
   const candidates = resultsByTab[tab];
   const hasSearched = searchedByTab[tab];
@@ -174,7 +175,7 @@ export function TrackMatchModal({
             <Cover src={track.thumbnail} alt={display.title} className="h-12 w-12 shrink-0 rounded-xl" />
             <div className="min-w-0">
               <h2 id="track-match-modal-title" className="text-lg font-bold leading-tight">
-                Corrigir clipe / Casar Spotify
+                {isFailedReplacement ? 'Escolher outra versão' : 'Corrigir clipe / Casar Spotify'}
               </h2>
               <p className="truncate text-xs text-zinc-400">
                 {display.title}
@@ -300,7 +301,17 @@ export function TrackMatchModal({
                     className="h-12 w-12 shrink-0 rounded-lg"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="line-clamp-2 text-sm font-medium leading-snug">{candDisplay.title}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="line-clamp-2 text-sm font-medium leading-snug">{candDisplay.title}</p>
+                      {isFailedReplacement &&
+                        tab === 'youtube' &&
+                        track.youtubeId &&
+                        candidate.sourceId === track.youtubeId && (
+                          <span className="rounded-full bg-red-500/20 px-2 py-0.5 text-[10px] font-semibold text-red-200">
+                            Versão atual
+                          </span>
+                        )}
+                    </div>
                     <p className="truncate text-xs text-zinc-400">
                       {candDisplay.artist || candidate.artist || '—'}
                       {candidate.album ? ` · ${candidate.album}` : ''}
@@ -379,7 +390,13 @@ export function TrackMatchModal({
                 : 'bg-accent text-white hover:brightness-110'
             }`}
           >
-            {saving ? 'Salvando…' : tab === 'youtube' ? 'Salvar clipe YouTube' : 'Casar com Spotify'}
+            {saving
+              ? 'Salvando…'
+              : tab === 'youtube'
+                ? isFailedReplacement
+                  ? 'Baixar esta versão'
+                  : 'Salvar clipe YouTube'
+                : 'Casar com Spotify'}
           </button>
         </div>
       </div>

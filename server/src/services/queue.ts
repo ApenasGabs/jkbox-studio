@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import type { Db } from '../db.js';
 import { orderQueue, pickNextPlayableWithBoost, voteBoostPercent } from '../lib/fairQueue.js';
 import { SMART_SHUFFLE_REQUESTER_ID } from '../lib/smartShuffle.js';
@@ -50,11 +51,21 @@ function sanitizeRequesterName(name: string): string {
   return name.trim().slice(0, 40) || 'Convidado';
 }
 
+export interface ClearQueueResult {
+  removed: number;
+  undoToken: string | null;
+}
+
+export interface RestoreQueueResult {
+  restored: number;
+}
+
 /** Collaborative queue + playback state machine. The kiosk browser does the actual audio playback. */
 export class QueueService extends EventEmitter<QueueEvents> {
   private positionSec = 0;
   private paused = false;
   private lastAddedAt = 0;
+  private lastClearedQueue: { token: string; ids: number[]; expiresAt: number } | null = null;
   private playablePredicate: (track: Track) => boolean = (track) => track.status === 'ready';
 
   constructor(
@@ -221,6 +232,67 @@ export class QueueService extends EventEmitter<QueueEvents> {
     const removed = Number(result.changes);
     if (removed > 0) this.emit('change');
     return removed;
+  }
+
+  /** Removes all waiting (`status = 'queued'`) items without interrupting `nowPlaying` or deleting tracks. */
+  clearQueue(undoTtlMs = 30_000): ClearQueueResult {
+    const rows = this.db.prepare("SELECT id FROM queue WHERE status = 'queued'").all() as Array<{ id: number }>;
+    if (rows.length === 0) return { removed: 0, undoToken: null };
+
+    const ids = rows.map((row) => row.id);
+    const token = randomUUID();
+    const now = Date.now();
+
+    this.db.prepare("UPDATE queue SET status = 'removed', finished_at = ? WHERE status = 'queued'").run(now);
+    this.lastClearedQueue = { token, ids, expiresAt: now + undoTtlMs };
+
+    this.emit('change');
+    if (this.isIdleWithoutPlayable()) this.emit('drained');
+    return { removed: ids.length, undoToken: token };
+  }
+
+  /** Restores the items removed by the most recent `clearQueue` call, preserving their original order and votes. */
+  restoreClearedQueue(undoToken: string): RestoreQueueResult {
+    const snapshot = this.lastClearedQueue;
+    if (!undoToken || !snapshot || snapshot.token !== undoToken) {
+      throw new QueueError('Nada para desfazer ou solicitação expirada', 409);
+    }
+    if (Date.now() > snapshot.expiresAt) {
+      this.lastClearedQueue = null;
+      throw new QueueError('Tempo para desfazer expirou', 410);
+    }
+
+    this.lastClearedQueue = null;
+    const restoreStmt = this.db.prepare(
+      `UPDATE queue
+       SET status = 'queued', finished_at = NULL
+       WHERE id = ?
+         AND status = 'removed'
+         AND EXISTS (SELECT 1 FROM tracks WHERE id = queue.track_id)
+         AND NOT EXISTS (
+           SELECT 1 FROM queue q2
+           WHERE q2.track_id = queue.track_id
+             AND q2.status IN ('queued', 'playing')
+         )`,
+    );
+
+    let restored = 0;
+    this.db.exec('BEGIN');
+    try {
+      for (const id of snapshot.ids) {
+        restored += Number(restoreStmt.run(id).changes);
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    if (restored > 0) {
+      const advanced = this.advanceIfIdle();
+      if (!advanced) this.emit('change');
+    }
+    return { restored };
   }
 
   /**

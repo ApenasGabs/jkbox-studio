@@ -253,6 +253,8 @@ export const api = {
   retry: (trackId: string) => post<{ cached: boolean }>(`/api/tracks/${encodeURIComponent(trackId)}/retry`),
   retryFailedQueue: () => post<{ retried: number; cached: number }>('/api/queue/retry-failed'),
   clearFailedQueue: () => request<{ removed: number }>('/api/queue/failed', { method: 'DELETE' }),
+  clearQueue: () => request<{ removed: number; undoToken: string | null }>('/api/queue', { method: 'DELETE' }),
+  restoreQueue: (undoToken: string) => post<{ restored: number }>('/api/queue/restore', { undoToken }),
   lyrics: (trackId: string, signal?: AbortSignal) =>
     request<TrackLyrics>(`/api/tracks/${encodeURIComponent(trackId)}/lyrics`, { signal }),
   updateLyricsOffset: (trackId: string, offsetMs: number) =>
