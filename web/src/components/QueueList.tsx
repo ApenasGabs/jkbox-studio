@@ -303,17 +303,60 @@ export function QueueList({
           const boostChance = entry.boostChance ?? 0;
           const showBoostBadge = !entry.pinnedByHost && boostChance > 0 && index > 0;
           const displayTrack = splitDisplayTrackTitle(entry.track.title, entry.track.artist);
-          const retryControl = allowRetry ? (
+          const allowGuestCancelFailed = failed && !canManageFailed && Boolean(onRemove) && (canRemove?.(entry) ?? true);
+          const failedHostActions =
+            failed && canManageFailed ? (
+              <>
+                {onMatchTrack && (
+                  <button
+                    type="button"
+                    onClick={() => onMatchTrack(entry)}
+                    aria-label={`Escolher outra versão para ${displayTrack.title}`}
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-accent/40 bg-accent/20 px-3 py-2 text-xs font-semibold text-white transition hover:bg-accent/35"
+                  >
+                    Escolher outra versão
+                  </button>
+                )}
+                {onDeleteTrack && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteTrack(entry)}
+                    aria-label={`Remover ${displayTrack.title} do acervo`}
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-red-400/35 bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
+                  >
+                    Remover
+                  </button>
+                )}
+              </>
+            ) : null;
+          const guestCancelControl = allowGuestCancelFailed ? (
             <button
               type="button"
-              onClick={() => void onRetry!(entry)}
-              disabled={retrying || batchRetryBusy}
-              aria-label={`Tentar baixar novamente ${displayTrack.title}`}
-              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-amber-300/25 bg-amber-400/10 px-3 py-2 text-xs font-medium text-amber-200 transition hover:bg-amber-400/20 disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={() => onRemove!(entry)}
+              aria-label={`Cancelar pedido ${displayTrack.title}`}
+              className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-red-400/30 bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
             >
-              {retrying ? 'tentando…' : 'tentar de novo'}
+              Cancelar
             </button>
           ) : null;
+          const retryControl =
+            allowRetry || failedHostActions || guestCancelControl ? (
+              <>
+                {allowRetry && (
+                  <button
+                    type="button"
+                    onClick={() => void onRetry!(entry)}
+                    disabled={retrying || batchRetryBusy}
+                    aria-label={`Tentar baixar novamente ${displayTrack.title}`}
+                    className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-amber-300/25 bg-amber-400/10 px-3 py-2 text-xs font-medium text-amber-200 transition hover:bg-amber-400/20 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {retrying ? 'tentando…' : 'tentar de novo'}
+                  </button>
+                )}
+                {failedHostActions}
+                {guestCancelControl}
+              </>
+            ) : null;
 
           const surfaceStyle = isDragging
             ? 'z-10 bg-accent/20 ring-2 ring-accent shadow-lg shadow-black/40'

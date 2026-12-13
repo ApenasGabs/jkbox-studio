@@ -7,6 +7,7 @@ import { REMOTE_HOST_TABS, type RemoteHostTab } from '../lib/remoteRole';
 import { useModalDialog } from '../lib/useModalDialog';
 import type {
   AppConfig,
+  DownloadQueueEntry,
   GuestLimitsConfig,
   GuestLimitsPatch,
   KioskControl,
@@ -80,6 +81,10 @@ export interface RemoteHostPanelProps {
   onEditCurrentTrack?: () => void;
   onAddCurrentToPlaylist: () => void;
   onOpenYoutubeRemoteLogin?: () => void;
+  /** Opens the alternative version picker for a failed download (Host). */
+  onChooseAlternativeDownload?: (entry: DownloadQueueEntry) => void;
+  /** Opens permanent track deletion confirmation for a failed download (Host). */
+  onDeleteFailedDownload?: (entry: DownloadQueueEntry) => void;
   onClose: () => void;
   /** Element to restore focus to when the panel closes. */
   returnFocusTo?: HTMLElement | null;
@@ -124,6 +129,8 @@ export function RemoteHostPanel({
   onDiscoverVibe,
   onEditCurrentTrack,
   onOpenYoutubeRemoteLogin,
+  onChooseAlternativeDownload,
+  onDeleteFailedDownload,
   onClose,
   returnFocusTo,
   initialTab = 'player',
@@ -436,6 +443,8 @@ export function RemoteHostPanel({
                 liveDownloads={liveDownloads}
                 onToast={onToast}
                 onChanged={onRefreshPlaylists ?? onPlaylistsChanged}
+                onChooseAlternative={onChooseAlternativeDownload}
+                onDeleteTrack={onDeleteFailedDownload}
               />
               <PlaylistManagerPanel
                 playlists={playlists}

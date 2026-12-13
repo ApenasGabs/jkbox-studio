@@ -533,4 +533,31 @@ describe('/remote estados da fila por saída ativa e consistência da contagem (
     expect(resolvePlaybackOutput(null, spotifyConfig)).toEqual(spotifyConfig.playbackOutput);
     expect(resolvePlaybackOutput({ type: 'local' }, spotifyConfig)).toEqual({ type: 'local' });
   });
+
+  it('mostra Escolher outra versão e Remover apenas para o Host e Cancelar para o convidado em Fila/Meus pedidos (#165)', () => {
+    const guestHtml = renderToStaticMarkup(
+      <Remote
+        initialView="queue"
+        initialState={{ nowPlaying: null, queue: [queuedFailedMine] }}
+        initialConfig={HOST_REQUIRED_CONFIG}
+        initialHostVerified={false}
+        clientId="guest-me"
+      />,
+    );
+    expect(guestHtml).toContain('Cancelar');
+    expect(guestHtml).not.toContain('Escolher outra versão');
+    expect(guestHtml).not.toContain('aria-label="Remover Sinfonia da Fila do acervo"');
+
+    const hostHtml = renderToStaticMarkup(
+      <Remote
+        initialView="queue"
+        initialState={{ nowPlaying: null, queue: [queuedFailedMine] }}
+        initialConfig={HOST_REQUIRED_CONFIG}
+        initialHostVerified
+        clientId="guest-me"
+      />,
+    );
+    expect(hostHtml).toContain('Escolher outra versão');
+    expect(hostHtml).toContain('aria-label="Remover Sinfonia da Fila do acervo"');
+  });
 });

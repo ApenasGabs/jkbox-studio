@@ -8,10 +8,11 @@ import {
   buildTrackLinksPatch,
   extractSpotifyUriInput,
   extractYoutubeIdInput,
+  matchTargetFromDownloadEntry,
   matchTargetFromResult,
   matchTargetFromTrack,
 } from './trackMatch';
-import type { AppConfig, JukeboxState, QueueEntry, SearchResult, Track } from './types';
+import type { AppConfig, DownloadQueueEntry, JukeboxState, QueueEntry, SearchResult, Track } from './types';
 
 const SAMPLE_TRACK: Track = {
   id: 'yt:dQw4w9WgXcQ',
@@ -214,5 +215,33 @@ describe('TrackMatchModal & Remote Host actions (#141)', () => {
       <QueueList queue={[entry]} downloads={{}} onMatchTrack={vi.fn()} />,
     );
     expect(queueWithMatch).toContain('Mais ações para Never Gonna Give You Up');
+  });
+
+  it('renders TrackMatchModal in failed-replacement mode and builds target from DownloadQueueEntry (#165)', () => {
+    const dlEntry: DownloadQueueEntry = {
+      trackId: 't-err-1',
+      title: 'Música com Erro',
+      artist: 'Banda X',
+      thumbnail: null,
+      status: 'error',
+      progress: 0,
+      error: 'Erro no YouTube',
+      priority: 'normal',
+      queuePosition: null,
+      youtubeId: 'badYtId0001',
+      spotifyUri: null,
+      playlistIds: [],
+      playlistNames: [],
+    };
+    const target = matchTargetFromDownloadEntry(dlEntry);
+    expect(target.status).toBe('error');
+    expect(target.youtubeId).toBe('badYtId0001');
+
+    const html = renderToStaticMarkup(
+      <TrackMatchModal track={target} initialTab="youtube" spotifyConfigured onClose={vi.fn()} onSaved={vi.fn()} />,
+    );
+    expect(html).toContain('Escolher outra versão');
+    expect(html).toContain('Baixar esta versão');
+    expect(html).toContain('Ou cole a URL / ID do YouTube');
   });
 });

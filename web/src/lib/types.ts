@@ -102,6 +102,8 @@ export interface DownloadQueueEntry {
   priority: DownloadPriority;
   /** 0 = downloading now; 1..n = pending order; null = failed. */
   queuePosition: number | null;
+  youtubeId?: string | null;
+  spotifyUri?: string | null;
   playlistIds: string[];
   playlistNames: string[];
 }
