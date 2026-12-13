@@ -22,6 +22,7 @@ import type {
   PlaylistSummary,
   SpotifyStatus,
 } from '../lib/types';
+import { useSpotifyRateLimitCountdown } from '../lib/useSpotifyRateLimit';
 import { ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, ImageIcon, LibraryIcon, MicIcon, SparkleIcon } from './Icons';
 
 /** Shared Host controls used by the Kiosk (`⚙︎ Host`) and the Main Controller (`/remote`). */
@@ -396,16 +397,17 @@ interface SpotifyAccountPanelProps {
 /** Spotify account: connect/reconnect/disconnect, shared playlist link, sync and import. */
 export function SpotifyAccountPanel({ spotify, onChanged, run }: SpotifyAccountPanelProps) {
   const [playlist, setPlaylist] = useState('');
+  const rateLimitRemainingSec = useSpotifyRateLimitCountdown(spotify);
   return (
     <section className="glass flex flex-col gap-3 p-4">
       <h3 className="font-semibold">Spotify</h3>
-      {spotify?.configured && (spotify.rateLimitRemainingSec ?? 0) > 0 && (
+      {spotify?.configured && rateLimitRemainingSec > 0 && (
         <div
           role="status"
           data-testid="spotify-rate-limit-banner"
           className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200"
         >
-          Spotify limitou temporariamente as requisições (429). Aguardando {spotify.rateLimitRemainingSec}s para retomar chamadas automaticamente.
+          Spotify limitou temporariamente as requisições (429). Aguardando {rateLimitRemainingSec}s para retomar chamadas automaticamente.
         </div>
       )}
       {!spotify?.configured && (

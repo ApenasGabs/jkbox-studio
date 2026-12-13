@@ -367,7 +367,10 @@ export const api = {
   spotifyLinkPlaylist: (playlist: string) => post<SpotifyStatus>('/api/spotify/playlist', { playlist }),
   spotifyImport: () => post<{ imported: number }>('/api/spotify/import'),
   spotifyDisconnect: () => post<SpotifyStatus>('/api/spotify/disconnect'),
-  spotifyDevices: () => request<{ devices: SpotifyDevice[]; playbackOutput: PlaybackOutput }>('/api/spotify/devices'),
+  spotifyDevices: (forceRefresh = false) =>
+    request<{ devices: SpotifyDevice[]; playbackOutput: PlaybackOutput }>(
+      forceRefresh ? '/api/spotify/devices?force=1' : '/api/spotify/devices',
+    ),
   setSpotifyDevice: (deviceId: string | null) =>
     post<{ playbackOutput: PlaybackOutput }>('/api/spotify/device', { deviceId }),
   setSpotifyFollow: () =>

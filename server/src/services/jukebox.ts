@@ -323,6 +323,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   public youtubeRemoteLogin?: YoutubeRemoteLoginService;
   /** Local disk cache for downloaded album covers (`/api/covers/...`) (#124). */
   public coverCache?: CoverCacheService;
+  /** Minimum delay (ms) between consecutive Spotify lookups during cover backfill (#185). */
+  public coverReviewSpotifyPacingMs = 250;
   /** Root data directory; disk deletions on track removal are strictly confined inside this path (#150). */
   public dataDir?: string;
   private lyricsBackfill: Promise<LyricsPrefetchSummary> | null = null;
@@ -703,8 +705,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     }
   }
 
-  async getSpotifyDevices(): Promise<{ devices: SpotifyDevice[]; playbackOutput: PlaybackOutput }> {
-    const devices = await this.spotify.getDevices();
+  async getSpotifyDevices(forceRefresh = false): Promise<{ devices: SpotifyDevice[]; playbackOutput: PlaybackOutput }> {
+    const devices = await this.spotify.getDevices({ forceRefresh });
     return { devices, playbackOutput: this._playbackOutput };
   }
 
@@ -1510,6 +1512,9 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       nextDelayMs = this._standby ? Math.max(this.followIdlePollMs, this.standbySpotifyPollMs) : this.followIdlePollMs;
     } finally {
       this.followPollInFlight = false;
+      if (this.spotify.isRateLimited) {
+        nextDelayMs = Math.max(nextDelayMs, this.spotify.rateLimitRemainingSec * 1000);
+      }
       if (gen === this.outputGen && this._playbackOutput.type === 'spotify_follow') {
         this.scheduleSpotifyFollowPoll(nextDelayMs);
       }
@@ -3155,21 +3160,24 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     const resolvedSpotify =
       spotifyTrackIdsToResolve.size > 0 ? await this.spotify.resolveTrackCovers([...spotifyTrackIdsToResolve]) : new Map();
 
-    // Match YouTube tracks lacking a spotifyUri against Spotify (bounded concurrency to respect API limits).
+    // Match YouTube tracks lacking a spotifyUri against Spotify sequentially with pacing to respect API limits (#185).
     const youtubeMatched = new Map<string, SearchResult>();
-    if (youtubeTracksNeedingMatch.length > 0 && this.spotify.configured) {
-      const queue = [...youtubeTracksNeedingMatch];
-      const worker = async () => {
-        for (let track = queue.shift(); track; track = queue.shift()) {
-          try {
-            const match = await findSpotifyMatch(track, this.spotify);
-            if (match?.thumbnail) youtubeMatched.set(track.id, match);
-          } catch {
-            // Keep YouTube thumbnail fallback on Spotify lookup failures.
-          }
+    if (youtubeTracksNeedingMatch.length > 0 && this.spotify.configured && !this.spotify.isRateLimited) {
+      for (let i = 0; i < youtubeTracksNeedingMatch.length; i += 1) {
+        if (this.spotify.isRateLimited) break;
+        if (i > 0 && this.coverReviewSpotifyPacingMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, this.coverReviewSpotifyPacingMs));
+          if (this.spotify.isRateLimited) break;
         }
-      };
-      await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker));
+        const track = youtubeTracksNeedingMatch[i]!;
+        try {
+          const match = await findSpotifyMatch(track, this.spotify);
+          if (match?.thumbnail) youtubeMatched.set(track.id, match);
+        } catch {
+          // Keep YouTube thumbnail fallback on Spotify lookup failures.
+        }
+        if (this.spotify.isRateLimited) break;
+      }
     }
 
     const result: CoverReviewResult = { checked: tracks.length, updated: 0, downloaded: 0, unchanged: 0, failed: 0 };

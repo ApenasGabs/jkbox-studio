@@ -6,6 +6,7 @@ import {
   spotifyDeviceLabel,
 } from '../lib/spotifyConnect';
 import type { AppConfig, PlaybackOutput, SpotifyDevice } from '../lib/types';
+import { useSpotifyRateLimitCountdown } from '../lib/useSpotifyRateLimit';
 import { useSpotifyVolumeControl } from '../lib/useSpotifyVolume';
 import { EyeIcon, MonitorIcon, RefreshIcon, SpeakerIcon, VolumeDownIcon, VolumeUpIcon } from './Icons';
 
@@ -34,6 +35,7 @@ export function SpotifyConnectSelector({
   onVolumeChangeRef.current = onVolumeChange;
 
   const spotify = config?.spotify;
+  const rateLimitRemainingSec = useSpotifyRateLimitCountdown(spotify);
   const canQueryDevices = Boolean(spotify?.configured && spotify.connected && spotify.playbackAuthorized);
   const canFollowSpotify = Boolean(
     spotify?.configured && spotify.connected && (spotify.playbackReadAuthorized ?? spotify.playbackAuthorized),
@@ -46,7 +48,7 @@ export function SpotifyConnectSelector({
     };
   }, []);
 
-  const loadDevices = useCallback(async () => {
+  const loadDevices = useCallback(async (forceRefresh = false) => {
     const reqSeq = ++loadSeqRef.current;
     if (!canQueryDevices) {
       setDevices([]);
@@ -55,7 +57,7 @@ export function SpotifyConnectSelector({
     setLoading(true);
     setErrorInfo(null);
     try {
-      const res = await api.spotifyDevices();
+      const res = await api.spotifyDevices(forceRefresh);
       if (!mountedRef.current || reqSeq !== loadSeqRef.current) return;
       setDevices(res.devices);
       const outputDeviceId = res.playbackOutput.type === 'spotify' ? res.playbackOutput.deviceId : null;
@@ -142,7 +144,7 @@ export function SpotifyConnectSelector({
         {canQueryDevices && (
           <button
             type="button"
-            onClick={() => void loadDevices()}
+            onClick={() => void loadDevices(true)}
             disabled={loading}
             className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/20 disabled:opacity-50"
           >
@@ -152,13 +154,13 @@ export function SpotifyConnectSelector({
         )}
       </div>
 
-      {spotify?.configured && (spotify.rateLimitRemainingSec ?? 0) > 0 && (
+      {spotify?.configured && rateLimitRemainingSec > 0 && (
         <div
           role="status"
           data-testid="spotify-connect-rate-limit-banner"
           className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200"
         >
-          Spotify em cooldown (429): aguardando {spotify.rateLimitRemainingSec}s para retomar consultas.
+          Spotify em cooldown (429): aguardando {rateLimitRemainingSec}s para retomar consultas.
         </div>
       )}
 
