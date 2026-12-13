@@ -60,7 +60,10 @@ export function resolveQueueTabLabel(listedQueueLength: number, predictedUpNextC
   return 'Fila (0)';
 }
 
-export type GuestOrderState = 'downloading' | 'queued' | 'playing' | 'played';
+export type GuestOrderState = 'downloading' | 'queued' | 'playing' | 'error';
+
+export const MY_ORDERS_PREVIEW_LIMIT = 3;
+export const MY_ORDERS_COLLAPSED_KEY = 'jkbox.myOrdersCollapsed';
 
 export interface GuestOrderItem {
   entry: QueueEntry;
@@ -77,7 +80,6 @@ export interface BuildGuestOrdersOptions {
   clientId: string;
   nowPlaying: NowPlaying | null | undefined;
   queue: readonly QueueEntry[];
-  history: readonly QueueEntry[];
   downloads: Record<string, DownloadInfo>;
   currentRemainingSec: number | null;
   isSpotifyOutput: boolean;
@@ -92,14 +94,14 @@ export function formatGuestWaitMessage(position: number | null, etaLabel: string
 }
 
 /**
- * Builds the guest's "Meus pedidos" list covering the full lifecycle:
- * `baixando → na fila → tocando → tocou`, with queue position, ETA, and cancelability.
+ * Builds the guest's active "Meus pedidos" list:
+ * `tocando agora`, `baixando`, `na fila`, and `com erro`.
+ * Already-played tracks remain exclusively in the Histórico tab.
  */
 export function buildGuestOrders({
   clientId,
   nowPlaying,
   queue,
-  history,
   downloads,
   currentRemainingSec,
   isSpotifyOutput,
@@ -130,14 +132,17 @@ export function buildGuestOrders({
     const live = downloads[entry.trackId];
     const dlStatus = live?.status ?? entry.track.status;
     const rawProgress = live?.progress ?? entry.track.progress ?? 0;
+    const isError = !isSpotifyOutput && dlStatus === 'error';
     const isDownloading = !isSpotifyOutput && (dlStatus === 'downloading' || dlStatus === 'pending');
-    const etaSec = etas[idx] ?? null;
+    const orderState: GuestOrderState = isError ? 'error' : isDownloading ? 'downloading' : 'queued';
+    const stateLabel = isError ? 'Com erro' : isDownloading ? 'Baixando' : 'Na fila';
+    const etaSec = isError ? null : (etas[idx] ?? null);
     const etaLabel = formatEta(etaSec);
     orders.push({
       entry,
-      orderState: isDownloading ? 'downloading' : 'queued',
-      stateLabel: isDownloading ? 'Baixando' : 'Na fila',
-      position: idx + 1,
+      orderState,
+      stateLabel,
+      position: isError ? null : idx + 1,
       etaSec,
       etaLabel,
       progress: isDownloading ? Math.round(rawProgress * 100) : null,
@@ -145,23 +150,78 @@ export function buildGuestOrders({
     });
   });
 
-  for (const entry of history) {
-    if (entry.requesterId !== clientId || seenIds.has(entry.id)) continue;
-    if (entry.status !== 'played') continue;
-    seenIds.add(entry.id);
-    orders.push({
-      entry,
-      orderState: 'played',
-      stateLabel: 'Tocou',
-      position: null,
-      etaSec: null,
-      etaLabel: null,
-      progress: null,
-      canCancel: false,
-    });
+  return orders;
+}
+
+/** Formats a compact summary of active guest orders for the collapsed header. */
+export function formatGuestOrdersSummary(orders: readonly GuestOrderItem[]): string {
+  let playing = 0;
+  let downloading = 0;
+  let queued = 0;
+  let error = 0;
+
+  for (const order of orders) {
+    if (order.orderState === 'playing') playing += 1;
+    else if (order.orderState === 'downloading') downloading += 1;
+    else if (order.orderState === 'queued') queued += 1;
+    else if (order.orderState === 'error') error += 1;
   }
 
-  return orders;
+  const parts: string[] = [];
+  if (playing > 0) parts.push(`${playing} tocando agora`);
+  if (downloading > 0) parts.push(`${downloading} baixando`);
+  if (queued > 0) parts.push(`${queued} na fila`);
+  if (error > 0) parts.push(`${error} com erro`);
+  return parts.join(' · ');
+}
+
+export interface GuestOrdersPreview {
+  visibleOrders: GuestOrderItem[];
+  hasMore: boolean;
+  hiddenCount: number;
+}
+
+/** Caps the visible "Meus pedidos" list to keep the main queue visible without scrolling. */
+export function sliceGuestOrdersPreview(
+  orders: readonly GuestOrderItem[],
+  showAll: boolean,
+  limit = MY_ORDERS_PREVIEW_LIMIT,
+): GuestOrdersPreview {
+  if (showAll || orders.length <= limit) {
+    return { visibleOrders: [...orders], hasMore: orders.length > limit, hiddenCount: 0 };
+  }
+  return {
+    visibleOrders: orders.slice(0, limit),
+    hasMore: true,
+    hiddenCount: orders.length - limit,
+  };
+}
+
+function resolveBrowserStorage(): Storage | null {
+  if (typeof window === 'undefined' || typeof window.localStorage?.getItem !== 'function') return null;
+  return window.localStorage;
+}
+
+/** Reads the persisted collapsed state for "Meus pedidos". */
+export function readMyOrdersCollapsed(storage?: Pick<Storage, 'getItem'> | null): boolean {
+  const target = storage ?? resolveBrowserStorage();
+  if (!target) return false;
+  try {
+    return target.getItem(MY_ORDERS_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Persists the collapsed state for "Meus pedidos". */
+export function writeMyOrdersCollapsed(collapsed: boolean, storage?: Pick<Storage, 'setItem'> | null): void {
+  const target = storage ?? resolveBrowserStorage();
+  if (!target) return;
+  try {
+    target.setItem(MY_ORDERS_COLLAPSED_KEY, collapsed ? '1' : '0');
+  } catch {
+    // Ignore storage quota or private browsing errors.
+  }
 }
 
 /** Triggers `navigator.vibrate` safely when supported by the browser/device. */
