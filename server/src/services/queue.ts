@@ -31,6 +31,7 @@ export class QueueError extends Error {
 
 export interface QueueEvents {
   change: [];
+  cleared: [];
   progress: [positionSec: number, paused: boolean];
   started: [entry: QueueEntryView];
   ended: [entry: QueueEntryView];
@@ -65,7 +66,7 @@ export class QueueService extends EventEmitter<QueueEvents> {
   private positionSec = 0;
   private paused = false;
   private lastAddedAt = 0;
-  private lastClearedQueue: { token: string; ids: number[]; expiresAt: number } | null = null;
+  private lastClearedQueue: { token: string; ids: number[]; maxClearedId: number; expiresAt: number } | null = null;
   private playablePredicate: (track: Track) => boolean = (track) => track.status === 'ready';
 
   constructor(
@@ -234,18 +235,26 @@ export class QueueService extends EventEmitter<QueueEvents> {
     return removed;
   }
 
+  /** True while the undo window for the most recent `clearQueue` call is still active. */
+  hasActiveClearUndo(now = Date.now()): boolean {
+    return this.lastClearedQueue !== null && now <= this.lastClearedQueue.expiresAt;
+  }
+
   /** Removes all waiting (`status = 'queued'`) items without interrupting `nowPlaying` or deleting tracks. */
   clearQueue(undoTtlMs = 30_000): ClearQueueResult {
     const rows = this.db.prepare("SELECT id FROM queue WHERE status = 'queued'").all() as Array<{ id: number }>;
     if (rows.length === 0) return { removed: 0, undoToken: null };
 
     const ids = rows.map((row) => row.id);
+    const maxClearedId = Math.max(...ids);
     const token = randomUUID();
     const now = Date.now();
 
-    this.db.prepare("UPDATE queue SET status = 'removed', finished_at = ? WHERE status = 'queued'").run(now);
-    this.lastClearedQueue = { token, ids, expiresAt: now + undoTtlMs };
+    // Use `cleared` (not `removed`) so batch-cleared items are excluded from Smart Shuffle's rejected history.
+    this.db.prepare("UPDATE queue SET status = 'cleared', finished_at = ? WHERE status = 'queued'").run(now);
+    this.lastClearedQueue = { token, ids, maxClearedId, expiresAt: now + undoTtlMs };
 
+    this.emit('cleared');
     this.emit('change');
     if (this.isIdleWithoutPlayable()) this.emit('drained');
     return { removed: ids.length, undoToken: token };
@@ -263,11 +272,12 @@ export class QueueService extends EventEmitter<QueueEvents> {
     }
 
     this.lastClearedQueue = null;
+    const now = Date.now();
     const restoreStmt = this.db.prepare(
       `UPDATE queue
        SET status = 'queued', finished_at = NULL
        WHERE id = ?
-         AND status = 'removed'
+         AND status = 'cleared'
          AND EXISTS (SELECT 1 FROM tracks WHERE id = queue.track_id)
          AND NOT EXISTS (
            SELECT 1 FROM queue q2
@@ -276,21 +286,74 @@ export class QueueService extends EventEmitter<QueueEvents> {
          )`,
     );
 
-    let restored = 0;
+    let removedSmartAfterClear = 0;
+    const restoredIds: number[] = [];
     this.db.exec('BEGIN');
     try {
+      // Remove any Smart Shuffle suggestions added after the clear before restoring the snapshot.
+      const smartCleanup = this.db
+        .prepare(
+          `UPDATE queue
+           SET status = 'cleared', finished_at = ?
+           WHERE status = 'queued'
+             AND requester_id = ?
+             AND id > ?`,
+        )
+        .run(now, SMART_SHUFFLE_REQUESTER_ID, snapshot.maxClearedId);
+      removedSmartAfterClear = Number(smartCleanup.changes);
+
+      // Snapshot Host-pinned items created during the undo window so restored pins never collide on `host_order`.
+      const existingPinnedIds = (
+        this.db
+          .prepare(
+            `SELECT id FROM queue
+             WHERE status = 'queued' AND pinned_by_host = 1
+             ORDER BY COALESCE(host_order, 2147483647) ASC, added_at ASC, id ASC`,
+          )
+          .all() as Array<{ id: number }>
+      ).map((r) => r.id);
+
       for (const id of snapshot.ids) {
-        restored += Number(restoreStmt.run(id).changes);
+        if (Number(restoreStmt.run(id).changes) > 0) {
+          restoredIds.push(id);
+        }
       }
+
+      if (existingPinnedIds.length > 0 && restoredIds.length > 0) {
+        const placeholders = restoredIds.map(() => '?').join(', ');
+        const restoredPinnedIds = (
+          this.db
+            .prepare(
+              `SELECT id FROM queue
+               WHERE id IN (${placeholders})
+                 AND status = 'queued'
+                 AND pinned_by_host = 1
+               ORDER BY COALESCE(host_order, 2147483647) ASC, added_at ASC, id ASC`,
+            )
+            .all(...restoredIds) as Array<{ id: number }>
+        ).map((r) => r.id);
+
+        if (restoredPinnedIds.length > 0) {
+          const mergedPinnedIds = [...existingPinnedIds, ...restoredPinnedIds];
+          const updateHostOrder = this.db.prepare('UPDATE queue SET host_order = ? WHERE id = ?');
+          for (let i = 0; i < mergedPinnedIds.length; i++) {
+            updateHostOrder.run(i, mergedPinnedIds[i]);
+          }
+        }
+      }
+
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
     }
 
+    const restored = restoredIds.length;
     if (restored > 0) {
       const advanced = this.advanceIfIdle();
       if (!advanced) this.emit('change');
+    } else if (removedSmartAfterClear > 0) {
+      this.emit('change');
     }
     return { restored };
   }

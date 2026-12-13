@@ -441,6 +441,11 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
       this.refreshAutoStandbyTimer();
     });
+    queue.on('cleared', () => {
+      // Cancel any in-flight Smart Shuffle pass so it never refills the queue during the undo window.
+      this.smartShuffleGen += 1;
+      this.smartShuffleNeedsRecheck = false;
+    });
     queue.on('change', () => {
       this.scheduleUrgentPromotion();
       this.refreshAutoStandbyTimer();
@@ -1727,7 +1732,9 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   }
 
   maybeReplenishSmartShuffle(): Promise<Track[]> {
-    if (!this._smartShuffleEnabled || this.isSpotifyFollowMode()) return Promise.resolve([]);
+    if (!this._smartShuffleEnabled || this.isSpotifyFollowMode() || this.queue.hasActiveClearUndo()) {
+      return Promise.resolve([]);
+    }
     if (this.smartShuffleInFlight) {
       this.smartShuffleNeedsRecheck = true;
       return this.smartShuffleInFlight;
@@ -1737,12 +1744,13 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       const addedAll: Track[] = [];
       do {
         this.smartShuffleNeedsRecheck = false;
-        if (this.isSpotifyFollowMode()) break;
+        if (this.isSpotifyFollowMode() || this.queue.hasActiveClearUndo()) break;
         const batch = await this.replenishSmartShuffleOnce();
         addedAll.push(...batch);
       } while (
         this._smartShuffleEnabled &&
         !this.isSpotifyFollowMode() &&
+        !this.queue.hasActiveClearUndo() &&
         this.smartShuffleNeedsRecheck &&
         Date.now() >= this.smartShuffleCooldownUntil
       );
@@ -1759,7 +1767,11 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   }
 
   private async replenishSmartShuffleOnce(): Promise<Track[]> {
-    if (!this._smartShuffleEnabled || Date.now() < this.smartShuffleCooldownUntil) {
+    if (
+      !this._smartShuffleEnabled ||
+      Date.now() < this.smartShuffleCooldownUntil ||
+      this.queue.hasActiveClearUndo()
+    ) {
       return [];
     }
 
