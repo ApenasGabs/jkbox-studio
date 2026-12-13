@@ -1429,7 +1429,9 @@ export const Remote = ({
                   {!isSpotifyFollow && (
                     <button
                       type="button"
-                      onClick={() => setMatchingTrack(matchTargetFromTrack(current.track))}
+                      onClick={() =>
+                        setMatchingTrack(matchTargetFromTrack(current.track, downloads[current.trackId]?.status))
+                      }
                       aria-label={`Corrigir / Casar ${currentDisplay.title}`}
                       title="Corrigir clipe YouTube ou casar Spotify"
                       className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
@@ -2063,7 +2065,14 @@ export const Remote = ({
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => setMatchingTrack(matchTargetFromTrack(order.entry.track))}
+                                  onClick={() =>
+                                    setMatchingTrack(
+                                      matchTargetFromTrack(
+                                        order.entry.track,
+                                        order.hasDownloadError ? 'error' : downloads[order.entry.trackId]?.status,
+                                      ),
+                                    )
+                                  }
                                   aria-label={`Escolher outra versão para ${display.title}`}
                                   className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-accent/40 bg-accent/20 px-3 text-xs font-semibold text-white transition hover:bg-accent/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                 >
@@ -2135,7 +2144,11 @@ export const Remote = ({
             onPlayNext={canEditMetadata ? queueReorder.playNextEntry : undefined}
             onReorder={canEditMetadata ? queueReorder.reorderEntries : undefined}
             onMoveItem={canEditMetadata ? queueReorder.moveEntry : undefined}
-            onMatchTrack={canEditMetadata ? (entry) => setMatchingTrack(matchTargetFromTrack(entry.track)) : undefined}
+            onMatchTrack={
+              canEditMetadata
+                ? (entry) => setMatchingTrack(matchTargetFromTrack(entry.track, downloads[entry.trackId]?.status))
+                : undefined
+            }
             onDeleteTrack={
               canEditMetadata
                 ? (entry) => setDeleteTarget({ trackIds: [entry.track.id], label: entry.track.title })
@@ -2383,7 +2396,7 @@ export const Remote = ({
                                 aria-label={`Corrigir / Casar ${display.title}`}
                                 onClick={() => {
                                   setOpenCardMenuKey(null);
-                                  setMatchingTrack(matchTargetFromTrack(entry.track));
+                                  setMatchingTrack(matchTargetFromTrack(entry.track, downloads[entry.track.id]?.status));
                                 }}
                                 className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
                               >
@@ -2499,7 +2512,9 @@ export const Remote = ({
           initialTab={hostPanelTab}
           downloadQueueVersion={downloadQueue.version + downloadQueueBump}
           liveDownloads={liveDownloads}
-          onChooseAlternativeDownload={(entry) => setMatchingTrack(matchTargetFromDownloadEntry(entry))}
+          onChooseAlternativeDownload={(entry) =>
+            setMatchingTrack(matchTargetFromDownloadEntry(entry, downloads[entry.trackId]?.status))
+          }
           onDeleteFailedDownload={(entry) => setDeleteTarget({ trackIds: [entry.trackId], label: entry.title })}
           onImportPlaylist={importPlaylistByUrl}
           onRefreshPlaylists={() => loadHostPlaylists()}

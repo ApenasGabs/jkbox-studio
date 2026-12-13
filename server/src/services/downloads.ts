@@ -67,6 +67,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
   private readonly videoPromises = new Map<string, Promise<string | null>>();
   private readonly videoRetryAfterMs = new Map<string, number>();
   private readonly youtubeIdResolvers = new Map<string, Promise<string | null>>();
+  private readonly generations = new Map<string, number>();
   private readonly cancelled = new Set<string>();
   private readonly lastEmit = new Map<string, number>();
   private readonly videoMode: VideoMode;
@@ -179,6 +180,16 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     this.videoRetryAfterMs.delete(trackId);
   }
 
+  /** Invalidates any in-flight audio download or YouTube resolution so stale completions cannot commit. */
+  invalidateAudio(trackId: string): void {
+    this.generations.set(trackId, this.generationOf(trackId) + 1);
+    this.youtubeIdResolvers.delete(trackId);
+  }
+
+  private generationOf(trackId: string): number {
+    return this.generations.get(trackId) ?? 0;
+  }
+
   /** Raises a pending download to `priority` when it is currently waiting at a lower level. No-op otherwise. */
   promote(trackId: string, priority: DownloadPriority): boolean {
     const level = this.pendingLevel(trackId);
@@ -250,6 +261,8 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     if (videoLenAfter < videoLenBefore) changed = true;
     this.videoRetryAfterMs.delete(trackId);
     this.lastEmit.delete(trackId);
+    this.youtubeIdResolvers.delete(trackId);
+    this.generations.set(trackId, this.generationOf(trackId) + 1);
     if (this.active.has(trackId) || this.activeVideos.has(trackId) || this.videoPromises.has(trackId)) {
       this.cancelled.add(trackId);
       changed = true;
@@ -265,7 +278,12 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     try {
       const resolvedRoot = path.resolve(this.musicDir);
       const resolvedFile = path.resolve(filePath);
-      if (resolvedFile.startsWith(resolvedRoot + path.sep) && fs.existsSync(resolvedFile)) {
+      if (
+        resolvedFile.startsWith(resolvedRoot + path.sep) &&
+        fs.existsSync(resolvedFile) &&
+        !this.tracks.isPathReferenced('file_path', filePath) &&
+        !this.tracks.isPathReferenced('video_path', filePath)
+      ) {
         fs.unlinkSync(resolvedFile);
       }
     } catch {
@@ -505,16 +523,27 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     if (!id) return false;
     this.active.add(id);
     this.emit('queue');
-    this.run(id).finally(() => {
-      this.active.delete(id);
-      this.priorities.delete(id);
-      if (!this.activeVideos.has(id) && !this.videoPromises.has(id)) {
-        this.cancelled.delete(id);
-      }
-      this.emit('queue');
-      this.lastEmit.delete(id);
-      this.pump();
-    });
+    let requeuePriority: DownloadPriority | null = null;
+    this.run(id)
+      .then((nextPriority) => {
+        requeuePriority = nextPriority;
+      })
+      .finally(() => {
+        this.active.delete(id);
+        this.priorities.delete(id);
+        if (!this.activeVideos.has(id) && !this.videoPromises.has(id)) {
+          this.cancelled.delete(id);
+        }
+        this.emit('queue');
+        this.lastEmit.delete(id);
+        if (requeuePriority && !this.isCancelled(id)) {
+          const current = this.tracks.get(id);
+          if (current && !this.tracks.isCached(current)) {
+            this.ensure(id, requeuePriority);
+          }
+        }
+        this.pump();
+      });
     return true;
   }
 
@@ -612,15 +641,25 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     const existing = this.youtubeIdResolvers.get(trackId);
     if (existing) return existing;
 
+    const startGen = this.generationOf(trackId);
     const task = this.resolveYoutubeId(current)
       .then((youtubeId) => {
+        const latest = this.tracks.get(trackId);
+        if (!latest || this.isCancelled(trackId) || this.generationOf(trackId) !== startGen) {
+          return null;
+        }
+        if (latest.youtubeId) {
+          return latest.youtubeId;
+        }
         if (youtubeId) {
           this.tracks.update(trackId, { youtubeId });
         }
         return youtubeId;
       })
       .finally(() => {
-        this.youtubeIdResolvers.delete(trackId);
+        if (this.youtubeIdResolvers.get(trackId) === task) {
+          this.youtubeIdResolvers.delete(trackId);
+        }
       });
     this.youtubeIdResolvers.set(trackId, task);
     return task;
@@ -651,6 +690,7 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
         if (videoPath) {
           const latest = this.tracks.get(trackId);
           if (!latest || latest.youtubeId !== youtubeId) {
+            this.unlinkSafeIfCancelled(videoPath);
             return null;
           }
           this.videoRetryAfterMs.delete(trackId);
@@ -722,49 +762,65 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
     }
   }
 
-  private async run(trackId: string): Promise<void> {
-    if (this.isCancelled(trackId)) return;
+  private async run(trackId: string): Promise<DownloadPriority | null> {
+    if (this.isCancelled(trackId)) return null;
     const track = this.tracks.get(trackId);
-    if (!track) return;
+    if (!track) return null;
+    const startGen = this.generationOf(trackId);
     const videoPriority = this.videoPriorityForAudio(this.priorities.get(trackId) ?? 'normal');
+    let youtubeId: string | null = track.youtubeId;
+    const isSuperseded = (expectedYoutubeId: string | null): boolean => {
+      const current = this.tracks.get(trackId);
+      if (!current) return false;
+      if (this.generationOf(trackId) !== startGen) return true;
+      return expectedYoutubeId !== null && current.youtubeId !== expectedYoutubeId;
+    };
+    const nextRequeuePriority = (): DownloadPriority =>
+      this.priorities.get(trackId) ?? this.tracks.getDownloadPriority(trackId) ?? 'high';
     try {
       this.tracks.update(trackId, { status: 'downloading', progress: 0 });
       const started = this.tracks.get(trackId);
-      if (!started || this.isCancelled(trackId)) return;
+      if (!started || this.isCancelled(trackId)) return null;
       this.emit('progress', started);
 
-      let youtubeId = track.youtubeId;
       if (!youtubeId) {
         youtubeId = await this.resolveAndPersistYoutubeId(trackId);
-        if (this.isCancelled(trackId)) return;
+        if (this.isCancelled(trackId)) return null;
+        if (isSuperseded(youtubeId)) return nextRequeuePriority();
         if (!youtubeId) throw new Error('Nenhum áudio correspondente encontrado no YouTube');
         const twin = this.tracks.findReadyByYoutubeId(youtubeId);
         if (twin && twin.id !== trackId && this.tracks.isCached(twin)) {
+          if (isSuperseded(youtubeId)) return nextRequeuePriority();
           const videoPath = this.tracks.isVideoCached(twin) ? twin.videoPath : null;
           this.tracks.update(trackId, { status: 'ready', progress: 1, filePath: twin.filePath, videoPath, error: null });
           const ready = this.tracks.get(trackId);
-          if (!ready || this.isCancelled(trackId)) return;
+          if (!ready || this.isCancelled(trackId)) return null;
           this.emit('ready', ready);
           if (!videoPath) this.ensureVideoBackfill(ready, false, videoPriority);
-          return;
+          return null;
         }
       }
 
       await this.acquireDownloadSlot();
-      if (this.isCancelled(trackId)) return;
+      if (this.isCancelled(trackId)) return null;
+      if (isSuperseded(youtubeId)) return nextRequeuePriority();
       const { filePath } = await this.media.download(youtubeId, path.join(this.musicDir, trackId), (fraction) => {
-        if (!this.isCancelled(trackId)) this.emitThrottledProgress(trackId, fraction);
+        if (!this.isCancelled(trackId) && !isSuperseded(youtubeId)) this.emitThrottledProgress(trackId, fraction);
       });
       if (this.isCancelled(trackId)) {
         this.unlinkSafeIfCancelled(filePath);
-        return;
+        return null;
       }
       if (!fs.existsSync(filePath)) throw new Error(`Arquivo baixado não encontrado: ${filePath}`);
 
       const fresh = this.tracks.get(trackId);
       if (!fresh || this.isCancelled(trackId)) {
         this.unlinkSafeIfCancelled(filePath);
-        return;
+        return null;
+      }
+      if (isSuperseded(youtubeId)) {
+        this.unlinkSafeIfCancelled(filePath);
+        return nextRequeuePriority();
       }
       let videoPath: string | null = fresh && this.hasVideoFile(fresh) ? fresh.videoPath : null;
       if (!videoPath) {
@@ -776,17 +832,20 @@ export class DownloadManager extends EventEmitter<DownloadEvents> {
 
       this.tracks.update(trackId, { status: 'ready', progress: 1, filePath, videoPath, error: null });
       const ready = this.tracks.get(trackId);
-      if (!ready || this.isCancelled(trackId)) return;
+      if (!ready || this.isCancelled(trackId)) return null;
       this.emit('ready', ready);
       if (!videoPath) this.ensureVideoBackfill(ready, false, videoPriority);
+      return null;
     } catch (err) {
-      if (this.isCancelled(trackId)) return;
+      if (this.isCancelled(trackId)) return null;
+      if (isSuperseded(youtubeId)) return nextRequeuePriority();
       const rawMessage = err instanceof Error ? err.message : String(err);
       const message = sanitizeYtdlpError(rawMessage) ?? rawMessage;
       if (err instanceof YtdlpError) this.log(`[download] falha (${err.kind}) em ${trackId}: ${err.detail}`);
       this.tracks.update(trackId, { status: 'error', error: message });
       const failed = this.tracks.get(trackId);
       if (failed) this.emit('failed', failed);
+      return null;
     }
   }
 }

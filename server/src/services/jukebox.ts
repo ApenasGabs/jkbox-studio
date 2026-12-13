@@ -2408,6 +2408,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     if (youtubeChanged) {
       const oldVideoPath = track.videoPath;
       this.downloads.invalidateVideo(track.id);
+      this.downloads.invalidateAudio(track.id);
       this.tracks.update(track.id, { youtubeId: nextYoutubeId ?? null, videoPath: null });
       if (oldVideoPath && !this.tracks.isVideoPathShared(oldVideoPath, track.id)) {
         fs.rmSync(oldVideoPath, { force: true });
@@ -2456,7 +2457,28 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
     }
 
-    if (nextYoutubeId && (youtubeChanged || track.status === 'error')) {
+    const latest = this.tracks.get(track.id);
+    if (!latest) throw new QueueError('Faixa não encontrada', 404);
+
+    const spotifyRetryingFailed = Boolean(
+      hasSpotify && nextSpotifyUri && !hasYoutube && (track.status === 'error' || latest.status === 'error'),
+    );
+    if (spotifyRetryingFailed) {
+      const oldVideoPath = latest.videoPath;
+      this.downloads.invalidateVideo(track.id);
+      this.downloads.invalidateAudio(track.id);
+      if (latest.youtubeId !== null || latest.videoPath !== null) {
+        this.tracks.update(track.id, { youtubeId: null, videoPath: null });
+      }
+      if (oldVideoPath && !this.tracks.isVideoPathShared(oldVideoPath, track.id)) {
+        fs.rmSync(oldVideoPath, { force: true });
+      }
+    }
+
+    const shouldRedownload =
+      Boolean(nextYoutubeId && (youtubeChanged || track.status === 'error' || latest.status === 'error')) ||
+      spotifyRetryingFailed;
+    if (shouldRedownload) {
       const queueState = this.queue.state();
       const inPlaybackQueue =
         queueState.nowPlaying?.item.trackId === track.id ||

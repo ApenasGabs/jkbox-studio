@@ -29,6 +29,8 @@ interface Props {
   onDeleteTrack?: (entry: DownloadQueueEntry) => void;
   /** Scrolls the panel into view on mount (opened from the header downloads badge). */
   autoFocus?: boolean;
+  /** Optional initial entries (used by tests / SSR snapshots). */
+  initialEntries?: DownloadQueueEntry[];
 }
 
 /** Host view of the real download order with per-track priority controls (#101). */
@@ -40,6 +42,7 @@ export function DownloadQueuePanel({
   onChooseAlternative,
   onDeleteTrack,
   autoFocus = false,
+  initialEntries,
 }: Props) {
   const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -52,7 +55,7 @@ export function DownloadQueuePanel({
     }, 60);
     return () => clearTimeout(timer);
   }, [autoFocus]);
-  const [entries, setEntries] = useState<DownloadQueueEntry[] | null>(null);
+  const [entries, setEntries] = useState<DownloadQueueEntry[] | null>(initialEntries ?? null);
   const [error, setError] = useState<string | null>(null);
   const [playlistFilter, setPlaylistFilter] = useState('');
   const [limit, setLimit] = useState(PAGE);
