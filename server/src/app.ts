@@ -1172,9 +1172,10 @@ export const createApp = ({
     res.json(spotify.status());
   });
 
-  api.get('/spotify/devices', requireSpotify, requireHost, async (_req, res, next) => {
+  api.get('/spotify/devices', requireSpotify, requireHost, async (req, res, next) => {
     try {
-      res.json(await jukebox.getSpotifyDevices());
+      const forceRefresh = req.query.force === '1' || req.query.force === 'true' || req.query.refresh === '1';
+      res.json(await jukebox.getSpotifyDevices(forceRefresh));
     } catch (err) {
       next(err);
     }

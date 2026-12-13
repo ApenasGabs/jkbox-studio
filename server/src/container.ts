@@ -37,7 +37,7 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
       kioskProfileDir: config.ytdlpKioskProfileDir,
       sleepRequestsSec: config.ytdlpSleepRequestsSec,
     });
-  const spotify = new SpotifyService(config.spotify, settings, overrides.fetchFn);
+  const spotify = new SpotifyService(config.spotify, settings, overrides.fetchFn, overrides.log);
   const lyrics = new LyricsService(db, config.musicDir, overrides.fetchFn, overrides.log, undefined, {
     concurrency: config.lyricsPrefetchConcurrency,
     minIntervalMs: config.lyricsPrefetchIntervalMs,

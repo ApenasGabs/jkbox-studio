@@ -188,13 +188,25 @@ export function spotifyTrackToResult(track: SpotifyTrack): SearchResult {
  */
 export class SpotifyService {
   private appToken: { token: string; expiresAt: number } | null = null;
+  private appTokenInFlight: Promise<string> | null = null;
+  private userTokenRefreshInFlight: Promise<string> | null = null;
   private readonly pendingStates = new Map<string, number>();
   private rateLimitedUntil = 0;
+  private devicesCache: { devices: SpotifyDevice[]; expiresAt: number } | null = null;
+  private devicesInFlight: Promise<SpotifyDevice[]> | null = null;
+  private playbackStateInFlight: Promise<SpotifyPlaybackState | null> | null = null;
+  private readonly searchCache = new Map<string, { results: SearchResult[]; expiresAt: number }>();
+  private readonly searchInFlight = new Map<string, Promise<SearchResult[]>>();
+  /** Short TTL cache for `GET /v1/me/player/devices` to avoid redundant calls (#185). */
+  public devicesCacheTtlMs = 15_000;
+  /** Short TTL cache for identical `GET /v1/search` track queries (#185). */
+  public searchCacheTtlMs = 30_000;
 
   constructor(
     private readonly config: Config['spotify'],
     private readonly settings: Settings,
     private readonly fetchFn: FetchFn = fetch,
+    private readonly logger: (msg: string) => void = console.warn,
   ) {}
 
   get isRateLimited(): boolean {
@@ -275,18 +287,57 @@ export class SpotifyService {
       redirect_uri: this.config.redirectUri,
     });
     this.saveUserTokens(data);
+    this.userTokenRefreshInFlight = null;
+    this.devicesCache = null;
   }
 
   disconnect(): void {
     this.settings.delete('spotify_tokens');
+    this.userTokenRefreshInFlight = null;
+    this.devicesCache = null;
+    this.devicesInFlight = null;
+    this.playbackStateInFlight = null;
   }
 
   async search(query: string, limit = 10): Promise<SearchResult[]> {
     this.requireConfigured();
     // Development-mode apps are capped at 10 results per page.
-    const params = new URLSearchParams({ q: query, type: 'track', limit: String(Math.min(limit, 10)) });
-    const data = await this.api<{ tracks: { items: SpotifyTrack[] } }>(`/search?${params}`);
-    return data.tracks.items.filter(Boolean).map(spotifyTrackToResult);
+    const cappedLimit = Math.min(limit, 10);
+    const cacheKey = `${query.trim().toLowerCase()}::${cappedLimit}`;
+    const now = Date.now();
+    const cached = this.searchCache.get(cacheKey);
+    if (cached) {
+      if (cached.expiresAt > now) {
+        return cached.results.map((r) => ({ ...r }));
+      }
+      this.searchCache.delete(cacheKey);
+    }
+
+    let inFlight = this.searchInFlight.get(cacheKey);
+    if (!inFlight) {
+      const params = new URLSearchParams({ q: query, type: 'track', limit: String(cappedLimit) });
+      inFlight = this.api<{ tracks: { items: SpotifyTrack[] } }>(`/search?${params}`)
+        .then((data) => {
+          const results = data.tracks.items.filter(Boolean).map(spotifyTrackToResult);
+          if (this.searchCacheTtlMs > 0) {
+            if (this.searchCache.size >= 200) {
+              const oldestKey = this.searchCache.keys().next().value;
+              if (oldestKey !== undefined) this.searchCache.delete(oldestKey);
+            }
+            this.searchCache.set(cacheKey, {
+              results,
+              expiresAt: Date.now() + this.searchCacheTtlMs,
+            });
+          }
+          return results;
+        })
+        .finally(() => {
+          this.searchInFlight.delete(cacheKey);
+        });
+      this.searchInFlight.set(cacheKey, inFlight);
+    }
+    const results = await inFlight;
+    return results.map((r) => ({ ...r }));
   }
 
   async getTrack(id: string): Promise<SearchResult> {
@@ -725,14 +776,49 @@ export class SpotifyService {
     return { tracks: results.slice(0, limit), total };
   }
 
-  async getDevices(): Promise<SpotifyDevice[]> {
+  async getDevices(options?: { forceRefresh?: boolean }): Promise<SpotifyDevice[]> {
     this.requireConfigured();
-    const data = await this.api<{ devices?: SpotifyApiDevice[] }>('/me/player/devices', {}, 'user');
-    return (data?.devices ?? []).filter((d) => Boolean(d.id)).map(mapDevice);
+    const forceRefresh = options?.forceRefresh === true;
+    if (!forceRefresh && this.devicesCache && this.devicesCache.expiresAt > Date.now()) {
+      return this.devicesCache.devices.map((d) => ({ ...d }));
+    }
+    if (forceRefresh) {
+      this.devicesCache = null;
+    }
+    if (!this.devicesInFlight) {
+      const request = this.api<{ devices?: SpotifyApiDevice[] }>('/me/player/devices', {}, 'user')
+        .then((data) => {
+          const devices = (data?.devices ?? []).filter((d) => Boolean(d.id)).map(mapDevice);
+          if (this.devicesCacheTtlMs > 0) {
+            this.devicesCache = { devices, expiresAt: Date.now() + this.devicesCacheTtlMs };
+          }
+          return devices;
+        })
+        .finally(() => {
+          if (this.devicesInFlight === request) {
+            this.devicesInFlight = null;
+          }
+        });
+      this.devicesInFlight = request;
+    }
+    const devices = await this.devicesInFlight;
+    return devices.map((d) => ({ ...d }));
   }
 
   async getPlaybackState(): Promise<SpotifyPlaybackState | null> {
     this.requireConfigured();
+    if (!this.playbackStateInFlight) {
+      const request = this.fetchPlaybackState().finally(() => {
+        if (this.playbackStateInFlight === request) {
+          this.playbackStateInFlight = null;
+        }
+      });
+      this.playbackStateInFlight = request;
+    }
+    return this.playbackStateInFlight;
+  }
+
+  private async fetchPlaybackState(): Promise<SpotifyPlaybackState | null> {
     const data = await this.api<SpotifyApiPlaybackState | undefined>('/me/player', {}, 'user');
     if (!data) return null;
     const item = data.item;
@@ -774,6 +860,7 @@ export class SpotifyService {
 
   async transferPlayback(deviceId: string, play = false): Promise<void> {
     this.requireConfigured();
+    this.devicesCache = null;
     await this.api<void>(
       '/me/player',
       {
@@ -783,6 +870,7 @@ export class SpotifyService {
       'user',
       { expectJson: false },
     );
+    this.devicesCache = null;
   }
 
   async playTrack(uri: string, deviceId?: string, positionMs?: number): Promise<void> {
@@ -929,7 +1017,7 @@ export class SpotifyService {
     });
     if (!res.ok) {
       if (res.status === 429) {
-        const cooldownSec = this.recordRateLimit(res.headers.get('retry-after'));
+        const cooldownSec = this.recordRateLimit(res.headers.get('retry-after'), 'POST', '/api/token');
         throw new SpotifyError(
           `Spotify API 429: limite de requisições atingido. Aguardando ${cooldownSec}s antes de tentar novamente.`,
           429,
@@ -945,14 +1033,38 @@ export class SpotifyService {
     const tokens = this.settings.get<UserTokens>('spotify_tokens');
     if (tokens && kind !== 'app') {
       if (tokens.expiresAt > Date.now()) return tokens.accessToken;
-      this.saveUserTokens(await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: tokens.refreshToken }));
-      return this.settings.get<UserTokens>('spotify_tokens')!.accessToken;
+      if (!this.userTokenRefreshInFlight) {
+        const refreshToken = tokens.refreshToken;
+        const request = this.tokenRequest({ grant_type: 'refresh_token', refresh_token: refreshToken })
+          .then((data) => {
+            this.saveUserTokens(data);
+            return this.settings.get<UserTokens>('spotify_tokens')!.accessToken;
+          })
+          .finally(() => {
+            if (this.userTokenRefreshInFlight === request) {
+              this.userTokenRefreshInFlight = null;
+            }
+          });
+        this.userTokenRefreshInFlight = request;
+      }
+      return this.userTokenRefreshInFlight;
     }
     if (kind === 'user') throw new SpotifyError('Conecte uma conta Spotify primeiro', 409);
     if (this.appToken && this.appToken.expiresAt > Date.now()) return this.appToken.token;
-    const data = await this.tokenRequest({ grant_type: 'client_credentials' });
-    this.appToken = { token: data.access_token, expiresAt: Date.now() + (data.expires_in - 60) * 1000 };
-    return this.appToken.token;
+    if (!this.appTokenInFlight) {
+      const request = this.tokenRequest({ grant_type: 'client_credentials' })
+        .then((data) => {
+          this.appToken = { token: data.access_token, expiresAt: Date.now() + (data.expires_in - 60) * 1000 };
+          return this.appToken.token;
+        })
+        .finally(() => {
+          if (this.appTokenInFlight === request) {
+            this.appTokenInFlight = null;
+          }
+        });
+      this.appTokenInFlight = request;
+    }
+    return this.appTokenInFlight;
   }
 
   private throwIfRateLimited(): void {
@@ -966,9 +1078,15 @@ export class SpotifyService {
     }
   }
 
-  private recordRateLimit(retryAfterHeader: string | null): number {
+  private recordRateLimit(retryAfterHeader: string | null, method = 'GET', path = '/'): number {
     const cooldownSec = parseRetryAfterSec(retryAfterHeader);
     this.rateLimitedUntil = Math.max(this.rateLimitedUntil, Date.now() + cooldownSec * 1000);
+    const normalizedMethod = method.toUpperCase();
+    const rawHeader = retryAfterHeader?.trim() || 'ausente';
+    const targetPath = path || '/';
+    this.logger(
+      `[spotify] 429 em ${normalizedMethod} ${targetPath} (Retry-After: ${rawHeader} -> cooldown ${cooldownSec}s)`,
+    );
     return cooldownSec;
   }
 
@@ -1000,7 +1118,7 @@ export class SpotifyService {
         /* ignore */
       }
       if (res.status === 429) {
-        const cooldownSec = this.recordRateLimit(res.headers.get('retry-after'));
+        const cooldownSec = this.recordRateLimit(res.headers.get('retry-after'), init.method ?? 'GET', path);
         throw new SpotifyError(
           `Spotify API 429: limite de requisições atingido. Aguardando ${cooldownSec}s antes de tentar novamente.`,
           429,
