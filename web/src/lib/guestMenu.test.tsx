@@ -3,13 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   formatGuestDisplayName,
   GUEST_DEFAULT_NAME,
-  GUEST_MENU_PANEL_ID,
   GuestMenu,
   handleGuestMenuKeyDown,
   isOutsideGuestMenu,
   normalizeGuestName,
   persistGuestName,
-} from '../components/GuestMenu';
+  REMOTE_MENU_PANEL_ID,
+  RemoteSettingsMenu,
+} from '../components/RemoteSettingsMenu';
 import { Remote } from '../pages/Remote';
 import { getName, hasPromptedGuestName, markGuestNamePrompted, setName } from './api';
 import type { AppConfig, JukeboxState } from './types';
@@ -64,7 +65,7 @@ function createMemoryStorage(): Storage {
   };
 }
 
-describe('GuestMenu & /remote guest hamburger menu (#177)', () => {
+describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () => {
   const originalLocalStorage = globalThis.localStorage;
 
   afterEach(() => {
@@ -79,56 +80,121 @@ describe('GuestMenu & /remote guest hamburger menu (#177)', () => {
     }
   });
 
-  it('renders hamburger menu button in /remote header outside Host mode even with empty queue', () => {
-    const html = renderToStaticMarkup(
-      <Remote
-        initialView="search"
-        initialConfig={CONFIG_WITH_PIN}
-        initialState={EMPTY_STATE}
-        initialHostVerified={false}
-        clientId="guest-1"
-      />,
-    );
+  it('keeps /remote header clean for both Guest and Host with a single right-anchored hamburger trigger', () => {
+    for (const hostVerified of [false, true]) {
+      const html = renderToStaticMarkup(
+        <Remote
+          initialView="search"
+          initialConfig={CONFIG_WITH_PIN}
+          initialState={EMPTY_STATE}
+          initialHostVerified={hostVerified}
+          clientId={hostVerified ? 'host-1' : 'guest-1'}
+        />,
+      );
 
-    const headerMatch = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/);
-    expect(headerMatch).not.toBeNull();
-    const headerHtml = headerMatch![1];
+      const headerMatch = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/);
+      expect(headerMatch).not.toBeNull();
+      const headerHtml = headerMatch![1];
 
-    expect(headerHtml).toContain('data-testid="guest-menu-trigger"');
-    expect(headerHtml).toContain('aria-label="Menu do convidado"');
-    expect(headerHtml).toContain('aria-expanded="false"');
-    // aria-controls must NOT be rendered when closed
-    expect(headerHtml).not.toContain(`aria-controls="${GUEST_MENU_PANEL_ID}"`);
-    expect(headerHtml).not.toContain('data-testid="guest-menu-panel"');
+      expect(headerHtml).toContain('ml-auto flex items-center justify-end');
+      expect(headerHtml).toContain('data-testid="remote-menu-trigger"');
+      expect(headerHtml).toContain('aria-label="Menu e configurações"');
+      expect(headerHtml).toContain('aria-expanded="false"');
+      // aria-controls must NOT be rendered when closed
+      expect(headerHtml).not.toContain(`aria-controls="${REMOTE_MENU_PANEL_ID}"`);
+      expect(headerHtml).not.toContain('data-testid="remote-menu-panel"');
+      // No loose settings/host/downloads buttons cluttering the header
+      expect(headerHtml).not.toContain('data-remote-settings-btn="true"');
+      expect(headerHtml).not.toContain('data-host-state=');
+      expect(headerHtml).not.toContain('data-testid="remote-downloads-badge"');
+    }
   });
 
-  it('opens menu with aria-expanded="true", aria-controls, current name "Convidado", editor form and guest actions', () => {
+  it('opens unified menu in Guest mode with name editor, connection status, and Entrar no modo Host (without Host settings)', () => {
     const html = renderToStaticMarkup(
       <Remote
         initialView="search"
         initialConfig={CONFIG_WITH_PIN}
         initialState={EMPTY_STATE}
         initialHostVerified={false}
-        initialGuestMenuOpen={true}
+        initialMenuOpen={true}
         clientId="guest-1"
       />,
     );
 
-    expect(html).toContain('data-testid="guest-menu-trigger"');
+    expect(html).toContain('data-testid="remote-menu-trigger"');
     expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain(`aria-controls="${GUEST_MENU_PANEL_ID}"`);
-    expect(html).toContain(`id="${GUEST_MENU_PANEL_ID}"`);
+    expect(html).toContain(`aria-controls="${REMOTE_MENU_PANEL_ID}"`);
+    expect(html).toContain(`id="${REMOTE_MENU_PANEL_ID}"`);
     expect(html).toContain('role="dialog"');
-    expect(html).toContain('data-testid="guest-menu-current-name"');
+    expect(html).toContain('shadow-lg');
+    expect(html).not.toContain('shadow-2xl');
+    expect(html).toContain('data-testid="remote-menu-role-badge"');
+    expect(html).toContain('>Convidado<');
+    expect(html).toContain('data-testid="remote-menu-current-name"');
     expect(html).toContain(`>${GUEST_DEFAULT_NAME}<`);
-    expect(html).toContain('data-testid="guest-menu-name-input"');
-    expect(html).toContain('data-testid="guest-menu-save-btn"');
-    expect(html).toContain('data-testid="guest-menu-clear-btn"');
-    expect(html).toContain('data-testid="guest-menu-connection"');
-    expect(html).toContain('data-testid="guest-menu-host-btn"');
+    expect(html).toContain('data-testid="remote-menu-name-input"');
+    expect(html).toContain('data-testid="remote-menu-save-btn"');
+    expect(html).toContain('data-testid="remote-menu-clear-btn"');
+    expect(html).toContain('data-testid="remote-menu-connection"');
+    expect(html).toContain('data-testid="remote-menu-host-btn"');
+    expect(html).toContain('data-host-state="locked"');
     expect(html).toContain('Entrar no modo Host');
-    // Guests must not be offered PWA install per canOfferPwaInstall policy
-    expect(html).not.toContain('data-testid="guest-menu-install-btn"');
+    // Guests must NOT see Host management shortcuts or PWA install
+    expect(html).not.toContain('data-testid="remote-menu-host-section"');
+    expect(html).not.toContain('data-testid="remote-menu-install-btn"');
+  });
+
+  it('opens unified menu in Host mode with name editor, direct Host tab shortcuts, downloads badge, Spotify badge, PWA install, and Bloquear modo Host', () => {
+    const spotifyConfig: AppConfig = {
+      ...CONFIG_WITH_PIN,
+      playbackOutput: { type: 'spotify', deviceId: 'dev-1', deviceName: 'Sala TV' },
+    };
+    const hostHtml = renderToStaticMarkup(
+      <Remote
+        locationHref="https://jkbox.example.com/remote"
+        initialView="search"
+        initialConfig={spotifyConfig}
+        initialState={EMPTY_STATE}
+        initialDownloads={{
+          'dl-1': { status: 'downloading', progress: 0.4, error: null },
+          'dl-2': { status: 'downloading', progress: 0, error: null },
+        }}
+        initialHostVerified={true}
+        initialMenuOpen={true}
+        initialName="DJ Gabs"
+        clientId="host-1"
+      />,
+    );
+
+    // Trigger badge reflects active downloads and keeps WCAG 2.5.3 accessible name
+    expect(hostHtml).toContain('data-testid="remote-menu-trigger-downloads"');
+    expect(hostHtml).toContain('aria-label="Menu e configurações (2 downloads ativos)"');
+
+    // Panel has Host role badge AND name editor for Host too
+    expect(hostHtml).toContain('>Host<');
+    expect(hostHtml).toContain('>DJ Gabs<');
+    expect(hostHtml).toContain('data-testid="remote-menu-name-input"');
+
+    // Host management shortcuts
+    expect(hostHtml).toContain('data-testid="remote-menu-host-section"');
+    expect(hostHtml).toContain('data-testid="remote-menu-tab-player"');
+    expect(hostHtml).toContain('Player &amp; TV');
+    expect(hostHtml).toContain('Standby, Rádio local');
+    expect(hostHtml).toContain('data-testid="remote-menu-tab-autodj"');
+    expect(hostHtml).toContain('Auto-DJ');
+    expect(hostHtml).toContain('data-testid="remote-menu-tab-spotify"');
+    expect(hostHtml).toContain('Sala TV');
+    expect(hostHtml).toContain('data-testid="remote-menu-tab-library"');
+    expect(hostHtml).toContain('Acervo &amp; Downloads');
+    expect(hostHtml).toContain('data-testid="remote-downloads-badge"');
+    expect(hostHtml).toContain('data-testid="remote-menu-install-btn"');
+    expect(hostHtml).toContain('Instalar app');
+
+    // Host lock toggle
+    expect(hostHtml).toContain('data-testid="remote-menu-host-btn"');
+    expect(hostHtml).toContain('data-host-state="unlocked"');
+    expect(hostHtml).toContain('Bloquear modo Host');
   });
 
   it('hides Host mode action when embedded on Kiosk or when hostPinRequired is false', () => {
@@ -142,8 +208,8 @@ describe('GuestMenu & /remote guest hamburger menu (#177)', () => {
         clientId="guest-kiosk"
       />,
     );
-    expect(embeddedHtml).toContain('data-testid="guest-menu-panel"');
-    expect(embeddedHtml).not.toContain('data-testid="guest-menu-host-btn"');
+    expect(embeddedHtml).toContain('data-testid="remote-menu-panel"');
+    expect(embeddedHtml).not.toContain('data-testid="remote-menu-host-btn"');
 
     const noPinHtml = renderToStaticMarkup(
       <GuestMenu
@@ -155,27 +221,10 @@ describe('GuestMenu & /remote guest hamburger menu (#177)', () => {
       />,
     );
     expect(noPinHtml).toContain('>Lucas<');
-    expect(noPinHtml).not.toContain('data-testid="guest-menu-host-btn"');
+    expect(noPinHtml).not.toContain('data-testid="remote-menu-host-btn"');
   });
 
-  it('does NOT render guest hamburger menu in Host mode (no regression)', () => {
-    const hostHtml = renderToStaticMarkup(
-      <Remote
-        initialView="search"
-        initialConfig={CONFIG_WITH_PIN}
-        initialState={EMPTY_STATE}
-        initialHostVerified={true}
-        clientId="host-1"
-      />,
-    );
-
-    expect(hostHtml).not.toContain('data-testid="guest-menu-trigger"');
-    expect(hostHtml).not.toContain('data-testid="guest-menu-panel"');
-    expect(hostHtml).toContain('data-remote-settings-btn="true"');
-    expect(hostHtml).toContain('data-host-state="unlocked"');
-  });
-
-  it('persists guest name from "Convidado" to a custom name via setName/localStorage and supports clearing back', () => {
+  it('persists display name from "Convidado" to a custom name via setName/localStorage and supports clearing back', () => {
     const storage = createMemoryStorage();
     Object.defineProperty(globalThis, 'localStorage', {
       value: storage,
@@ -183,12 +232,10 @@ describe('GuestMenu & /remote guest hamburger menu (#177)', () => {
       writable: true,
     });
 
-    // Starts as default "Convidado" with empty storage and no orders
     expect(getName()).toBe('');
     expect(formatGuestDisplayName(getName())).toBe('Convidado');
     expect(hasPromptedGuestName()).toBe(false);
 
-    // Edit & save custom name
     const saved = persistGuestName('  Maria Clara  ', {
       setStorageName: setName,
       markPrompted: markGuestNamePrompted,
@@ -197,14 +244,12 @@ describe('GuestMenu & /remote guest hamburger menu (#177)', () => {
     expect(getName()).toBe('Maria Clara');
     expect(hasPromptedGuestName()).toBe(true);
 
-    // Reflects immediately in GuestMenu UI
     const updatedHtml = renderToStaticMarkup(
-      <GuestMenu name={getName()} onSaveName={() => {}} connected={true} initialOpen={true} />,
+      <RemoteSettingsMenu name={getName()} onSaveName={() => {}} connected={true} initialOpen={true} />,
     );
     expect(updatedHtml).toContain('>Maria Clara<');
     expect(updatedHtml).toContain('value="Maria Clara"');
 
-    // Clear name back to "Convidado"
     const cleared = persistGuestName('   ', {
       setStorageName: setName,
       markPrompted: markGuestNamePrompted,
@@ -213,7 +258,6 @@ describe('GuestMenu & /remote guest hamburger menu (#177)', () => {
     expect(getName()).toBe('');
     expect(formatGuestDisplayName(getName())).toBe('Convidado');
 
-    // Enforces maxLength cap
     const longName = 'A'.repeat(60);
     expect(normalizeGuestName(longName)).toHaveLength(40);
   });
@@ -257,25 +301,30 @@ describe('GuestMenu & /remote guest hamburger menu (#177)', () => {
     expect(isOutsideGuestMenu(null, outsideNode as unknown as EventTarget)).toBe(false);
   });
 
-  it('enforces >=44px touch targets on all interactive controls inside GuestMenu (open and closed)', () => {
-    const openHtml = renderToStaticMarkup(
-      <GuestMenu
+  it('enforces >=44px touch targets on all interactive controls inside RemoteSettingsMenu (Guest and Host)', () => {
+    const hostOpenHtml = renderToStaticMarkup(
+      <RemoteSettingsMenu
         name="Ana"
         onSaveName={() => {}}
         connected={false}
-        canEnterHostMode={true}
-        onEnterHostMode={() => {}}
+        isHost={true}
+        hostVerified={true}
+        canLockHostMode={true}
+        onLockHostMode={() => {}}
+        onOpenHostTab={() => {}}
+        downloadsActive={3}
+        spotifyBadge="Sala"
         canInstallPwa={true}
         onInstallPwa={() => {}}
         initialOpen={true}
       />,
     );
 
-    expect(openHtml).toContain('reconectando');
-    expect(openHtml).toContain('data-testid="guest-menu-install-btn"');
+    expect(hostOpenHtml).toContain('reconectando');
+    expect(hostOpenHtml).toContain('data-testid="remote-menu-install-btn"');
 
-    const tags = [...openHtml.matchAll(/<(button|input|a)\b[^>]*>/g)].map((m) => m[0]);
-    expect(tags.length).toBeGreaterThanOrEqual(6);
+    const tags = [...hostOpenHtml.matchAll(/<(button|input|a)\b[^>]*>/g)].map((m) => m[0]);
+    expect(tags.length).toBeGreaterThanOrEqual(11);
     for (const tag of tags) {
       const classMatch = tag.match(/class="([^"]*)"/);
       expect(classMatch, `Expected class attribute on ${tag}`).not.toBeNull();

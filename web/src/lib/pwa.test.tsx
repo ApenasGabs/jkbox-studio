@@ -183,10 +183,12 @@ describe('Botão Instalar nas Configurações (/remote e PwaInstallPanel)', () =
         locationHref="https://jkbox.example.com/remote"
         initialConfig={sampleConfig(true)}
         initialHostVerified={false}
+        initialMenuOpen={true}
         initialHostPanelOpen={true}
       />,
     );
     expect(guestHtml).not.toContain('data-remote-settings-btn="true"');
+    expect(guestHtml).not.toContain('data-testid="remote-menu-install-btn"');
     expect(guestHtml).not.toContain('data-pwa-install-panel="true"');
     expect(guestHtml).not.toContain('data-pwa-install-btn="true"');
   });
@@ -199,25 +201,29 @@ describe('Botão Instalar nas Configurações (/remote e PwaInstallPanel)', () =
         locationHref="https://jkbox.example.com/"
         initialConfig={sampleConfig(false)}
         initialHostVerified={true}
+        initialMenuOpen={true}
         initialHostPanelOpen={true}
       />,
     );
     expect(embeddedHtml).not.toContain('data-remote-settings-btn="true"');
+    expect(embeddedHtml).not.toContain('data-testid="remote-menu-install-btn"');
     expect(embeddedHtml).not.toContain('data-pwa-install-panel="true"');
     expect(embeddedHtml).not.toContain('data-pwa-install-btn="true"');
   });
 
-  it('exibe botão Configurações e o botão Instalar para o Host autenticado no /remote', () => {
+  it('exibe atalhos de Configurações e o botão Instalar para o Host autenticado no /remote', () => {
     const hostHtml = renderToStaticMarkup(
       <Remote
         locationHref="https://jkbox.example.com/remote"
         initialConfig={sampleConfig(true)}
         initialHostVerified={true}
+        initialMenuOpen={true}
         initialHostPanelOpen={true}
       />,
     );
     expect(hostHtml).toContain('data-remote-settings-btn="true"');
-    expect(hostHtml).toContain('Configurações');
+    expect(hostHtml).toContain('data-testid="remote-menu-install-btn"');
+    expect(hostHtml).toContain('Configurações e manejo');
     expect(hostHtml).toContain('data-pwa-install-panel="true"');
     expect(hostHtml).toContain('data-pwa-install-btn="true"');
     expect(hostHtml).toContain('>Instalar<');
