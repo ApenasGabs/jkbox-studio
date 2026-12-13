@@ -106,6 +106,18 @@ export function selectLoginTabIds(targets: ReadonlyArray<{ id?: string; type?: s
     .map((t) => t.id as string);
 }
 
+/** The kiosk page itself (plain http on loopback), used to bring the jukebox back to front. */
+export function selectKioskTabId(targets: ReadonlyArray<{ id?: string; type?: string; url?: string }>): string | null {
+  const kiosk = targets.find(
+    (t) =>
+      t.type === 'page' &&
+      typeof t.id === 'string' &&
+      typeof t.url === 'string' &&
+      /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(t.url),
+  );
+  return kiosk?.id ?? null;
+}
+
 /** `remote`: mirrored on the phone (screencast + input). `tv`: typed on the TV itself, only watched. */
 export type YoutubeLoginWatchMode = 'remote' | 'tv';
 
@@ -136,6 +148,7 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
   private authPollTimer: NodeJS.Timeout | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private startingPromise: Promise<YoutubeRemoteLoginStatus> | null = null;
+  private startingMode: YoutubeLoginWatchMode | null = null;
   private completing = false;
   private lastFrame: YoutubeRemoteLoginFrame | null = null;
 
@@ -196,10 +209,16 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
       this.touchIdleTimer();
       return this.status;
     }
+    if (this.startingPromise && this.startingMode === 'tv') {
+      // A TV watch is still connecting: let it settle, then upgrade to a full mirrored session (#171).
+      return this.startingPromise.catch(() => this.status).then(() => this.startSession());
+    }
     if (this.startingPromise) return this.startingPromise;
 
+    this.startingMode = 'remote';
     this.startingPromise = this.runStart().finally(() => {
       this.startingPromise = null;
+      this.startingMode = null;
     });
     return this.startingPromise;
   }
@@ -211,10 +230,26 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
   async watchTvLogin(): Promise<YoutubeRemoteLoginStatus> {
     if (this.startingPromise) return this.startingPromise;
     if (this._status.active && this.socket) return this.status;
+    this.startingMode = 'tv';
     this.startingPromise = this.runWatchTv().finally(() => {
       this.startingPromise = null;
+      this.startingMode = null;
     });
     return this.startingPromise;
+  }
+
+  /**
+   * Call BEFORE re-running the TV login script: it closes the current login tab, and an attached CDP
+   * socket would read that as "login finished" and then close the freshly opened tab too (#171).
+   * Tears the CDP session down without closing tabs or completing anything.
+   */
+  prepareForTvLogin(): void {
+    this.cleanupCdpOnly();
+    this.completing = false;
+    this.createdDedicatedTarget = false;
+    if (this._status.active) {
+      this.setStatus({ active: false, phase: 'idle', message: 'Reabrindo o login do YouTube na TV…' });
+    }
   }
 
   private async runWatchTv(): Promise<YoutubeRemoteLoginStatus> {
@@ -637,9 +672,14 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
     this.cleanupCdpOnly();
     const base = `http://127.0.0.1:${this.cdpPort}`;
     const ids = new Set<string>(dedicatedId ? [dedicatedId] : []);
+    let kioskId: string | null = null;
     try {
       const res = await this.fetchFn(`${base}/json/list`, { signal: AbortSignal.timeout(1500) });
-      if (res.ok) for (const id of selectLoginTabIds((await res.json()) as CdpTarget[])) ids.add(id);
+      if (res.ok) {
+        const targets = (await res.json()) as CdpTarget[];
+        for (const id of selectLoginTabIds(targets)) ids.add(id);
+        kioskId = selectKioskTabId(targets);
+      }
     } catch {
       // CDP unavailable (non-kiosk host): nothing to close.
     }
@@ -650,7 +690,17 @@ export class YoutubeRemoteLoginService extends EventEmitter<YoutubeRemoteLoginEv
         // Best-effort tab close
       }
     }
-    if (ids.size > 0) this.log(`[youtube-remote-login] ${ids.size} aba(s) de login fechada(s) no navegador da TV`);
+    if (ids.size > 0) {
+      this.log(`[youtube-remote-login] ${ids.size} aba(s) de login fechada(s) no navegador da TV`);
+      if (kioskId) {
+        try {
+          // Bring the jukebox back to front after the login window/tab goes away.
+          await this.fetchFn(`${base}/json/activate/${encodeURIComponent(kioskId)}`, { signal: AbortSignal.timeout(1500) });
+        } catch {
+          // best-effort
+        }
+      }
+    }
   }
 
   private rejectAllPending(err: Error): void {

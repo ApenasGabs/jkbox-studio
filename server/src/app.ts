@@ -222,6 +222,8 @@ export const createApp = ({
   api.post('/system/youtube-tv-login/start', requireHost, requireMediaHealth, async (req, res, next) => {
     try {
       const remote = req.body?.remote === true;
+      // The script closes the current login tab first; detach CDP so that isn't read as "finished" (#171).
+      if (!remote) jukebox.youtubeRemoteLogin?.prepareForTvLogin();
       const status = await jukebox.mediaHealth!.startTvLogin({ remote });
       if (!remote && jukebox.youtubeRemoteLogin) {
         // Login typed on the TV itself: watch it and close the tab once YouTube cookies exist (#171).

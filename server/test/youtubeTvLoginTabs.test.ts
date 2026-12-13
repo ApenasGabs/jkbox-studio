@@ -2,8 +2,18 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import type { MediaHealthService } from '../src/services/mediaHealth.js';
-import { selectLoginTabIds, YoutubeRemoteLoginService, type CdpSocketLike } from '../src/services/youtubeRemoteLogin.js';
-import { closeLoginTabs, parseCdpPort, selectLoginTabIds as selectFromHelper } from '../../os/lib/kiosk-close-login-tabs.mjs';
+import {
+  selectKioskTabId,
+  selectLoginTabIds,
+  YoutubeRemoteLoginService,
+  type CdpSocketLike,
+} from '../src/services/youtubeRemoteLogin.js';
+import {
+  closeLoginTabs,
+  parseCdpPort,
+  selectKioskTabId as selectKioskFromHelper,
+  selectLoginTabIds as selectFromHelper,
+} from '../../os/lib/kiosk-close-login-tabs.mjs';
 
 const KIOSK = { id: 'kiosk', type: 'page', url: 'http://127.0.0.1/?kiosk=1', webSocketDebuggerUrl: 'ws://kiosk' };
 const YT_HOME = { id: 'yt', type: 'page', url: 'https://www.youtube.com/', webSocketDebuggerUrl: 'ws://yt' };
@@ -12,6 +22,7 @@ const YT_HOME = { id: 'yt', type: 'page', url: 'https://www.youtube.com/', webSo
 function fakeCdpHttp(initial: Array<Record<string, string>>) {
   const targets = [...initial];
   const closed: string[] = [];
+  const activated: string[] = [];
   const fetchFn = vi.fn(async (input: string | URL) => {
     const url = String(input);
     if (url.endsWith('/json/list')) return new Response(JSON.stringify(targets), { status: 200 });
@@ -23,9 +34,14 @@ function fakeCdpHttp(initial: Array<Record<string, string>>) {
       if (idx >= 0) targets.splice(idx, 1);
       return new Response('Target is closing', { status: 200 });
     }
+    const activate = url.match(/\/json\/activate\/(.+)$/);
+    if (activate) {
+      activated.push(decodeURIComponent(activate[1]!));
+      return new Response('Target activated', { status: 200 });
+    }
     return new Response('not found', { status: 404 });
   }) as unknown as typeof fetch;
-  return { fetchFn, targets, closed };
+  return { fetchFn, targets, closed, activated };
 }
 
 class FakeCdpSocket extends EventEmitter implements CdpSocketLike {
@@ -81,6 +97,9 @@ describe('Login do YouTube na TV não fica preso na tela (#171)', () => {
     ];
     expect(selectLoginTabIds(targets)).toEqual(['yt', 'acc']);
     expect(selectFromHelper(targets)).toEqual(['yt', 'acc']);
+    expect(selectKioskTabId(targets)).toBe('kiosk');
+    expect(selectKioskFromHelper(targets)).toBe('kiosk');
+    expect(selectKioskTabId([YT_HOME, { id: 'x', type: 'page', url: 'http://evil.example/' }])).toBeNull();
   });
 
   it('concluir fecha a aba do YouTube criada por repasse ao kiosk (não "dedicada") e mantém o kiosk', async () => {
@@ -101,6 +120,7 @@ describe('Login do YouTube na TV não fica preso na tela (#171)', () => {
     expect(cdp.closed).toContain('login');
     expect(cdp.closed).not.toContain('kiosk');
     expect(cdp.targets.map((t) => t.id)).toEqual(['kiosk']);
+    expect(cdp.activated).toEqual(['kiosk']); // jukebox volta para a frente
     svc.stop();
   });
 
@@ -152,6 +172,52 @@ describe('Login do YouTube na TV não fica preso na tela (#171)', () => {
     svc.stop();
   });
 
+  it('tocar "Entrar pela TV" de novo durante o modo TV não conclui nem fecha a aba nova (regressão da revisão)', async () => {
+    const cdp = fakeCdpHttp([KIOSK, { ...YT_HOME, id: 'login', url: 'https://accounts.google.com/ServiceLogin' }]);
+    const sock = new FakeCdpSocket();
+    const mh = fakeMediaHealth();
+    const svc = new YoutubeRemoteLoginService(mh as unknown as MediaHealthService, {
+      fetchFn: cdp.fetchFn,
+      createSocket: () => sock,
+      authPollIntervalMs: 0,
+      cookieFlushDelayMs: 0,
+      connectTimeoutMs: 500,
+    });
+    await svc.watchTvLogin();
+    // A rota chama prepareForTvLogin() ANTES do script, que fecha a aba observada (o socket cai).
+    svc.prepareForTvLogin();
+    sock.close();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(mh.finishTvLogin).not.toHaveBeenCalled();
+    expect(cdp.closed).toEqual([]);
+    expect(svc.status).toMatchObject({ active: false, phase: 'idle' });
+    svc.stop();
+  });
+
+  it('pedir o espelho no celular enquanto o modo TV conecta sobe a sessão remota completa (screencast)', async () => {
+    const cdp = fakeCdpHttp([KIOSK, { ...YT_HOME, id: 'login', url: 'https://accounts.google.com/ServiceLogin' }]);
+    const sockets: FakeCdpSocket[] = [];
+    const mh = fakeMediaHealth();
+    const svc = new YoutubeRemoteLoginService(mh as unknown as MediaHealthService, {
+      fetchFn: cdp.fetchFn,
+      createSocket: () => {
+        const s = new FakeCdpSocket();
+        sockets.push(s);
+        return s;
+      },
+      authPollIntervalMs: 0,
+      cookieFlushDelayMs: 0,
+      connectTimeoutMs: 500,
+    });
+    const watching = svc.watchTvLogin();
+    const remote = await svc.startSession();
+    await watching;
+    expect(remote).toMatchObject({ active: true, phase: 'ready' });
+    expect(mh.startTvLogin).toHaveBeenCalledWith({ remote: true });
+    expect(sockets.at(-1)!.methods).toContain('Page.startScreencast');
+    svc.stop();
+  });
+
   it('modo TV não abre aba própria: espera a janela aberta pelo script e falha limpo se ela não aparecer', async () => {
     const cdp = fakeCdpHttp([KIOSK]);
     const mh = fakeMediaHealth();
@@ -172,6 +238,7 @@ describe('Login do YouTube na TV não fica preso na tela (#171)', () => {
     const cdp = fakeCdpHttp([KIOSK, YT_HOME]);
     await expect(closeLoginTabs({ cdpPort: 9223, fetchFn: cdp.fetchFn })).resolves.toBe(1);
     expect(cdp.closed).toEqual(['yt']);
+    expect(cdp.activated).toEqual(['kiosk']);
     const down = (async () => {
       throw new Error('ECONNREFUSED');
     }) as unknown as typeof fetch;

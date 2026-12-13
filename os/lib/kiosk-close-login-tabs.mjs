@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 
 const DEFAULT_CDP_PORT = 9223;
 const LOGIN_URL_RE = /^https:\/\/([a-z0-9-]+\.)?(google\.com|youtube\.com)(\/|$)/i;
+const KIOSK_URL_RE = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i;
 
 /**
  * Returns the ids of page targets that belong to a Google/YouTube login flow.
@@ -23,6 +24,19 @@ export function selectLoginTabIds(targets) {
   return targets
     .filter((t) => t && t.type === 'page' && typeof t.id === 'string' && typeof t.url === 'string' && LOGIN_URL_RE.test(t.url))
     .map((t) => t.id);
+}
+
+/**
+ * Returns the id of the kiosk page (plain http on loopback), or null.
+ * @param {Array<{id?: string, type?: string, url?: string}>} targets
+ * @returns {string | null}
+ */
+export function selectKioskTabId(targets) {
+  if (!Array.isArray(targets)) return null;
+  const kiosk = targets.find(
+    (t) => t && t.type === 'page' && typeof t.id === 'string' && typeof t.url === 'string' && KIOSK_URL_RE.test(t.url),
+  );
+  return kiosk ? kiosk.id : null;
 }
 
 /**
@@ -45,16 +59,27 @@ export function parseCdpPort(argv, env = process.env) {
 export async function closeLoginTabs({ cdpPort, fetchFn = fetch, timeoutMs = 1500 }) {
   const base = `http://127.0.0.1:${cdpPort}`;
   let ids = [];
+  let kioskId = null;
   try {
     const res = await fetchFn(`${base}/json/list`, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return 0;
-    ids = selectLoginTabIds(await res.json());
+    const targets = await res.json();
+    ids = selectLoginTabIds(targets);
+    kioskId = selectKioskTabId(targets);
   } catch {
     return 0; // CDP unavailable: browser not running or not a kiosk host.
   }
   for (const id of ids) {
     try {
       await fetchFn(`${base}/json/close/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(timeoutMs) });
+    } catch {
+      // best-effort
+    }
+  }
+  if (ids.length > 0 && kioskId) {
+    try {
+      // Bring the jukebox back to front once the login tab is gone.
+      await fetchFn(`${base}/json/activate/${encodeURIComponent(kioskId)}`, { signal: AbortSignal.timeout(timeoutMs) });
     } catch {
       // best-effort
     }
