@@ -35,6 +35,8 @@ export function useLocalRadioDelayControl(
 ) {
   const [pending, setPending] = useState<number | null>(null);
   const pendingRef = useRef<number | null>(null);
+  const serverSecRef = useRef<number | null | undefined>(serverSec);
+  serverSecRef.current = serverSec;
   const latestSeqRef = useRef(0);
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
@@ -49,13 +51,17 @@ export function useLocalRadioDelayControl(
 
   const step = useCallback(
     (deltaSec: number) => {
-      const next = nextOptimisticLocalRadioDelay(pendingRef.current, serverSec, deltaSec);
+      const next = nextOptimisticLocalRadioDelay(pendingRef.current, serverSecRef.current, deltaSec);
       const seq = ++latestSeqRef.current;
       pendingRef.current = next;
       setPending(next);
       save(next).then(
         () => {
           if (latestSeqRef.current === seq) {
+            if (settlePendingLocalRadioDelay(pendingRef.current, serverSecRef.current) === null) {
+              pendingRef.current = null;
+              setPending(null);
+            }
             callbacksRef.current.onSaved?.(next);
           }
         },
@@ -70,7 +76,7 @@ export function useLocalRadioDelayControl(
         },
       );
     },
-    [save, serverSec],
+    [save],
   );
 
   const displayed = pending ?? clampLocalRadioDelaySec(serverSec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC);
