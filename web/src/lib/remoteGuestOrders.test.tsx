@@ -3,10 +3,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { Remote } from '../pages/Remote';
 import {
   buildGuestOrders,
+  formatGuestOrdersSummary,
   formatGuestWaitMessage,
+  MY_ORDERS_COLLAPSED_KEY,
+  MY_ORDERS_PREVIEW_LIMIT,
+  readMyOrdersCollapsed,
   resolvePredictedUpNext,
   resolveQueueTabLabel,
+  sliceGuestOrdersPreview,
   triggerGuestVibrate,
+  writeMyOrdersCollapsed,
 } from './remoteGuestOrders';
 import type { AppConfig, JukeboxState, QueueEntry, Track } from './types';
 
@@ -91,30 +97,84 @@ describe('remoteGuestOrders helpers (#144 Fase 1)', () => {
     expect(resolveQueueTabLabel(0, 0)).toBe('Fila (0)');
   });
 
-  it('buildGuestOrders tracks baixando -> na fila -> tocando -> tocou with position, ETA and cancelability', () => {
+  it('buildGuestOrders includes only active orders (playing, downloading, queued, error) and excludes played', () => {
     const playing = makeEntry(1, 'me-1', 'playing');
     const downloading = makeEntry(2, 'me-1', 'queued', { status: 'downloading', progress: 0.45 });
     const other = makeEntry(3, 'other-1', 'queued', { durationSec: 240 });
     const queued = makeEntry(4, 'me-1', 'queued', { status: 'ready', durationSec: 180 });
-    const played = makeEntry(5, 'me-1', 'played');
+    const failed = makeEntry(5, 'me-1', 'queued', { status: 'error', error: 'timeout' });
 
     const orders = buildGuestOrders({
       clientId: 'me-1',
       nowPlaying: { item: playing, startedAt: 1000, positionSec: 60, paused: false },
-      queue: [downloading, other, queued],
-      history: [played],
+      queue: [downloading, other, queued, failed],
       downloads: {},
       currentRemainingSec: 120,
       isSpotifyOutput: false,
     });
 
-    expect(orders.map((o) => o.orderState)).toEqual(['playing', 'downloading', 'queued', 'played']);
+    expect(orders.map((o) => o.orderState)).toEqual(['playing', 'downloading', 'queued', 'error']);
     expect(orders[0]).toMatchObject({ stateLabel: 'Tocando agora', canCancel: false });
     expect(orders[1]).toMatchObject({ stateLabel: 'Baixando', progress: 45, position: 1, canCancel: true });
     // queued is at index 2 (position 3): remaining(120) + downloading(180) + other(240) = 540s (~9 min)
     expect(orders[2]).toMatchObject({ stateLabel: 'Na fila', position: 3, etaLabel: '~9 min', canCancel: true });
     expect(formatGuestWaitMessage(orders[2].position, orders[2].etaLabel)).toBe('#3 na fila · o seu toca em ~9 min');
-    expect(orders[3]).toMatchObject({ stateLabel: 'Tocou', canCancel: false });
+    expect(orders[3]).toMatchObject({ stateLabel: 'Com erro', position: null, etaSec: null, etaLabel: null, canCancel: true });
+  });
+
+  it('formatGuestOrdersSummary formats active counts for collapsed header', () => {
+    const orders = buildGuestOrders({
+      clientId: 'me-1',
+      nowPlaying: null,
+      queue: [
+        makeEntry(1, 'me-1', 'queued', { status: 'ready' }),
+        makeEntry(2, 'me-1', 'queued', { status: 'ready' }),
+        makeEntry(3, 'me-1', 'queued', { status: 'ready' }),
+        makeEntry(4, 'me-1', 'queued', { status: 'error' }),
+      ],
+      downloads: {},
+      currentRemainingSec: 0,
+      isSpotifyOutput: false,
+    });
+    expect(formatGuestOrdersSummary(orders)).toBe('3 na fila · 1 com erro');
+    expect(formatGuestOrdersSummary([])).toBe('');
+  });
+
+  it('sliceGuestOrdersPreview caps visible orders to MY_ORDERS_PREVIEW_LIMIT unless showAll is true', () => {
+    const orders = buildGuestOrders({
+      clientId: 'me-1',
+      nowPlaying: null,
+      queue: [1, 2, 3, 4, 5].map((id) => makeEntry(id, 'me-1', 'queued')),
+      downloads: {},
+      currentRemainingSec: 0,
+      isSpotifyOutput: false,
+    });
+
+    const capped = sliceGuestOrdersPreview(orders, false);
+    expect(capped.visibleOrders).toHaveLength(MY_ORDERS_PREVIEW_LIMIT);
+    expect(capped.hasMore).toBe(true);
+    expect(capped.hiddenCount).toBe(5 - MY_ORDERS_PREVIEW_LIMIT);
+
+    const expanded = sliceGuestOrdersPreview(orders, true);
+    expect(expanded.visibleOrders).toHaveLength(5);
+    expect(expanded.hasMore).toBe(true);
+    expect(expanded.hiddenCount).toBe(0);
+  });
+
+  it('readMyOrdersCollapsed and writeMyOrdersCollapsed persist state safely', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+    };
+    expect(readMyOrdersCollapsed(storage)).toBe(false);
+    writeMyOrdersCollapsed(true, storage);
+    expect(store.get(MY_ORDERS_COLLAPSED_KEY)).toBe('1');
+    expect(readMyOrdersCollapsed(storage)).toBe(true);
+    writeMyOrdersCollapsed(false, storage);
+    expect(readMyOrdersCollapsed(storage)).toBe(false);
   });
 
   it('triggerGuestVibrate calls navigator.vibrate when supported and returns false otherwise', () => {
@@ -187,7 +247,7 @@ describe('Remote UI integration (#144 Fase 1)', () => {
     expect(html).toContain('Pais e Filhos');
   });
 
-  it('renders "Meus pedidos" with lifecycle states, ETA and Cancel button without permanent "Você: Convidado" chip', () => {
+  it('renders active-only "Meus pedidos" without played history, with collapsible toggle and preview cap', () => {
     const state: JukeboxState = {
       nowPlaying: {
         item: makeEntry(10, 'other-1', 'playing', { durationSec: 720 }),
@@ -198,6 +258,8 @@ describe('Remote UI integration (#144 Fase 1)', () => {
       queue: [
         makeEntry(11, 'me-1', 'queued', { title: 'Minha Baixando', status: 'downloading', progress: 0.5 }),
         makeEntry(12, 'me-1', 'queued', { title: 'Minha Na Fila', status: 'ready', durationSec: 180 }),
+        makeEntry(13, 'me-1', 'queued', { title: 'Minha Com Erro', status: 'error' }),
+        makeEntry(14, 'me-1', 'queued', { title: 'Minha Quarta', status: 'ready' }),
       ],
     };
 
@@ -212,12 +274,45 @@ describe('Remote UI integration (#144 Fase 1)', () => {
     );
 
     expect(html).toContain('data-testid="my-orders-section"');
-    expect(html).toContain('Meus pedidos (3)');
+    expect(html).toContain('data-testid="my-orders-toggle"');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('Meus pedidos (4)');
     expect(html).toContain('Baixando 50%');
     expect(html).toContain('Na fila');
-    expect(html).toContain('Tocou');
+    expect(html).toContain('Com erro');
+    expect(html).not.toContain('Minha Que Tocou');
+    expect(html).toContain('data-testid="my-order-item-13"');
+    expect(html).not.toContain('data-testid="my-order-item-14"');
+    expect(html).toContain('Ver todos (4)');
     expect(html).toContain('o seu toca em ~12 min');
     expect(html).toContain('Cancelar pedido Minha Na Fila');
     expect(html).not.toContain('Você:');
+  });
+
+  it('renders collapsed "Meus pedidos" with active summary and hidden list', () => {
+    const state: JukeboxState = {
+      nowPlaying: null,
+      queue: [
+        makeEntry(21, 'me-1', 'queued', { title: 'Pedido 1', status: 'ready' }),
+        makeEntry(22, 'me-1', 'queued', { title: 'Pedido 2', status: 'ready' }),
+        makeEntry(23, 'me-1', 'queued', { title: 'Pedido 3', status: 'ready' }),
+        makeEntry(24, 'me-1', 'queued', { title: 'Pedido Erro', status: 'error' }),
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <Remote
+        initialView="queue"
+        initialConfig={BASE_CONFIG}
+        initialState={state}
+        initialMyOrdersCollapsed={true}
+        clientId="me-1"
+      />,
+    );
+
+    expect(html).toContain('Meus pedidos (4)');
+    expect(html).toContain('data-testid="my-orders-summary"');
+    expect(html).toContain('3 na fila · 1 com erro');
+    expect(html).not.toContain('id="my-orders-list"');
   });
 });
