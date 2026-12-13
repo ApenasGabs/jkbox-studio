@@ -5,6 +5,7 @@ import { Cover } from '../components/Cover';
 import { DeleteTracksConfirmModal, type DeleteTracksTarget } from '../components/DeleteTracksConfirmModal';
 import { DiscoveryModal, type DiscoveryRequestContext } from '../components/DiscoveryModal';
 import { GenreBadges } from '../components/GenreBadges';
+import { GuestMenu, persistGuestName } from '../components/GuestMenu';
 import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
 import {
   clampLocalRadioDelaySec,
@@ -197,6 +198,7 @@ export interface RemoteProps {
   initialSearchedQuery?: string | null;
   initialHistory?: QueueEntry[];
   initialMyOrdersCollapsed?: boolean;
+  initialGuestMenuOpen?: boolean;
   clientId?: string;
 }
 
@@ -223,6 +225,7 @@ export const Remote = ({
   initialSearchedQuery = null,
   initialHistory = [],
   initialMyOrdersCollapsed,
+  initialGuestMenuOpen = false,
   clientId: clientIdOverride,
 }: RemoteProps = {}) => {
   const {
@@ -328,6 +331,21 @@ export const Remote = ({
   const hostPanelTriggerRef = useRef<HTMLElement | null>(null);
   const hostPinTriggerRef = useRef<HTMLElement | null>(null);
   const toast = useToast();
+  const handleSaveGuestName = useCallback(
+    (nextName: string) => {
+      const normalized = persistGuestName(nextName, {
+        setStorageName: (value) => {
+          if (hasBrowserStorage()) setName(value);
+        },
+        markPrompted: () => {
+          if (hasBrowserStorage()) markGuestNamePrompted();
+        },
+      });
+      setNameState(normalized);
+      toast.show(normalized ? `Nome atualizado para "${normalized}"` : 'Nome redefinido para Convidado');
+    },
+    [toast.show],
+  );
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
   );
@@ -1229,6 +1247,21 @@ export const Remote = ({
               <span aria-hidden="true" className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-red-400'}`} />
               {connected ? 'ao vivo' : 'reconectando'}
             </span>
+            {!canEditMetadata && (
+              <GuestMenu
+                name={name}
+                onSaveName={handleSaveGuestName}
+                connected={connected}
+                canEnterHostMode={!embedded && Boolean(config?.hostPinRequired)}
+                onEnterHostMode={(trigger) => {
+                  hostPinTriggerRef.current = trigger;
+                  setPinInput('');
+                  setPinError(null);
+                  setHostPinOpen(true);
+                }}
+                initialOpen={initialGuestMenuOpen}
+              />
+            )}
           </div>
         </div>
 
