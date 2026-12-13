@@ -5,7 +5,7 @@ import { Cover } from '../components/Cover';
 import { DeleteTracksConfirmModal, type DeleteTracksTarget } from '../components/DeleteTracksConfirmModal';
 import { DiscoveryModal, type DiscoveryRequestContext } from '../components/DiscoveryModal';
 import { GenreBadges } from '../components/GenreBadges';
-import { GuestMenu, persistGuestName } from '../components/GuestMenu';
+import { persistGuestName, RemoteSettingsMenu } from '../components/RemoteSettingsMenu';
 import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
 import {
   formatLocalRadioDelaySec,
@@ -24,7 +24,6 @@ import {
   FlameIcon,
   HistoryIcon,
   LibraryIcon,
-  LockIcon,
   MicIcon,
   MonitorIcon,
   MoreHorizontalIcon,
@@ -34,11 +33,9 @@ import {
   QueueIcon,
   RefreshIcon,
   SearchIcon,
-  SettingsIcon,
   SkipIcon,
   SpeakerIcon,
   TrashIcon,
-  UnlockIcon,
   VideoIcon,
   VolumeDownIcon,
   VolumeIcon,
@@ -108,7 +105,7 @@ import {
   STANDALONE_KIOSK_RETURN_HREF,
   STANDALONE_KIOSK_RETURN_LABEL,
 } from '../lib/kioskGuestMode';
-import { usePwaAccessSync } from '../lib/pwa';
+import { canOfferPwaInstall, triggerPwaInstall, usePwaAccessSync } from '../lib/pwa';
 import type { RemoteHostTab } from '../lib/remoteRole';
 import { describeSpotifyConnectError, formatSpotifyOutputBadge } from '../lib/spotifyConnect';
 import { useModalDialog } from '../lib/useModalDialog';
@@ -196,6 +193,7 @@ export interface RemoteProps {
   initialSearchedQuery?: string | null;
   initialHistory?: QueueEntry[];
   initialMyOrdersCollapsed?: boolean;
+  initialMenuOpen?: boolean;
   initialGuestMenuOpen?: boolean;
   initialShowAllGuestOrders?: boolean;
   initialName?: string;
@@ -225,6 +223,7 @@ export const Remote = ({
   initialSearchedQuery = null,
   initialHistory = [],
   initialMyOrdersCollapsed,
+  initialMenuOpen,
   initialGuestMenuOpen = false,
   initialShowAllGuestOrders = false,
   initialName,
@@ -1145,6 +1144,23 @@ export const Remote = ({
       }),
     [canEditMetadata, effectiveGuestLimits, me, state.nowPlaying, state.queue, history],
   );
+  const canInstallPwa = canOfferPwaInstall({ hasHostAccess: canEditMetadata, embedded });
+  const handleInstallPwaFromMenu = useCallback(
+    (trigger: HTMLButtonElement | null) => {
+      void triggerPwaInstall(canInstallPwa).then((outcome) => {
+        if (outcome === 'accepted') {
+          toast.show('Instalando jkbox-studio! O ícone foi adicionado à sua tela inicial.');
+        } else if (outcome === 'already-installed') {
+          toast.show('O aplicativo já está instalado neste dispositivo.');
+        } else if (outcome === 'manual') {
+          hostPanelTriggerRef.current = trigger;
+          setHostPanelTab('player');
+          setHostPanelOpen(true);
+        }
+      });
+    },
+    [canInstallPwa, toast],
+  );
   const currentDisplay = current ? splitDisplayTrackTitle(current.track.title, current.track.artist) : null;
 
   return (
@@ -1182,93 +1198,47 @@ export const Remote = ({
           <span className="text-xl font-black tracking-tight">
             jkbox<span className="text-purple-400">studio</span>
           </span>
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            {canEditMetadata && hostDownloadsActive > 0 && (
-              <button
-                type="button"
-                data-testid="remote-downloads-badge"
-                onClick={(e) => {
-                  hostPanelTriggerRef.current = e.currentTarget;
-                  setHostPanelTab('library');
-                  setHostPanelOpen(true);
-                }}
-                aria-label={`${hostDownloadsActive} ${hostDownloadsActive === 1 ? 'download' : 'downloads'} na fila — abrir fila de downloads`}
-                title="Abrir a fila de downloads"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border border-accent-2/40 bg-accent-2/15 px-3 py-2 text-xs font-semibold text-cyan-100 transition hover:bg-accent-2/25"
-              >
-                <DownloadIcon className="h-3.5 w-3.5" />
-                <span className="tabular-nums">{hostDownloadsActive}</span>
-              </button>
-            )}
-            {canEditMetadata && (
-              <button
-                type="button"
-                data-remote-settings-btn="true"
-                aria-label="Abrir configurações do Host"
-                onClick={(e) => {
-                  hostPanelTriggerRef.current = e.currentTarget;
-                  setHostPanelTab('player');
-                  setHostPanelOpen(true);
-                }}
-                title="Configurações do Host: Instalar app, Player & TV, Auto-DJ, Spotify, Acervo"
-                className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${
-                  spotifyBadge
-                    ? 'border-green-400/50 bg-green-500/20 text-green-200 hover:bg-green-500/30'
-                    : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15'
-                }`}
-              >
-                <SettingsIcon className="h-3.5 w-3.5" />
-                <span>{spotifyBadge ? 'Config · Spotify' : 'Configurações'}</span>
-              </button>
-            )}
-            {!embedded && config?.hostPinRequired && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  if (hostVerified) {
-                    setHostPin('');
-                    setHostVerified(false);
-                    setHostPanelOpen(false);
-                    toast.show('Modo Host bloqueado — você está como convidado');
-                  } else {
-                    hostPinTriggerRef.current = e.currentTarget;
-                    setPinInput('');
-                    setPinError(null);
-                    setHostPinOpen(true);
-                  }
-                }}
-                aria-label={hostVerified ? 'Bloquear modo host' : 'Entrar no modo host'}
-                title={hostVerified ? 'Modo host desbloqueado (clique para bloquear)' : 'Entrar no modo host para editar metadados e escolher saída'}
-                data-host-state={hostVerified ? 'unlocked' : 'locked'}
-                className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${
-                  hostVerified
-                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
-                    : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
-                }`}
-              >
-                {hostVerified ? <UnlockIcon className="h-3.5 w-3.5" /> : <LockIcon className="h-3.5 w-3.5" />}
-                <span>Host</span>
-              </button>
-            )}
-            <span className={`inline-flex items-center gap-1.5 text-xs ${connected ? 'text-emerald-400' : 'text-red-400'}`}>
+          <div className="ml-auto flex items-center justify-end gap-2">
+            <span
+              data-testid="remote-header-connection"
+              className={`inline-flex items-center gap-1.5 text-xs ${connected ? 'text-emerald-400' : 'text-red-400'}`}
+            >
               <span aria-hidden="true" className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-red-400'}`} />
               {connected ? 'ao vivo' : 'reconectando'}
             </span>
-            {!canEditMetadata && (
-              <GuestMenu
-                name={name}
-                onSaveName={handleSaveGuestName}
-                connected={connected}
-                canEnterHostMode={!embedded && Boolean(config?.hostPinRequired)}
-                onEnterHostMode={(trigger) => {
-                  hostPinTriggerRef.current = trigger;
-                  setPinInput('');
-                  setPinError(null);
-                  setHostPinOpen(true);
-                }}
-                initialOpen={initialGuestMenuOpen}
-              />
-            )}
+            <RemoteSettingsMenu
+              name={name}
+              onSaveName={handleSaveGuestName}
+              connected={connected}
+              isHost={canEditMetadata}
+              hostVerified={hostVerified}
+              canEnterHostMode={!embedded && Boolean(config?.hostPinRequired) && !hostVerified}
+              onEnterHostMode={(trigger) => {
+                hostPinTriggerRef.current = trigger;
+                setPinInput('');
+                setPinError(null);
+                setHostPinOpen(true);
+              }}
+              canLockHostMode={!embedded && Boolean(config?.hostPinRequired) && hostVerified}
+              onLockHostMode={() => {
+                setHostPin('');
+                setHostVerified(false);
+                setHostPanelOpen(false);
+                toast.show('Modo Host bloqueado — você está como convidado');
+              }}
+              onOpenHostTab={(tab, trigger) => {
+                hostPanelTriggerRef.current = trigger;
+                setHostPanelTab(tab);
+                setHostPanelOpen(true);
+              }}
+              downloadsActive={hostDownloadsActive}
+              spotifyBadge={spotifyBadge}
+              standby={effectiveStandby}
+              localRadioMode={Boolean(effectiveKioskSettings?.localRadioMode)}
+              canInstallPwa={canInstallPwa}
+              onInstallPwa={handleInstallPwaFromMenu}
+              initialOpen={initialMenuOpen ?? initialGuestMenuOpen}
+            />
           </div>
         </div>
 

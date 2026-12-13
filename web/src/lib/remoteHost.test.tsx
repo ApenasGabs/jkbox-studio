@@ -340,7 +340,14 @@ describe('Host vs Convidado no /remote', () => {
     };
 
     const lockedHtml = renderToStaticMarkup(
-      <Remote initialView="queue" initialState={state} initialConfig={config} initialHostVerified={false} clientId="g-1" />,
+      <Remote
+        initialView="queue"
+        initialState={state}
+        initialConfig={config}
+        initialHostVerified={false}
+        initialMenuOpen={true}
+        clientId="g-1"
+      />,
     );
     expect(lockedHtml).toContain('data-host-state="locked"');
     expect(lockedHtml).not.toContain('data-testid="remote-output-shortcut"');
@@ -350,7 +357,14 @@ describe('Host vs Convidado no /remote', () => {
       playbackOutput: { type: 'spotify', deviceId: 'dev-1', deviceName: 'todo lugar' },
     };
     const unlockedHtml = renderToStaticMarkup(
-      <Remote initialView="queue" initialState={state} initialConfig={spotifyConfig} initialHostVerified={true} clientId="h-1" />,
+      <Remote
+        initialView="queue"
+        initialState={state}
+        initialConfig={spotifyConfig}
+        initialHostVerified={true}
+        initialMenuOpen={true}
+        clientId="h-1"
+      />,
     );
     expect(unlockedHtml).toContain('data-host-state="unlocked"');
     expect(unlockedHtml).toContain('M8 11V6a4 4 0 0 1 7.2-2.4');
