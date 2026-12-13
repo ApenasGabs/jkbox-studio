@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
+import { SMART_SHUFFLE_REQUESTER_ID, SMART_SHUFFLE_REQUESTER_NAME } from '../src/lib/smartShuffle.js';
 import { setup, ytResult } from './helpers.js';
 
-function makeApp(env: Record<string, string> = {}) {
-  const ctx = setup(env);
+function makeApp(env: Record<string, string> = {}, fetchFn?: Parameters<typeof setup>[1]) {
+  const ctx = setup(env, fetchFn);
   return { ...ctx, app: createApp({ config: ctx.config, jukebox: ctx.jukebox }) };
 }
 
@@ -442,5 +443,202 @@ describe('HTTP API', () => {
     const noopClear = await request(app).delete('/api/queue').set('x-host-pin', '1234').expect(200);
     expect(noopClear.body).toEqual({ removed: 0, undoToken: null });
     expect(qB.body.item.id).toBeTypeOf('number');
+  });
+
+  it('returns 410 when clear-queue undo token has expired (#172)', async () => {
+    const { app, jukebox } = makeApp({ HOST_PIN: '1234' });
+    await request(app).post('/api/queue').send({ result: ytResult('exp00000001'), clientId: 'a' }).expect(201);
+    await request(app).post('/api/queue').send({ result: ytResult('exp00000002'), clientId: 'b' }).expect(201);
+    await jukebox.downloads.idle();
+
+    const nowSpy = vi.spyOn(Date, 'now');
+    try {
+      const baseTime = 1_700_000_000_000;
+      nowSpy.mockReturnValue(baseTime);
+      const cleared = await request(app).delete('/api/queue').set('x-host-pin', '1234').expect(200);
+      expect(cleared.body.removed).toBe(1);
+      expect(jukebox.queue.hasActiveClearUndo(baseTime)).toBe(true);
+
+      // Advance past the 30s undo window
+      nowSpy.mockReturnValue(baseTime + 31_000);
+      expect(jukebox.queue.hasActiveClearUndo(baseTime + 31_000)).toBe(false);
+
+      const expired = await request(app)
+        .post('/api/queue/restore')
+        .set('x-host-pin', '1234')
+        .send({ undoToken: cleared.body.undoToken })
+        .expect(410);
+      expect(expired.body.error).toContain('expirou');
+    } finally {
+      nowSpy.mockRestore();
+      jukebox.stop();
+    }
+  });
+
+  it('skips duplicating a track re-added during the clear-queue undo window (#172)', async () => {
+    const { app, jukebox } = makeApp({ HOST_PIN: '1234' });
+    await request(app).post('/api/queue').send({ result: ytResult('dup00000001'), clientId: 'a' }).expect(201);
+    await request(app).post('/api/queue').send({ result: ytResult('dup00000002'), clientId: 'b' }).expect(201);
+    await request(app).post('/api/queue').send({ result: ytResult('dup00000003'), clientId: 'c' }).expect(201);
+    await jukebox.downloads.idle();
+
+    const cleared = await request(app).delete('/api/queue').set('x-host-pin', '1234').expect(200);
+    expect(cleared.body.removed).toBe(2);
+
+    // Track 2 is re-added manually while the undo window is open
+    await request(app).post('/api/queue').send({ result: ytResult('dup00000002'), clientId: 'd' }).expect(201);
+    await jukebox.downloads.idle();
+
+    const restored = await request(app)
+      .post('/api/queue/restore')
+      .set('x-host-pin', '1234')
+      .send({ undoToken: cleared.body.undoToken })
+      .expect(200);
+    // Only Track 3 is restored; Track 2 is not duplicated
+    expect(restored.body).toEqual({ restored: 1 });
+    const queuedSourceIds = jukebox.queue.state().queue.map((e) => e.track.sourceId);
+    expect(queuedSourceIds).toHaveLength(2);
+    expect(new Set(queuedSourceIds)).toEqual(new Set(['dup00000002', 'dup00000003']));
+    jukebox.stop();
+  });
+
+  it('restores host-pinned items without colliding with new pins created during the undo window (#172)', async () => {
+    const { app, jukebox } = makeApp({ HOST_PIN: '1234' });
+    await request(app).post('/api/queue').send({ result: ytResult('pin00000001'), clientId: 'a' }).expect(201);
+    const qOld1 = await request(app).post('/api/queue').send({ result: ytResult('pin00000002'), clientId: 'b' }).expect(201);
+    const qOld2 = await request(app).post('/api/queue').send({ result: ytResult('pin00000003'), clientId: 'c' }).expect(201);
+    await jukebox.downloads.idle();
+
+    // Pin qOld1 then qOld2 via play-next so both are Host-pinned with order [qOld2, qOld1]
+    await request(app).post(`/api/queue/${qOld1.body.item.id}/play-next`).set('x-host-pin', '1234').expect(200);
+    await request(app).post(`/api/queue/${qOld2.body.item.id}/play-next`).set('x-host-pin', '1234').expect(200);
+
+    const cleared = await request(app).delete('/api/queue').set('x-host-pin', '1234').expect(200);
+    expect(cleared.body.removed).toBe(2);
+
+    // During the undo window, Host creates two new pinned tracks
+    const qNew1 = await request(app)
+      .post('/api/queue')
+      .set('x-host-pin', '1234')
+      .send({ result: ytResult('pin00000004'), clientId: 'host', playNext: true })
+      .expect(201);
+    const qNew2 = await request(app)
+      .post('/api/queue')
+      .set('x-host-pin', '1234')
+      .send({ result: ytResult('pin00000005'), clientId: 'host', playNext: true })
+      .expect(201);
+    await jukebox.downloads.idle();
+    expect(qNew1.body.item.pinnedByHost).toBe(true);
+    expect(qNew2.body.item.pinnedByHost).toBe(true);
+
+    const restored = await request(app)
+      .post('/api/queue/restore')
+      .set('x-host-pin', '1234')
+      .send({ undoToken: cleared.body.undoToken })
+      .expect(200);
+    expect(restored.body).toEqual({ restored: 2 });
+
+    const queueAfter = jukebox.queue.state().queue;
+    const pinned = queueAfter.filter((e) => e.pinnedByHost);
+    expect(pinned).toHaveLength(4);
+    // Every pinned item has a distinct hostOrder (zero collisions)
+    const hostOrders = pinned.map((e) => e.hostOrder);
+    expect(new Set(hostOrders).size).toBe(4);
+    // New pins stay grouped together in order, followed by restored pins in their original relative order
+    expect(pinned.map((e) => e.track.sourceId)).toEqual([
+      'pin00000005',
+      'pin00000004',
+      'pin00000003',
+      'pin00000002',
+    ]);
+    jukebox.stop();
+  });
+
+  it('starts playback automatically when restoring cleared items while nothing is playing (#172)', async () => {
+    const { app, jukebox } = makeApp({ HOST_PIN: '1234' });
+    await request(app).post('/api/queue').send({ result: ytResult('idl00000001'), clientId: 'a' }).expect(201);
+    await request(app).post('/api/queue').send({ result: ytResult('idl00000002'), clientId: 'b' }).expect(201);
+    await request(app).post('/api/queue').send({ result: ytResult('idl00000003'), clientId: 'c' }).expect(201);
+    await jukebox.downloads.idle();
+
+    const cleared = await request(app).delete('/api/queue').set('x-host-pin', '1234').expect(200);
+    expect(cleared.body.removed).toBe(2);
+
+    // Current track finishes while queue is empty -> playback becomes idle
+    await request(app).post('/api/player/skip').set('x-host-pin', '1234').expect(200);
+    expect(jukebox.queue.state().nowPlaying).toBeNull();
+
+    const restored = await request(app)
+      .post('/api/queue/restore')
+      .set('x-host-pin', '1234')
+      .send({ undoToken: cleared.body.undoToken })
+      .expect(200);
+    expect(restored.body).toEqual({ restored: 2 });
+
+    const stateAfter = jukebox.queue.state();
+    expect(stateAfter.nowPlaying?.item.track.sourceId).toBe('idl00000002');
+    expect(stateAfter.queue.map((e) => e.track.sourceId)).toEqual(['idl00000003']);
+    jukebox.stop();
+  });
+
+  it('coordinates Smart Shuffle with clearQueue: pauses refill during undo, skips rejected list, and purges post-clear AI picks on restore (#172)', async () => {
+    const offlineFetch: Parameters<typeof setup>[1] = async () =>
+      new Response(JSON.stringify({}), { status: 404, headers: { 'Content-Type': 'application/json' } });
+    const { app, jukebox, config } = makeApp({ HOST_PIN: '1234' }, offlineFetch);
+
+    // Seed local cached tracks so Smart Shuffle has a rich fallback pool
+    const makeCached = (suffix: string) => {
+      const filePath = `${config.musicDir}/smart_${suffix}.mp3`;
+      fs.writeFileSync(filePath, Buffer.alloc(256, 7));
+      return jukebox.tracks.insertLocal(filePath, {
+        title: `Smart Track ${suffix}`,
+        artist: `Artist ${suffix}`,
+        genre: 'Pop',
+      });
+    };
+    const t1 = makeCached('01');
+    const t2 = makeCached('02');
+    const t3 = makeCached('03');
+    const t4 = makeCached('04');
+    const t5 = makeCached('05');
+
+    jukebox.queue.enqueue(t1.id, 'guest-1', 'Ana');
+    jukebox.queue.enqueue(t2.id, 'guest-2', 'Beto');
+    jukebox.setSmartShuffleEnabled(true);
+    await jukebox.smartShuffleIdle();
+
+    const smartBefore = jukebox.queue.state().queue.filter((e) => e.requesterId === SMART_SHUFFLE_REQUESTER_ID);
+    expect(smartBefore.length).toBeGreaterThanOrEqual(1);
+    const clearedSmartTrackIds = smartBefore.map((e) => e.trackId);
+
+    // Clear queue while Smart Shuffle is enabled
+    const cleared = await request(app).delete('/api/queue').set('x-host-pin', '1234').expect(200);
+    expect(cleared.body.removed).toBeGreaterThanOrEqual(2);
+
+    // Smart Shuffle MUST NOT replenish while the undo window is open
+    await jukebox.maybeReplenishSmartShuffle();
+    await jukebox.smartShuffleIdle();
+    expect(jukebox.queue.state().queue).toEqual([]);
+
+    // Batch-cleared Smart Shuffle tracks MUST NOT enter recentRemovedTrackIds
+    const rejectedSmart = jukebox.queue.recentRemovedTrackIds(SMART_SHUFFLE_REQUESTER_ID, 20);
+    for (const tid of clearedSmartTrackIds) {
+      expect(rejectedSmart).not.toContain(tid);
+    }
+
+    // Even if a Smart Shuffle item somehow enters the queue after clearing, restore removes it
+    const postClearSmart = [t3, t4, t5].find((t) => !clearedSmartTrackIds.includes(t.id)) ?? t5;
+    jukebox.queue.enqueue(postClearSmart.id, SMART_SHUFFLE_REQUESTER_ID, SMART_SHUFFLE_REQUESTER_NAME);
+    expect(jukebox.queue.state().queue.some((e) => e.trackId === postClearSmart.id)).toBe(true);
+
+    const restored = await request(app)
+      .post('/api/queue/restore')
+      .set('x-host-pin', '1234')
+      .send({ undoToken: cleared.body.undoToken })
+      .expect(200);
+    expect(restored.body.restored).toBe(cleared.body.removed);
+    expect(jukebox.queue.state().queue.some((e) => e.trackId === postClearSmart.id)).toBe(false);
+    expect(jukebox.queue.state().queue.some((e) => e.trackId === t2.id)).toBe(true);
+    jukebox.stop();
   });
 });

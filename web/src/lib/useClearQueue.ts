@@ -25,6 +25,7 @@ export async function executeClearQueue({
   const removedLabel = removed === 1 ? '1 música removida da fila' : `${removed} músicas removidas da fila`;
   showToast(removedLabel, {
     durationMs: 7000,
+    protected: true,
     actionLabel: 'Desfazer',
     onAction: async () => {
       try {
