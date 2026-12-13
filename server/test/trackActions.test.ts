@@ -301,4 +301,134 @@ describe('PATCH /api/tracks/:id/links (#141)', () => {
 
     jukebox.stop();
   });
+
+  it('re-resolves and re-downloads a failed track when choosing another version via Spotify (#174)', async () => {
+    const spId = '7ouMYWpwJ422jRcDASZB7P';
+    const fetchFn = makeSpotifyTrackFetch({
+      [spId]: {
+        id: spId,
+        name: 'Knights of Cydonia',
+        artist: 'Muse',
+        album: 'Black Holes and Revelations',
+        cover: 'https://i.scdn.co/image/ab67616d0000b273cydonia000000000000000000',
+        durationMs: 366000,
+      },
+    });
+    const { app, jukebox, media } = makeApp(
+      { HOST_PIN: '1234', SPOTIFY_CLIENT_ID: 'cid', SPOTIFY_CLIENT_SECRET: 'csec' },
+      fetchFn,
+    );
+
+    const failedTrack = jukebox.tracks.upsertFromResult(ytResult('brokenYt001', 'Broken Upload', 'Bad Channel'));
+    jukebox.tracks.update(failedTrack.id, { status: 'error', error: 'Video unavailable' });
+
+    const res = await request(app)
+      .patch(`/api/tracks/${failedTrack.id}/links`)
+      .set('x-host-pin', '1234')
+      .send({ spotifyUri: `spotify:track:${spId}`, updateSpotifyMetadata: true })
+      .expect(200);
+
+    expect(res.body.track).toMatchObject({
+      id: failedTrack.id,
+      spotifyUri: `spotify:track:${spId}`,
+      title: 'Knights of Cydonia',
+      artist: 'Muse',
+      error: null,
+    });
+    expect(['pending', 'downloading', 'ready']).toContain(res.body.track.status);
+
+    await jukebox.downloads.idle();
+
+    const after = jukebox.tracks.get(failedTrack.id)!;
+    expect(after.status).toBe('ready');
+    expect(after.error).toBeNull();
+    expect(after.youtubeId).toBeTruthy();
+    expect(after.youtubeId).not.toBe('brokenYt001');
+    expect(after.filePath).toBeTruthy();
+    expect(fs.existsSync(after.filePath!)).toBe(true);
+    expect(media.searches.length).toBeGreaterThan(0);
+    expect(media.downloads).toContain(after.youtubeId);
+    jukebox.stop();
+  });
+
+  it('prevents stale in-flight download from marking track ready when version is switched mid-download (#174)', async () => {
+    const { app, jukebox, media } = makeApp({ HOST_PIN: '1234' });
+    media.hold();
+
+    const track = jukebox.tracks.upsertFromResult(ytResult('oldRace0001', 'Race Song', 'Artist'));
+    const readyYoutubeIds: Array<string | null> = [];
+    jukebox.downloads.on('ready', (t) => readyYoutubeIds.push(t.youtubeId));
+
+    jukebox.downloads.ensure(track.id, 'high');
+    // Wait until oldRace0001 actually entered media.download()
+    await new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        if (media.downloads.includes('oldRace0001')) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 5);
+    });
+
+    // Switch version while oldRace0001 is still downloading
+    await request(app)
+      .patch(`/api/tracks/${track.id}/links`)
+      .set('x-host-pin', '1234')
+      .send({ youtubeId: 'newRace0002' })
+      .expect(200);
+
+    // Release the gate so oldRace0001 finishes; newRace0002 should be re-enqueued and win
+    media.release();
+    await jukebox.downloads.idle();
+
+    expect(media.downloads).toEqual(['oldRace0001', 'newRace0002']);
+    expect(readyYoutubeIds).toEqual(['newRace0002']);
+    const after = jukebox.tracks.get(track.id)!;
+    expect(after.status).toBe('ready');
+    expect(after.youtubeId).toBe('newRace0002');
+    expect(after.filePath).toBeTruthy();
+    expect(fs.existsSync(after.filePath!)).toBe(true);
+    jukebox.stop();
+  });
+
+  it('preserves shared audio file on disk when deleting one of two twin tracks (#174)', async () => {
+    const { app, jukebox } = makeApp({ HOST_PIN: '1234' });
+    const ytTrack = jukebox.tracks.upsertFromResult(ytResult('twinAudio01', 'Twin Song', 'Twin Artist'));
+    const spTrack = jukebox.tracks.upsertFromResult({
+      source: 'spotify',
+      sourceId: 'spTwinAudio00000000001',
+      title: 'Twin Song',
+      artist: 'Twin Artist',
+      spotifyUri: 'spotify:track:spTwinAudio00000000001',
+    });
+
+    jukebox.downloads.ensure(ytTrack.id, 'high');
+    await jukebox.downloads.idle();
+
+    const readyYt = jukebox.tracks.get(ytTrack.id)!;
+    const sharedAudioPath = readyYt.filePath!;
+    expect(fs.existsSync(sharedAudioPath)).toBe(true);
+
+    // Link spTrack to the same youtubeId so DownloadManager reuses the twin's audio filePath
+    jukebox.tracks.update(spTrack.id, { youtubeId: 'twinAudio01' });
+    expect(jukebox.downloads.ensure(spTrack.id, 'high')).toBe(true);
+    expect(jukebox.tracks.get(spTrack.id)!.filePath).toBe(sharedAudioPath);
+
+    // Delete spTrack -> shared audio must remain intact for ytTrack
+    await request(app)
+      .delete(`/api/tracks/${spTrack.id}`)
+      .set('x-host-pin', '1234')
+      .expect(200);
+    expect(jukebox.tracks.get(spTrack.id)).toBeNull();
+    expect(fs.existsSync(sharedAudioPath)).toBe(true);
+    expect(jukebox.tracks.isCached(jukebox.tracks.get(ytTrack.id)!)).toBe(true);
+
+    // Delete ytTrack -> now no track references sharedAudioPath, so it is removed from disk
+    await request(app)
+      .delete(`/api/tracks/${ytTrack.id}`)
+      .set('x-host-pin', '1234')
+      .expect(200);
+    expect(fs.existsSync(sharedAudioPath)).toBe(false);
+    jukebox.stop();
+  });
 });

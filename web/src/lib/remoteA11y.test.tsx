@@ -307,4 +307,94 @@ describe('/remote a11y, microcopy & human errors (#99)', () => {
     expect(reactButton).toContain('<svg');
     expect(reactButton).not.toContain('🔥');
   });
+
+  it('satisfies WCAG 2.5.3 Label in Name on the "Meus pedidos" name button and avoids dangling aria-controls (#173)', () => {
+    const state: JukeboxState = {
+      nowPlaying: null,
+      queue: [
+        {
+          id: 71,
+          trackId: 't-71',
+          requesterId: 'host-1',
+          requesterName: 'Gabs',
+          addedAt: 1000,
+          votes: 0,
+          voters: [],
+          pinnedByHost: false,
+          boostChance: 0,
+          track: {
+            id: 't-71',
+            source: 'youtube',
+            sourceId: 'yt-71',
+            title: 'Evidências',
+            artist: 'Chitãozinho & Xororó',
+            album: null,
+            durationSec: 279,
+            thumbnail: null,
+            status: 'ready',
+            progress: 1,
+            error: null,
+          },
+        },
+      ],
+    };
+
+    const hostNamedHtml = renderToStaticMarkup(
+      <Remote
+        initialView="queue"
+        initialState={state}
+        initialConfig={CONFIG}
+        initialHostVerified={true}
+        initialName="Gabs"
+        clientId="host-1"
+      />,
+    );
+    const hostNamedBtn =
+      hostNamedHtml.match(/<button\b[^>]*data-testid="my-orders-edit-name"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? '';
+    expect(hostNamedBtn).toContain('<span>Host · Gabs</span>');
+    expect(hostNamedBtn).toContain('aria-label="Host · Gabs — editar seu nome"');
+
+    const hostExpandedToggle =
+      hostNamedHtml.match(/<button\b[^>]*data-testid="my-orders-toggle"[^>]*>/)?.[0] ?? '';
+    expect(hostExpandedToggle).toContain('aria-expanded="true"');
+    expect(hostExpandedToggle).toContain('aria-controls="my-orders-list"');
+    expect(hostNamedHtml).toContain('<ul id="my-orders-list"');
+
+    const hostUnnamedHtml = renderToStaticMarkup(
+      <Remote
+        initialView="queue"
+        initialState={state}
+        initialConfig={CONFIG}
+        initialHostVerified={true}
+        initialName=""
+        clientId="host-1"
+      />,
+    );
+    const hostUnnamedBtn =
+      hostUnnamedHtml.match(/<button\b[^>]*data-testid="my-orders-edit-name"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? '';
+    expect(hostUnnamedBtn).toContain('<span>Host</span>');
+    expect(hostUnnamedBtn).toContain('aria-label="Host — editar seu nome"');
+
+    const guestCollapsedHtml = renderToStaticMarkup(
+      <Remote
+        initialView="queue"
+        initialState={state}
+        initialConfig={CONFIG}
+        initialHostVerified={false}
+        initialName="Ana"
+        initialMyOrdersCollapsed={true}
+        clientId="host-1"
+      />,
+    );
+    const guestBtn =
+      guestCollapsedHtml.match(/<button\b[^>]*data-testid="my-orders-edit-name"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? '';
+    expect(guestBtn).toContain('<span>Ana</span>');
+    expect(guestBtn).toContain('aria-label="Ana — editar seu nome"');
+
+    const collapsedToggle =
+      guestCollapsedHtml.match(/<button\b[^>]*data-testid="my-orders-toggle"[^>]*>/)?.[0] ?? '';
+    expect(collapsedToggle).toContain('aria-expanded="false"');
+    expect(collapsedToggle).not.toContain('aria-controls=');
+    expect(guestCollapsedHtml).not.toContain('id="my-orders-list"');
+  });
 });

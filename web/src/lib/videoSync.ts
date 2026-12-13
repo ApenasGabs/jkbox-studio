@@ -67,7 +67,9 @@ export interface KioskMediaTargets {
  *   and `videoAvailableInCache` is true (for both `local` and `spotify` outputs).
  */
 export function resolveKioskMediaTargets(input: KioskMediaTargetInput): KioskMediaTargets {
-  if (!input.hasConfig) {
+  const hasIndependentVisual = input.visualQueueId !== undefined || input.visualTrackId !== undefined;
+  // Without Local Radio (#163) this must behave exactly as before: no current item → nothing loads (#175).
+  if (!input.hasConfig || (!hasIndependentVisual && (input.queueId === null || !input.trackId))) {
     return {
       audioQueueId: null,
       audioTrackId: null,
@@ -79,10 +81,9 @@ export function resolveKioskMediaTargets(input: KioskMediaTargetInput): KioskMed
 
   const videoQueueIdCandidate = input.visualQueueId !== undefined ? input.visualQueueId : input.queueId;
   const videoTrackIdCandidate = input.visualTrackId !== undefined ? input.visualTrackId : input.trackId;
-  const hasIndependentVisual = input.visualQueueId !== undefined || input.visualTrackId !== undefined;
   const driveVideo =
     videoQueueIdCandidate !== null &&
-    videoTrackIdCandidate !== null &&
+    !!videoTrackIdCandidate &&
     input.videoAvailableInCache &&
     input.effectiveStageMode === 'video' &&
     (hasIndependentVisual || input.isSpotifyOutput || input.trackReady);
@@ -97,7 +98,7 @@ export function resolveKioskMediaTargets(input: KioskMediaTargetInput): KioskMed
     };
   }
 
-  const driveAudio = input.queueId !== null && input.trackId !== null && input.trackReady;
+  const driveAudio = input.queueId !== null && !!input.trackId && input.trackReady;
 
   return {
     audioQueueId: driveAudio ? input.queueId : null,

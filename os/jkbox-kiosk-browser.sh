@@ -153,6 +153,15 @@ close_login_window() {
     fi
     rm -f "$LOGIN_PID_FILE"
   fi
+  # The login Chromium usually hands its URL to the running kiosk browser and exits, so the PID above
+  # is already gone and the YouTube tab would stay on top of the jukebox. Close login tabs via CDP (#171).
+  local self_dir node_bin close_helper
+  self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  node_bin="${JKBOX_NODE_BIN:-$(command -v node || true)}"
+  close_helper="${self_dir}/lib/kiosk-close-login-tabs.mjs"
+  if [ -n "$node_bin" ] && [ -f "$close_helper" ]; then
+    "$node_bin" "$close_helper" --cdp-port "$CDP_PORT" || true
+  fi
 }
 
 if [ "$MODE" = "youtube-close" ]; then

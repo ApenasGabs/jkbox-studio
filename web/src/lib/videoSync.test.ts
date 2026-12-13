@@ -279,4 +279,67 @@ describe('videoSync helpers', () => {
     expect(api.videoUrl('tr-42', 'ytNew222222')).toBe('/api/tracks/tr-42/video?v=ytNew222222');
     expect(api.videoUrl('tr-42')).toBe('/api/tracks/tr-42/video');
   });
+
+  it('mantém comportamento idêntico ao pré-#163 quando Rádio local está desligado e rejeita trackId vazio (#175)', () => {
+    // trackId vazio sem visual independente não carrega nada
+    expect(
+      resolveKioskMediaTargets({
+        isSpotifyOutput: false,
+        hasConfig: true,
+        queueId: 42,
+        trackId: '',
+        trackReady: true,
+        videoAvailableInCache: true,
+        effectiveStageMode: 'video',
+      }),
+    ).toEqual({
+      audioQueueId: null,
+      audioTrackId: null,
+      videoQueueId: null,
+      videoTrackId: null,
+      videoMuted: true,
+    });
+
+    // Modo desligado (visualQueueId/visualTrackId undefined) + áudio não pronto -> vídeo NÃO carrega
+    expect(
+      resolveKioskMediaTargets({
+        isSpotifyOutput: false,
+        hasConfig: true,
+        queueId: 42,
+        trackId: 'tr-42',
+        trackReady: false,
+        visualQueueId: undefined,
+        visualTrackId: undefined,
+        videoAvailableInCache: true,
+        effectiveStageMode: 'video',
+      }),
+    ).toEqual({
+      audioQueueId: null,
+      audioTrackId: null,
+      videoQueueId: null,
+      videoTrackId: null,
+      videoMuted: true,
+    });
+
+    // Rádio local ativo com visual atrasado independente -> mantém vídeo da faixa anterior mesmo se a atual ainda não estiver pronta
+    expect(
+      resolveKioskMediaTargets({
+        isSpotifyOutput: false,
+        hasConfig: true,
+        queueId: 43,
+        trackId: 'tr-43',
+        trackReady: false,
+        visualQueueId: 42,
+        visualTrackId: 'tr-42',
+        videoAvailableInCache: true,
+        effectiveStageMode: 'video',
+      }),
+    ).toEqual({
+      audioQueueId: null,
+      audioTrackId: null,
+      videoQueueId: 42,
+      videoTrackId: 'tr-42',
+      videoMuted: true,
+    });
+  });
 });

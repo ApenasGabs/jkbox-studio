@@ -443,8 +443,10 @@ export function Kiosk() {
     queueId: current?.id ?? null,
     trackId: current?.trackId ?? null,
     trackReady: current?.track.status === 'ready',
-    visualQueueId: visualCurrent?.id ?? null,
-    visualTrackId: visualCurrent?.trackId ?? null,
+    // Only Local Radio (#163) drives the video from the delayed timeline; otherwise keep the
+    // pre-#163 behaviour byte-for-byte (video follows the playing item and waits for its audio) (#175).
+    visualQueueId: localRadioActive ? (visualCurrent?.id ?? null) : undefined,
+    visualTrackId: localRadioActive ? (visualCurrent?.trackId ?? null) : undefined,
     videoAvailableInCache,
     effectiveStageMode,
   });
@@ -1088,19 +1090,22 @@ export function Kiosk() {
   };
 
   const persistLyricsOffset = async (nextOffset: number) => {
-    if (!current || !lyrics) return;
+    if (!lyrics) return;
+    // Save the offset on the track whose lyrics are ON SCREEN. With Local Radio (#163) that is the
+    // delayed track, which can differ from the one the (muted) audio clock is playing (#175).
+    const targetTrackId = lyrics.trackId;
     const clamped = Math.max(-MAX_OFFSET_MS, Math.min(MAX_OFFSET_MS, Math.round(nextOffset)));
     const previous = lyrics.offsetMs;
     pendingOffsetRef.current = clamped;
-    setLyrics((prev) => (prev && prev.trackId === current.trackId ? { ...prev, offsetMs: clamped } : prev));
+    setLyrics((prev) => (prev && prev.trackId === targetTrackId ? { ...prev, offsetMs: clamped } : prev));
     setOffsetBusy(true);
     try {
-      const updated = await api.updateLyricsOffset(current.trackId, clamped);
+      const updated = await api.updateLyricsOffset(targetTrackId, clamped);
       if (pendingOffsetRef.current === clamped) pendingOffsetRef.current = null;
       setLyrics((prev) => (prev && prev.trackId === updated.trackId ? updated : prev));
     } catch (err) {
       pendingOffsetRef.current = null;
-      setLyrics((prev) => (prev && prev.trackId === current.trackId ? { ...prev, offsetMs: previous } : prev));
+      setLyrics((prev) => (prev && prev.trackId === targetTrackId ? { ...prev, offsetMs: previous } : prev));
       toast.show((err as Error).message, true);
     } finally {
       setOffsetBusy(false);
@@ -2128,11 +2133,12 @@ export function Kiosk() {
               }
               aria-hidden={effectiveStageMode !== 'video'}
             >
-              {effectiveStageMode === 'video' &&
+              {localRadioActive &&
+                effectiveStageMode === 'video' &&
                 videoAvailableInCache &&
                 (visualHoldingStart ||
                   videoReadyKey !== buildKioskVideoKey(visualCurrent.id, visualCurrent.trackId, visualCurrent.track.youtubeId)) && (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/80">
+                  <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/80">
                     <Cover
                       src={visualCurrent.track.thumbnail}
                       alt={visualCurrent.track.title}
@@ -2145,8 +2151,14 @@ export function Kiosk() {
                 muted
                 playsInline
                 preload="auto"
-                poster={visualCurrent.track.thumbnail ?? undefined}
-                className={videoAvailableInCache ? 'relative z-10 h-full w-full object-contain' : 'hidden'}
+                poster={localRadioActive ? (visualCurrent.track.thumbnail ?? undefined) : undefined}
+                className={
+                  videoAvailableInCache
+                    ? localRadioActive
+                      ? 'relative z-10 h-full w-full object-contain'
+                      : 'h-full w-full object-contain'
+                    : 'hidden'
+                }
                 onLoadedMetadata={(e) => handleVideoLoadedMetadata(e.currentTarget)}
                 onLoadedData={() => {
                   setVideoReadyKey(buildKioskVideoKey(visualCurrent.id, visualCurrent.trackId, visualCurrent.track.youtubeId));

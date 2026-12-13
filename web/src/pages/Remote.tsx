@@ -8,14 +8,12 @@ import { GenreBadges } from '../components/GenreBadges';
 import { GuestMenu, persistGuestName } from '../components/GuestMenu';
 import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
 import {
-  clampLocalRadioDelaySec,
   formatLocalRadioDelaySec,
-  LOCAL_RADIO_DEFAULT_DELAY_SEC,
   LOCAL_RADIO_DELAY_STEP_SEC,
   LOCAL_RADIO_MAX_DELAY_SEC,
   LOCAL_RADIO_MIN_DELAY_SEC,
-  stepLocalRadioDelaySec,
 } from '../lib/localRadioDelay';
+import { useLocalRadioDelayControl } from '../lib/useLocalRadioDelayControl';
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -127,8 +125,8 @@ import {
   resolvePredictedUpNext,
   resolveQueueTabLabel,
   sliceGuestOrdersPreview,
+  toggleMyOrdersCollapsedState,
   triggerGuestVibrate,
-  writeMyOrdersCollapsed,
 } from '../lib/remoteGuestOrders';
 import {
   type AppConfig,
@@ -199,6 +197,8 @@ export interface RemoteProps {
   initialHistory?: QueueEntry[];
   initialMyOrdersCollapsed?: boolean;
   initialGuestMenuOpen?: boolean;
+  initialShowAllGuestOrders?: boolean;
+  initialName?: string;
   clientId?: string;
 }
 
@@ -226,6 +226,8 @@ export const Remote = ({
   initialHistory = [],
   initialMyOrdersCollapsed,
   initialGuestMenuOpen = false,
+  initialShowAllGuestOrders = false,
+  initialName,
   clientId: clientIdOverride,
 }: RemoteProps = {}) => {
   const {
@@ -262,7 +264,7 @@ export const Remote = ({
     Object.keys(liveDownloads).length > 0 ? liveDownloads : (initialDownloads ?? liveDownloads);
   const [config, setConfig] = useState<AppConfig | null>(initialConfig);
   const [view, setView] = useState<'search' | 'queue' | 'lyrics' | 'history'>(initialView);
-  const [name, setNameState] = useState(readInitialGuestName);
+  const [name, setNameState] = useState(() => initialName ?? readInitialGuestName());
   const [query, setQuery] = useState('');
   const [source, setSource] = useState<SearchSource>('all');
   const [karaoke, setKaraoke] = useState(false);
@@ -314,7 +316,7 @@ export const Remote = ({
   const [myOrdersCollapsed, setMyOrdersCollapsed] = useState<boolean>(
     () => initialMyOrdersCollapsed ?? readMyOrdersCollapsed(),
   );
-  const [showAllGuestOrders, setShowAllGuestOrders] = useState(false);
+  const [showAllGuestOrders, setShowAllGuestOrders] = useState(initialShowAllGuestOrders);
   const [pendingGuestNameOrder, setPendingGuestNameOrder] = useState<{ result: SearchResult; force: boolean } | null>(
     null,
   );
@@ -428,11 +430,7 @@ export const Remote = ({
     [guestOrders, showAllGuestOrders],
   );
   const toggleMyOrdersCollapsed = useCallback(() => {
-    setMyOrdersCollapsed((prev) => {
-      const next = !prev;
-      writeMyOrdersCollapsed(next);
-      return next;
-    });
+    setMyOrdersCollapsed((prev) => toggleMyOrdersCollapsedState(prev));
   }, []);
   const activeGuestOrder = useMemo(
     () => guestOrders.find((order) => order.orderState === 'queued' || order.orderState === 'downloading') ?? null,
@@ -475,6 +473,15 @@ export const Remote = ({
     },
     [setKioskSettings],
   );
+  const saveLocalRadioDelay = useCallback(
+    (nextSec: number) => updateKioskSettings({ localRadioDelaySec: nextSec }),
+    [updateKioskSettings],
+  );
+  // Optimistic ± so quick taps accumulate before the WebSocket echo arrives (#175).
+  const localRadioDelay = useLocalRadioDelayControl(effectiveKioskSettings?.localRadioDelaySec, saveLocalRadioDelay, {
+    onSaved: (sec) => toast.show(`Atraso da TV: ${formatLocalRadioDelaySec(sec)}`),
+    onError: (err) => toast.show(err.message, true),
+  });
   const updateGuestLimits = useCallback(
     async (patch: GuestLimitsPatch) => {
       const res = await api.updateGuestLimits(patch);
@@ -1312,9 +1319,7 @@ export const Remote = ({
               <p className="text-[11px] text-sky-200/80">
                 Atraso da TV:{' '}
                 <span data-testid="remote-local-radio-delay-value" className="font-semibold tabular-nums">
-                  {formatLocalRadioDelaySec(
-                    clampLocalRadioDelaySec(effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC),
-                  )}
+                  {formatLocalRadioDelaySec(localRadioDelay.displayed)}
                 </span>
               </p>
             </div>
@@ -1322,20 +1327,8 @@ export const Remote = ({
               <button
                 type="button"
                 data-testid="remote-local-radio-delay-dec"
-                disabled={
-                  clampLocalRadioDelaySec(effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC) <=
-                  LOCAL_RADIO_MIN_DELAY_SEC
-                }
-                onClick={() => {
-                  const currentDelay = clampLocalRadioDelaySec(
-                    effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC,
-                  );
-                  const next = stepLocalRadioDelaySec(currentDelay, -LOCAL_RADIO_DELAY_STEP_SEC);
-                  void updateKioskSettings({ localRadioDelaySec: next }).then(
-                    () => toast.show(`Atraso da TV: ${formatLocalRadioDelaySec(next)}`),
-                    (err) => toast.show((err as Error).message, true),
-                  );
-                }}
+                disabled={localRadioDelay.displayed <= LOCAL_RADIO_MIN_DELAY_SEC}
+                onClick={() => localRadioDelay.step(-LOCAL_RADIO_DELAY_STEP_SEC)}
                 aria-label="Diminuir atraso da TV em 0,5 segundo"
                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-sky-300/35 bg-sky-500/20 px-3 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-40"
               >
@@ -1344,20 +1337,8 @@ export const Remote = ({
               <button
                 type="button"
                 data-testid="remote-local-radio-delay-inc"
-                disabled={
-                  clampLocalRadioDelaySec(effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC) >=
-                  LOCAL_RADIO_MAX_DELAY_SEC
-                }
-                onClick={() => {
-                  const currentDelay = clampLocalRadioDelaySec(
-                    effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC,
-                  );
-                  const next = stepLocalRadioDelaySec(currentDelay, LOCAL_RADIO_DELAY_STEP_SEC);
-                  void updateKioskSettings({ localRadioDelaySec: next }).then(
-                    () => toast.show(`Atraso da TV: ${formatLocalRadioDelaySec(next)}`),
-                    (err) => toast.show((err as Error).message, true),
-                  );
-                }}
+                disabled={localRadioDelay.displayed >= LOCAL_RADIO_MAX_DELAY_SEC}
+                onClick={() => localRadioDelay.step(LOCAL_RADIO_DELAY_STEP_SEC)}
                 aria-label="Aumentar atraso da TV em 0,5 segundo"
                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-sky-300/35 bg-sky-500/20 px-3 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-40"
               >
@@ -1462,7 +1443,9 @@ export const Remote = ({
                   {!isSpotifyFollow && (
                     <button
                       type="button"
-                      onClick={() => setMatchingTrack(matchTargetFromTrack(current.track))}
+                      onClick={() =>
+                        setMatchingTrack(matchTargetFromTrack(current.track, downloads[current.trackId]?.status))
+                      }
                       aria-label={`Corrigir / Casar ${currentDisplay.title}`}
                       title="Corrigir clipe YouTube ou casar Spotify"
                       className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
@@ -2001,7 +1984,7 @@ export const Remote = ({
                   type="button"
                   data-testid="my-orders-toggle"
                   aria-expanded={!myOrdersCollapsed}
-                  aria-controls="my-orders-list"
+                  aria-controls={!myOrdersCollapsed ? 'my-orders-list' : undefined}
                   onClick={toggleMyOrdersCollapsed}
                   className="inline-flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 text-left transition hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
@@ -2046,17 +2029,25 @@ export const Remote = ({
                     </button>
                   </div>
                 ) : (
-                  (canEditMetadata || name.trim()) && (
-                    <button
-                      type="button"
-                      aria-label="Editar seu nome"
-                      onClick={() => setNameEditorOpen(true)}
-                      className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-purple-200/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    >
-                      <span>{canEditMetadata ? (name.trim() ? `Host · ${name.trim()}` : 'Host') : name.trim()}</span>
-                      <EditIcon className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  )
+                  (canEditMetadata || name.trim()) && (() => {
+                    const visibleNameLabel = canEditMetadata
+                      ? name.trim()
+                        ? `Host · ${name.trim()}`
+                        : 'Host'
+                      : name.trim();
+                    return (
+                      <button
+                        type="button"
+                        data-testid="my-orders-edit-name"
+                        aria-label={`${visibleNameLabel} — editar seu nome`}
+                        onClick={() => setNameEditorOpen(true)}
+                        className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-purple-200/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      >
+                        <span>{visibleNameLabel}</span>
+                        <EditIcon className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    );
+                  })()
                 )}
               </div>
               {!myOrdersCollapsed && (
@@ -2096,7 +2087,14 @@ export const Remote = ({
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => setMatchingTrack(matchTargetFromTrack(order.entry.track))}
+                                  onClick={() =>
+                                    setMatchingTrack(
+                                      matchTargetFromTrack(
+                                        order.entry.track,
+                                        order.hasDownloadError ? 'error' : downloads[order.entry.trackId]?.status,
+                                      ),
+                                    )
+                                  }
                                   aria-label={`Escolher outra versão para ${display.title}`}
                                   className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-accent/40 bg-accent/20 px-3 text-xs font-semibold text-white transition hover:bg-accent/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                 >
@@ -2168,7 +2166,11 @@ export const Remote = ({
             onPlayNext={canEditMetadata ? queueReorder.playNextEntry : undefined}
             onReorder={canEditMetadata ? queueReorder.reorderEntries : undefined}
             onMoveItem={canEditMetadata ? queueReorder.moveEntry : undefined}
-            onMatchTrack={canEditMetadata ? (entry) => setMatchingTrack(matchTargetFromTrack(entry.track)) : undefined}
+            onMatchTrack={
+              canEditMetadata
+                ? (entry) => setMatchingTrack(matchTargetFromTrack(entry.track, downloads[entry.trackId]?.status))
+                : undefined
+            }
             onDeleteTrack={
               canEditMetadata
                 ? (entry) => setDeleteTarget({ trackIds: [entry.track.id], label: entry.track.title })
@@ -2416,7 +2418,7 @@ export const Remote = ({
                                 aria-label={`Corrigir / Casar ${display.title}`}
                                 onClick={() => {
                                   setOpenCardMenuKey(null);
-                                  setMatchingTrack(matchTargetFromTrack(entry.track));
+                                  setMatchingTrack(matchTargetFromTrack(entry.track, downloads[entry.track.id]?.status));
                                 }}
                                 className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-zinc-100 hover:bg-white/10"
                               >
@@ -2532,7 +2534,9 @@ export const Remote = ({
           initialTab={hostPanelTab}
           downloadQueueVersion={downloadQueue.version + downloadQueueBump}
           liveDownloads={liveDownloads}
-          onChooseAlternativeDownload={(entry) => setMatchingTrack(matchTargetFromDownloadEntry(entry))}
+          onChooseAlternativeDownload={(entry) =>
+            setMatchingTrack(matchTargetFromDownloadEntry(entry, downloads[entry.trackId]?.status))
+          }
           onDeleteFailedDownload={(entry) => setDeleteTarget({ trackIds: [entry.trackId], label: entry.title })}
           onImportPlaylist={importPlaylistByUrl}
           onRefreshPlaylists={() => loadHostPlaylists()}

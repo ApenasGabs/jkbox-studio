@@ -227,7 +227,7 @@ export interface CatalogArtistDetail extends CatalogArtist {
 }
 
 /** `skipped_unavailable`: reached its turn but the active output (Spotify Connect) had no match (#94). */
-export type QueueStatus = 'queued' | 'playing' | 'played' | 'removed' | 'skipped_unavailable';
+export type QueueStatus = 'queued' | 'playing' | 'played' | 'removed' | 'cleared' | 'skipped_unavailable';
 
 export const REACTION_EMOJIS = ['🔥', '👏', '❤️', '🎤', '🎉'] as const;
 export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];

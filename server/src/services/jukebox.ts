@@ -441,6 +441,11 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
       this.refreshAutoStandbyTimer();
     });
+    queue.on('cleared', () => {
+      // Cancel any in-flight Smart Shuffle pass so it never refills the queue during the undo window.
+      this.smartShuffleGen += 1;
+      this.smartShuffleNeedsRecheck = false;
+    });
     queue.on('change', () => {
       this.scheduleUrgentPromotion();
       this.refreshAutoStandbyTimer();
@@ -1727,7 +1732,9 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   }
 
   maybeReplenishSmartShuffle(): Promise<Track[]> {
-    if (!this._smartShuffleEnabled || this.isSpotifyFollowMode()) return Promise.resolve([]);
+    if (!this._smartShuffleEnabled || this.isSpotifyFollowMode() || this.queue.hasActiveClearUndo()) {
+      return Promise.resolve([]);
+    }
     if (this.smartShuffleInFlight) {
       this.smartShuffleNeedsRecheck = true;
       return this.smartShuffleInFlight;
@@ -1737,12 +1744,13 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       const addedAll: Track[] = [];
       do {
         this.smartShuffleNeedsRecheck = false;
-        if (this.isSpotifyFollowMode()) break;
+        if (this.isSpotifyFollowMode() || this.queue.hasActiveClearUndo()) break;
         const batch = await this.replenishSmartShuffleOnce();
         addedAll.push(...batch);
       } while (
         this._smartShuffleEnabled &&
         !this.isSpotifyFollowMode() &&
+        !this.queue.hasActiveClearUndo() &&
         this.smartShuffleNeedsRecheck &&
         Date.now() >= this.smartShuffleCooldownUntil
       );
@@ -1759,7 +1767,11 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   }
 
   private async replenishSmartShuffleOnce(): Promise<Track[]> {
-    if (!this._smartShuffleEnabled || Date.now() < this.smartShuffleCooldownUntil) {
+    if (
+      !this._smartShuffleEnabled ||
+      Date.now() < this.smartShuffleCooldownUntil ||
+      this.queue.hasActiveClearUndo()
+    ) {
       return [];
     }
 
@@ -2408,6 +2420,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     if (youtubeChanged) {
       const oldVideoPath = track.videoPath;
       this.downloads.invalidateVideo(track.id);
+      this.downloads.invalidateAudio(track.id);
       this.tracks.update(track.id, { youtubeId: nextYoutubeId ?? null, videoPath: null });
       if (oldVideoPath && !this.tracks.isVideoPathShared(oldVideoPath, track.id)) {
         fs.rmSync(oldVideoPath, { force: true });
@@ -2456,7 +2469,28 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
     }
 
-    if (nextYoutubeId && (youtubeChanged || track.status === 'error')) {
+    const latest = this.tracks.get(track.id);
+    if (!latest) throw new QueueError('Faixa não encontrada', 404);
+
+    const spotifyRetryingFailed = Boolean(
+      hasSpotify && nextSpotifyUri && !hasYoutube && (track.status === 'error' || latest.status === 'error'),
+    );
+    if (spotifyRetryingFailed) {
+      const oldVideoPath = latest.videoPath;
+      this.downloads.invalidateVideo(track.id);
+      this.downloads.invalidateAudio(track.id);
+      if (latest.youtubeId !== null || latest.videoPath !== null) {
+        this.tracks.update(track.id, { youtubeId: null, videoPath: null });
+      }
+      if (oldVideoPath && !this.tracks.isVideoPathShared(oldVideoPath, track.id)) {
+        fs.rmSync(oldVideoPath, { force: true });
+      }
+    }
+
+    const shouldRedownload =
+      Boolean(nextYoutubeId && (youtubeChanged || track.status === 'error' || latest.status === 'error')) ||
+      spotifyRetryingFailed;
+    if (shouldRedownload) {
       const queueState = this.queue.state();
       const inPlaybackQueue =
         queueState.nowPlaying?.item.trackId === track.id ||
