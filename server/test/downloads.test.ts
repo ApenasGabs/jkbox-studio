@@ -444,4 +444,94 @@ describe('DownloadManager audio-first & prioritized backfill', () => {
     expect(tracks.get(tLibrary.id)!.videoPath).toBeTruthy();
     expect(tracks.get(tLocal.id)!.videoPath).toBeNull();
   });
+
+  it('discards stale download result and re-enqueues when youtubeId changes mid-download (#174)', async () => {
+    const { tracks, media, manager } = createHarness(1);
+    const oldGate = deferred();
+    const newGate = deferred();
+    media.audioGates.set('oldRace0001', oldGate);
+    media.audioGates.set('newRace0002', newGate);
+
+    const track = tracks.upsertFromResult(ytResult('oldRace0001', 'Version Switch'));
+    const readyEvents: Array<string | null> = [];
+    const failedEvents: string[] = [];
+    manager.on('ready', (t) => readyEvents.push(t.youtubeId));
+    manager.on('failed', (t) => failedEvents.push(t.id));
+
+    manager.ensure(track.id, 'high');
+    await new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        if (media.audioCalls.includes('oldRace0001')) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 5);
+    });
+
+    // Switch youtubeId while oldRace0001 is still in-flight
+    manager.invalidateAudio(track.id);
+    tracks.update(track.id, { youtubeId: 'newRace0002' });
+    manager.ensure(track.id, 'urgent');
+
+    // Finish the stale download — must NOT mark ready, must re-enqueue newRace0002
+    oldGate.resolve();
+    await new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        if (media.audioCalls.includes('newRace0002')) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 5);
+    });
+
+    expect(readyEvents).toEqual([]);
+    expect(failedEvents).toEqual([]);
+    expect(tracks.get(track.id)!.status).not.toBe('ready');
+
+    // Now finish the new download
+    newGate.resolve();
+    await manager.idle();
+
+    expect(media.audioCalls).toEqual(['oldRace0001', 'newRace0002']);
+    expect(readyEvents).toEqual(['newRace0002']);
+    expect(failedEvents).toEqual([]);
+    expect(tracks.get(track.id)!.status).toBe('ready');
+    expect(tracks.get(track.id)!.youtubeId).toBe('newRace0002');
+  });
+
+  it('re-enqueues new version instead of failing when superseded in-flight download throws (#174)', async () => {
+    const { tracks, media, manager } = createHarness(1);
+    const oldGate = deferred();
+    media.audioGates.set('oldFail0001', oldGate);
+
+    const track = tracks.upsertFromResult(ytResult('oldFail0001', 'Version Switch On Fail'));
+    const readyEvents: Array<string | null> = [];
+    const failedEvents: string[] = [];
+    manager.on('ready', (t) => readyEvents.push(t.youtubeId));
+    manager.on('failed', (t) => failedEvents.push(t.id));
+
+    manager.ensure(track.id, 'high');
+    await new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        if (media.audioCalls.includes('oldFail0001')) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 5);
+    });
+
+    // Switch youtubeId before oldFail0001 rejects
+    manager.invalidateAudio(track.id);
+    tracks.update(track.id, { youtubeId: 'newGood0002' });
+    manager.ensure(track.id, 'urgent');
+
+    oldGate.reject(new Error('old video unavailable'));
+    await manager.idle();
+
+    expect(media.audioCalls).toEqual(['oldFail0001', 'newGood0002']);
+    expect(failedEvents).toEqual([]);
+    expect(readyEvents).toEqual(['newGood0002']);
+    expect(tracks.get(track.id)!.status).toBe('ready');
+    expect(tracks.get(track.id)!.error).toBeNull();
+  });
 });

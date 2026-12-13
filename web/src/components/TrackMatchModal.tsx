@@ -392,11 +392,11 @@ export function TrackMatchModal({
           >
             {saving
               ? 'Salvando…'
-              : tab === 'youtube'
-                ? isFailedReplacement
-                  ? 'Baixar esta versão'
-                  : 'Salvar clipe YouTube'
-                : 'Casar com Spotify'}
+              : isFailedReplacement
+                ? 'Baixar esta versão'
+                : tab === 'youtube'
+                  ? 'Salvar clipe YouTube'
+                  : 'Casar com Spotify'}
           </button>
         </div>
       </div>

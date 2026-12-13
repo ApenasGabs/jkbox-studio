@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { DownloadQueuePanel } from '../components/DownloadQueuePanel';
 import { QueueList } from '../components/QueueList';
 import { TrackMatchModal } from '../components/TrackMatchModal';
 import { Remote } from '../pages/Remote';
@@ -243,5 +244,140 @@ describe('TrackMatchModal & Remote Host actions (#141)', () => {
     expect(html).toContain('Escolher outra versão');
     expect(html).toContain('Baixar esta versão');
     expect(html).toContain('Ou cole a URL / ID do YouTube');
+
+    const spFailedHtml = renderToStaticMarkup(
+      <TrackMatchModal track={target} initialTab="spotify" spotifyConfigured onClose={vi.fn()} onSaved={vi.fn()} />,
+    );
+    expect(spFailedHtml).toContain('Escolher outra versão');
+    expect(spFailedHtml).toContain('Baixar esta versão');
+  });
+
+  it('uses live error status override for Meus pedidos and opens modal as Escolher outra versão (#174)', () => {
+    const staleDownloadingTrack: Track = {
+      ...SAMPLE_TRACK,
+      id: 'yt:liveErr0001',
+      title: 'Pedido Com Erro Ao Vivo',
+      status: 'downloading',
+      progress: 0.4,
+      error: null,
+    };
+    const targetWithLiveError = matchTargetFromTrack(staleDownloadingTrack, 'error');
+    expect(targetWithLiveError.status).toBe('error');
+
+    const modalHtml = renderToStaticMarkup(
+      <TrackMatchModal
+        track={targetWithLiveError}
+        initialTab="youtube"
+        spotifyConfigured
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(modalHtml).toContain('Escolher outra versão');
+    expect(modalHtml).not.toContain('Corrigir clipe / Casar Spotify');
+
+    const entry: QueueEntry = {
+      id: 42,
+      trackId: staleDownloadingTrack.id,
+      requesterId: 'host-1',
+      requesterName: 'Host',
+      addedAt: 1000,
+      votes: 0,
+      voters: [],
+      pinnedByHost: false,
+      boostChance: 0,
+      track: staleDownloadingTrack,
+    };
+    const remoteHtml = renderToStaticMarkup(
+      <Remote
+        initialConfig={HOST_CONFIG}
+        initialState={{ nowPlaying: null, queue: [entry] }}
+        initialDownloads={{ [staleDownloadingTrack.id]: { status: 'error', progress: 0, error: 'Falha YouTube' } }}
+        initialView="queue"
+        clientId="host-1"
+      />,
+    );
+    expect(remoteHtml).toContain('aria-label="Escolher outra versão para Pedido Com Erro Ao Vivo"');
+    expect(remoteHtml).toContain('aria-label="Remover Pedido Com Erro Ao Vivo do acervo"');
+  });
+
+  it('renders failed-track actions in DownloadQueuePanel (Acervo) only for failed entries (#174)', () => {
+    const failedEntry: DownloadQueueEntry = {
+      trackId: 't-fail',
+      title: 'Faixa Quebrada',
+      artist: 'Banda Erro',
+      thumbnail: null,
+      status: 'error',
+      progress: 0,
+      error: 'Video unavailable',
+      priority: 'normal',
+      queuePosition: null,
+      youtubeId: 'brokenYt001',
+      spotifyUri: null,
+      playlistIds: [],
+      playlistNames: [],
+    };
+    const runningEntry: DownloadQueueEntry = {
+      trackId: 't-run',
+      title: 'Faixa Baixando',
+      artist: 'Banda Ok',
+      thumbnail: null,
+      status: 'downloading',
+      progress: 0.5,
+      error: null,
+      priority: 'urgent',
+      queuePosition: 0,
+      youtubeId: 'runYtId0001',
+      spotifyUri: null,
+      playlistIds: [],
+      playlistNames: [],
+    };
+    const waitingEntry: DownloadQueueEntry = {
+      trackId: 't-wait',
+      title: 'Faixa Na Espera',
+      artist: 'Banda Espera',
+      thumbnail: null,
+      status: 'pending',
+      progress: 0,
+      error: null,
+      priority: 'normal',
+      queuePosition: 1,
+      youtubeId: 'waitYtId001',
+      spotifyUri: null,
+      playlistIds: [],
+      playlistNames: [],
+    };
+
+    const html = renderToStaticMarkup(
+      <DownloadQueuePanel
+        version={1}
+        initialEntries={[runningEntry, waitingEntry, failedEntry]}
+        onToast={vi.fn()}
+        onChooseAlternative={vi.fn()}
+        onDeleteTrack={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('aria-label="Tentar baixar de novo: Faixa Quebrada"');
+    expect(html).toContain('aria-label="Escolher outra versão para Faixa Quebrada"');
+    expect(html).toContain('aria-label="Remover Faixa Quebrada do acervo"');
+    expect(html).toContain('aria-label="Baixar agora: Faixa Na Espera"');
+    expect(html).not.toContain('aria-label="Escolher outra versão para Faixa Baixando"');
+    expect(html).not.toContain('aria-label="Escolher outra versão para Faixa Na Espera"');
+    expect(html).not.toContain('aria-label="Remover Faixa Na Espera do acervo"');
+
+    // Live WebSocket error on a previously running entry also surfaces the failed controls
+    const liveErrHtml = renderToStaticMarkup(
+      <DownloadQueuePanel
+        version={2}
+        initialEntries={[runningEntry]}
+        liveDownloads={{ 't-run': { status: 'error', progress: 0, error: 'Falhou ao vivo' } }}
+        onToast={vi.fn()}
+        onChooseAlternative={vi.fn()}
+        onDeleteTrack={vi.fn()}
+      />,
+    );
+    expect(liveErrHtml).toContain('aria-label="Escolher outra versão para Faixa Baixando"');
+    expect(liveErrHtml).toContain('aria-label="Remover Faixa Baixando do acervo"');
   });
 });

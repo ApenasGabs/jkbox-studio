@@ -22,7 +22,7 @@ const SPOTIFY_ID_RE = /^[A-Za-z0-9]{22}$/;
 const SPOTIFY_URI_RE = /^spotify:track:([A-Za-z0-9]{22})$/;
 
 /** Converts a local Track into a target for `TrackMatchModal`. */
-export function matchTargetFromTrack(track: Track): TrackMatchTarget {
+export function matchTargetFromTrack(track: Track, statusOverride?: TrackStatus): TrackMatchTarget {
   return {
     id: track.id,
     title: track.title,
@@ -36,12 +36,15 @@ export function matchTargetFromTrack(track: Track): TrackMatchTarget {
       (track.source === 'spotify' && SPOTIFY_ID_RE.test(track.sourceId) ? `spotify:track:${track.sourceId}` : null),
     source: track.source,
     sourceId: track.sourceId,
-    status: track.status,
+    status: statusOverride ?? track.status,
   };
 }
 
 /** Converts a DownloadQueueEntry (e.g. a failed download in Host -> Acervo) into a target for `TrackMatchModal`. */
-export function matchTargetFromDownloadEntry(entry: DownloadQueueEntry): TrackMatchTarget {
+export function matchTargetFromDownloadEntry(
+  entry: DownloadQueueEntry,
+  statusOverride?: TrackStatus,
+): TrackMatchTarget {
   return {
     id: entry.trackId,
     title: entry.title,
@@ -49,7 +52,7 @@ export function matchTargetFromDownloadEntry(entry: DownloadQueueEntry): TrackMa
     thumbnail: entry.thumbnail,
     youtubeId: entry.youtubeId ?? null,
     spotifyUri: entry.spotifyUri ?? null,
-    status: entry.status,
+    status: statusOverride ?? entry.status,
   };
 }
 
