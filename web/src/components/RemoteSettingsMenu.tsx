@@ -3,6 +3,7 @@ import type { RemoteHostTab } from '../lib/remoteRole';
 import {
   CloseIcon,
   DownloadIcon,
+  EditIcon,
   LibraryIcon,
   LockIcon,
   MenuIcon,
@@ -96,6 +97,7 @@ export interface RemoteSettingsMenuProps {
   canInstallPwa?: boolean;
   onInstallPwa?: (trigger: HTMLButtonElement | null) => void;
   initialOpen?: boolean;
+  initialEditingName?: boolean;
 }
 
 export type GuestMenuProps = RemoteSettingsMenuProps;
@@ -118,35 +120,65 @@ export function RemoteSettingsMenu({
   canInstallPwa = false,
   onInstallPwa,
   initialOpen = false,
+  initialEditingName = false,
 }: RemoteSettingsMenuProps) {
   const [open, setOpen] = useState(initialOpen);
+  const [editingName, setEditingName] = useState(initialEditingName);
   const [draft, setDraft] = useState(name);
   const containerRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const editTriggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const shouldFocusInputRef = useRef(false);
 
   useEffect(() => {
     setDraft(name);
   }, [name]);
 
-  const closeMenu = useCallback((returnFocus = true) => {
-    setOpen(false);
-    if (returnFocus) {
-      queueMicrotask(() => {
-        triggerRef.current?.focus();
-      });
-    }
-  }, []);
+  const closeMenu = useCallback(
+    (returnFocus = true) => {
+      shouldFocusInputRef.current = false;
+      setEditingName(false);
+      setDraft(name);
+      setOpen(false);
+      if (returnFocus) {
+        queueMicrotask(() => {
+          triggerRef.current?.focus();
+        });
+      }
+    },
+    [name],
+  );
 
   const openMenu = useCallback(() => {
+    shouldFocusInputRef.current = false;
     setDraft(name);
+    setEditingName(false);
     setOpen(true);
+  }, [name]);
+
+  const startEditingName = useCallback(() => {
+    setDraft(name);
+    shouldFocusInputRef.current = true;
+    setEditingName(true);
+  }, [name]);
+
+  const cancelEditingName = useCallback(() => {
+    shouldFocusInputRef.current = false;
+    setDraft(name);
+    setEditingName(false);
+    queueMicrotask(() => {
+      editTriggerRef.current?.focus();
+    });
   }, [name]);
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
 
-    inputRef.current?.focus();
+    if (!editingName) {
+      panelRef.current?.focus({ preventScroll: true });
+    }
 
     const onKeyDown = (event: KeyboardEvent) => {
       handleGuestMenuKeyDown(event, () => closeMenu(true));
@@ -166,11 +198,18 @@ export function RemoteSettingsMenu({
     };
   }, [open, closeMenu]);
 
+  useEffect(() => {
+    if (!open || !editingName || !shouldFocusInputRef.current) return;
+    shouldFocusInputRef.current = false;
+    inputRef.current?.focus();
+  }, [open, editingName]);
+
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const normalized = normalizeGuestName(draft);
     setDraft(normalized);
     onSaveName(normalized);
+    setEditingName(false);
     closeMenu(true);
   };
 
@@ -236,11 +275,13 @@ export function RemoteSettingsMenu({
 
       {open && (
         <div
+          ref={panelRef}
           id={REMOTE_MENU_PANEL_ID}
           role="dialog"
           aria-label="Menu e configurações"
+          tabIndex={-1}
           data-testid="remote-menu-panel"
-          className="absolute right-0 top-full z-40 mt-2 flex max-h-[calc(100dvh-5rem)] w-[min(calc(100vw-2rem),21rem)] flex-col gap-3 overflow-y-auto rounded-2xl border border-white/15 bg-panel p-4 text-left shadow-lg"
+          className="absolute right-0 top-full z-40 mt-2 flex max-h-[calc(100dvh-5rem)] w-[min(calc(100vw-2rem),21rem)] flex-col gap-3 overflow-y-auto rounded-2xl border border-white/15 bg-panel p-4 text-left shadow-lg focus:outline-none"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -276,44 +317,77 @@ export function RemoteSettingsMenu({
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="flex flex-col gap-2">
-            <label htmlFor={REMOTE_MENU_INPUT_ID} className="text-xs font-semibold text-zinc-200">
-              Seu nome
-            </label>
-            <input
-              ref={inputRef}
-              id={REMOTE_MENU_INPUT_ID}
-              data-testid="remote-menu-name-input"
-              type="text"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              maxLength={GUEST_NAME_MAX_LENGTH}
-              placeholder={GUEST_DEFAULT_NAME}
-              autoComplete="nickname"
-              className="min-h-11 w-full rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:border-accent focus:ring-2 focus:ring-accent"
-            />
-            <p className="text-[11px] text-zinc-400">
-              Seu nome aparece na fila para identificar seus pedidos.
-            </p>
-            <div className="flex items-center gap-2 pt-1">
+          {!editingName ? (
+            <div
+              data-testid="remote-menu-profile-readonly"
+              className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+                  Perfil ({isHost ? 'Host' : 'Convidado'})
+                </p>
+                <p className="truncate text-sm font-semibold text-white">{displayName}</p>
+              </div>
               <button
-                type="submit"
-                data-testid="remote-menu-save-btn"
-                className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-white transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-              >
-                Salvar
-              </button>
-              <button
+                ref={editTriggerRef}
                 type="button"
-                data-testid="remote-menu-clear-btn"
-                onClick={handleClear}
-                disabled={!hasClearableName}
-                className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                data-testid="remote-menu-edit-name-btn"
+                aria-label="Editar nome"
+                onClick={startEditingName}
+                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                Limpar
+                <EditIcon className="h-3.5 w-3.5 text-purple-300" aria-hidden="true" />
+                <span>Editar</span>
               </button>
             </div>
-          </form>
+          ) : (
+            <form onSubmit={handleSubmit} data-testid="remote-menu-name-form" className="flex flex-col gap-2">
+              <label htmlFor={REMOTE_MENU_INPUT_ID} className="text-xs font-semibold text-zinc-200">
+                Seu nome
+              </label>
+              <input
+                ref={inputRef}
+                id={REMOTE_MENU_INPUT_ID}
+                data-testid="remote-menu-name-input"
+                type="text"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                maxLength={GUEST_NAME_MAX_LENGTH}
+                placeholder={GUEST_DEFAULT_NAME}
+                autoComplete="nickname"
+                className="min-h-11 w-full rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400 outline-none focus:border-accent focus:ring-2 focus:ring-accent"
+              />
+              <p className="text-[11px] text-zinc-400">
+                Seu nome aparece na fila para identificar seus pedidos.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  data-testid="remote-menu-save-btn"
+                  className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-white transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  Salvar
+                </button>
+                <button
+                  type="button"
+                  data-testid="remote-menu-clear-btn"
+                  onClick={handleClear}
+                  disabled={!hasClearableName}
+                  className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  Limpar
+                </button>
+                <button
+                  type="button"
+                  data-testid="remote-menu-cancel-btn"
+                  onClick={cancelEditingName}
+                  className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </form>
+          )}
 
           {isHost && onOpenHostTab && (
             <div

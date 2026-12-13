@@ -110,7 +110,7 @@ describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () 
     }
   });
 
-  it('opens unified menu in Guest mode with name editor, connection status, and Entrar no modo Host (without Host settings)', () => {
+  it('opens unified menu in Guest mode in read-only profile mode without auto-opening name input, with connection status and Entrar no modo Host', () => {
     const html = renderToStaticMarkup(
       <Remote
         initialView="search"
@@ -127,15 +127,22 @@ describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () 
     expect(html).toContain(`aria-controls="${REMOTE_MENU_PANEL_ID}"`);
     expect(html).toContain(`id="${REMOTE_MENU_PANEL_ID}"`);
     expect(html).toContain('role="dialog"');
+    expect(html).toContain('tabindex="-1"');
     expect(html).toContain('shadow-lg');
     expect(html).not.toContain('shadow-2xl');
     expect(html).toContain('data-testid="remote-menu-role-badge"');
     expect(html).toContain('>Convidado<');
     expect(html).toContain('data-testid="remote-menu-current-name"');
     expect(html).toContain(`>${GUEST_DEFAULT_NAME}<`);
-    expect(html).toContain('data-testid="remote-menu-name-input"');
-    expect(html).toContain('data-testid="remote-menu-save-btn"');
-    expect(html).toContain('data-testid="remote-menu-clear-btn"');
+    // Read-only profile section with Editar button, name input must NOT be open by default
+    expect(html).toContain('data-testid="remote-menu-profile-readonly"');
+    expect(html).toContain('data-testid="remote-menu-edit-name-btn"');
+    expect(html).toContain('aria-label="Editar nome"');
+    expect(html).toContain('>Editar<');
+    expect(html).not.toContain('data-testid="remote-menu-name-input"');
+    expect(html).not.toContain('data-testid="remote-menu-save-btn"');
+    expect(html).not.toContain('data-testid="remote-menu-clear-btn"');
+    expect(html).not.toContain('data-testid="remote-menu-cancel-btn"');
     expect(html).toContain('data-testid="remote-menu-connection"');
     expect(html).toContain('data-testid="remote-menu-host-btn"');
     expect(html).toContain('data-host-state="locked"');
@@ -145,7 +152,7 @@ describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () 
     expect(html).not.toContain('data-testid="remote-menu-install-btn"');
   });
 
-  it('opens unified menu in Host mode with name editor, direct Host tab shortcuts, downloads badge, Spotify badge, PWA install, and Bloquear modo Host', () => {
+  it('opens unified menu in Host mode in read-only profile mode with direct Host tab shortcuts, downloads badge, Spotify badge, PWA install, and Bloquear modo Host', () => {
     const spotifyConfig: AppConfig = {
       ...CONFIG_WITH_PIN,
       playbackOutput: { type: 'spotify', deviceId: 'dev-1', deviceName: 'Sala TV' },
@@ -171,10 +178,12 @@ describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () 
     expect(hostHtml).toContain('data-testid="remote-menu-trigger-downloads"');
     expect(hostHtml).toContain('aria-label="Menu e configurações (2 downloads ativos)"');
 
-    // Panel has Host role badge AND name editor for Host too
+    // Panel has Host role badge AND read-only profile mode by default
     expect(hostHtml).toContain('>Host<');
     expect(hostHtml).toContain('>DJ Gabs<');
-    expect(hostHtml).toContain('data-testid="remote-menu-name-input"');
+    expect(hostHtml).toContain('data-testid="remote-menu-profile-readonly"');
+    expect(hostHtml).toContain('data-testid="remote-menu-edit-name-btn"');
+    expect(hostHtml).not.toContain('data-testid="remote-menu-name-input"');
 
     // Host management shortcuts
     expect(hostHtml).toContain('data-testid="remote-menu-host-section"');
@@ -195,6 +204,30 @@ describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () 
     expect(hostHtml).toContain('data-testid="remote-menu-host-btn"');
     expect(hostHtml).toContain('data-host-state="unlocked"');
     expect(hostHtml).toContain('Bloquear modo Host');
+  });
+
+  it('renders name editor on demand with input, Salvar, Limpar, and Cancelar when editing is active', () => {
+    const editingHtml = renderToStaticMarkup(
+      <RemoteSettingsMenu
+        name="Lucas"
+        onSaveName={() => {}}
+        connected={true}
+        initialOpen={true}
+        initialEditingName={true}
+      />,
+    );
+
+    expect(editingHtml).not.toContain('data-testid="remote-menu-profile-readonly"');
+    expect(editingHtml).not.toContain('data-testid="remote-menu-edit-name-btn"');
+    expect(editingHtml).toContain('data-testid="remote-menu-name-form"');
+    expect(editingHtml).toContain('data-testid="remote-menu-name-input"');
+    expect(editingHtml).toContain('value="Lucas"');
+    expect(editingHtml).toContain('data-testid="remote-menu-save-btn"');
+    expect(editingHtml).toContain('>Salvar<');
+    expect(editingHtml).toContain('data-testid="remote-menu-clear-btn"');
+    expect(editingHtml).toContain('>Limpar<');
+    expect(editingHtml).toContain('data-testid="remote-menu-cancel-btn"');
+    expect(editingHtml).toContain('>Cancelar<');
   });
 
   it('hides Host mode action when embedded on Kiosk or when hostPinRequired is false', () => {
@@ -245,7 +278,13 @@ describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () 
     expect(hasPromptedGuestName()).toBe(true);
 
     const updatedHtml = renderToStaticMarkup(
-      <RemoteSettingsMenu name={getName()} onSaveName={() => {}} connected={true} initialOpen={true} />,
+      <RemoteSettingsMenu
+        name={getName()}
+        onSaveName={() => {}}
+        connected={true}
+        initialOpen={true}
+        initialEditingName={true}
+      />,
     );
     expect(updatedHtml).toContain('>Maria Clara<');
     expect(updatedHtml).toContain('value="Maria Clara"');
@@ -301,8 +340,8 @@ describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () 
     expect(isOutsideGuestMenu(null, outsideNode as unknown as EventTarget)).toBe(false);
   });
 
-  it('enforces >=44px touch targets on all interactive controls inside RemoteSettingsMenu (Guest and Host)', () => {
-    const hostOpenHtml = renderToStaticMarkup(
+  it('enforces >=44px touch targets on all interactive controls inside RemoteSettingsMenu (read-only and editing)', () => {
+    const hostReadonlyHtml = renderToStaticMarkup(
       <RemoteSettingsMenu
         name="Ana"
         onSaveName={() => {}}
@@ -320,12 +359,37 @@ describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () 
       />,
     );
 
-    expect(hostOpenHtml).toContain('reconectando');
-    expect(hostOpenHtml).toContain('data-testid="remote-menu-install-btn"');
+    expect(hostReadonlyHtml).toContain('reconectando');
+    expect(hostReadonlyHtml).toContain('data-testid="remote-menu-edit-name-btn"');
+    expect(hostReadonlyHtml).toContain('data-testid="remote-menu-install-btn"');
 
-    const tags = [...hostOpenHtml.matchAll(/<(button|input|a)\b[^>]*>/g)].map((m) => m[0]);
-    expect(tags.length).toBeGreaterThanOrEqual(11);
-    for (const tag of tags) {
+    const readonlyTags = [...hostReadonlyHtml.matchAll(/<(button|input|a)\b[^>]*>/g)].map((m) => m[0]);
+    expect(readonlyTags.length).toBeGreaterThanOrEqual(9);
+    for (const tag of readonlyTags) {
+      const classMatch = tag.match(/class="([^"]*)"/);
+      expect(classMatch, `Expected class attribute on ${tag}`).not.toBeNull();
+      expect(hasMinTouchClass(classMatch![1]), `Expected >=44px touch target class on ${tag}`).toBe(true);
+    }
+
+    const hostEditingHtml = renderToStaticMarkup(
+      <RemoteSettingsMenu
+        name="Ana"
+        onSaveName={() => {}}
+        connected={true}
+        isHost={true}
+        hostVerified={true}
+        canLockHostMode={true}
+        onLockHostMode={() => {}}
+        onOpenHostTab={() => {}}
+        initialOpen={true}
+        initialEditingName={true}
+      />,
+    );
+
+    expect(hostEditingHtml).toContain('data-testid="remote-menu-cancel-btn"');
+    const editingTags = [...hostEditingHtml.matchAll(/<(button|input|a)\b[^>]*>/g)].map((m) => m[0]);
+    expect(editingTags.length).toBeGreaterThanOrEqual(11);
+    for (const tag of editingTags) {
       const classMatch = tag.match(/class="([^"]*)"/);
       expect(classMatch, `Expected class attribute on ${tag}`).not.toBeNull();
       expect(hasMinTouchClass(classMatch![1]), `Expected >=44px touch target class on ${tag}`).toBe(true);
