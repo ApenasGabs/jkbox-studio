@@ -1175,7 +1175,7 @@ export const Remote = ({
           <span className="text-xl font-black tracking-tight">
             jkbox<span className="text-purple-400">studio</span>
           </span>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {canEditMetadata && hostDownloadsActive > 0 && (
               <button
                 type="button"

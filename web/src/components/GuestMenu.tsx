@@ -132,7 +132,9 @@ export function GuestMenu({
 
   const handleClear = () => {
     setDraft('');
-    onSaveName('');
+    if (name.trim()) {
+      onSaveName('');
+    }
     inputRef.current?.focus();
   };
 
