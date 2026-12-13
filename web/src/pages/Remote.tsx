@@ -126,8 +126,8 @@ import {
   resolvePredictedUpNext,
   resolveQueueTabLabel,
   sliceGuestOrdersPreview,
+  toggleMyOrdersCollapsedState,
   triggerGuestVibrate,
-  writeMyOrdersCollapsed,
 } from '../lib/remoteGuestOrders';
 import {
   type AppConfig,
@@ -197,6 +197,8 @@ export interface RemoteProps {
   initialSearchedQuery?: string | null;
   initialHistory?: QueueEntry[];
   initialMyOrdersCollapsed?: boolean;
+  initialShowAllGuestOrders?: boolean;
+  initialName?: string;
   clientId?: string;
 }
 
@@ -223,6 +225,8 @@ export const Remote = ({
   initialSearchedQuery = null,
   initialHistory = [],
   initialMyOrdersCollapsed,
+  initialShowAllGuestOrders = false,
+  initialName,
   clientId: clientIdOverride,
 }: RemoteProps = {}) => {
   const {
@@ -259,7 +263,7 @@ export const Remote = ({
     Object.keys(liveDownloads).length > 0 ? liveDownloads : (initialDownloads ?? liveDownloads);
   const [config, setConfig] = useState<AppConfig | null>(initialConfig);
   const [view, setView] = useState<'search' | 'queue' | 'lyrics' | 'history'>(initialView);
-  const [name, setNameState] = useState(readInitialGuestName);
+  const [name, setNameState] = useState(() => initialName ?? readInitialGuestName());
   const [query, setQuery] = useState('');
   const [source, setSource] = useState<SearchSource>('all');
   const [karaoke, setKaraoke] = useState(false);
@@ -311,7 +315,7 @@ export const Remote = ({
   const [myOrdersCollapsed, setMyOrdersCollapsed] = useState<boolean>(
     () => initialMyOrdersCollapsed ?? readMyOrdersCollapsed(),
   );
-  const [showAllGuestOrders, setShowAllGuestOrders] = useState(false);
+  const [showAllGuestOrders, setShowAllGuestOrders] = useState(initialShowAllGuestOrders);
   const [pendingGuestNameOrder, setPendingGuestNameOrder] = useState<{ result: SearchResult; force: boolean } | null>(
     null,
   );
@@ -410,11 +414,7 @@ export const Remote = ({
     [guestOrders, showAllGuestOrders],
   );
   const toggleMyOrdersCollapsed = useCallback(() => {
-    setMyOrdersCollapsed((prev) => {
-      const next = !prev;
-      writeMyOrdersCollapsed(next);
-      return next;
-    });
+    setMyOrdersCollapsed((prev) => toggleMyOrdersCollapsedState(prev));
   }, []);
   const activeGuestOrder = useMemo(
     () => guestOrders.find((order) => order.orderState === 'queued' || order.orderState === 'downloading') ?? null,
@@ -1968,7 +1968,7 @@ export const Remote = ({
                   type="button"
                   data-testid="my-orders-toggle"
                   aria-expanded={!myOrdersCollapsed}
-                  aria-controls="my-orders-list"
+                  aria-controls={!myOrdersCollapsed ? 'my-orders-list' : undefined}
                   onClick={toggleMyOrdersCollapsed}
                   className="inline-flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 text-left transition hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
@@ -2013,17 +2013,25 @@ export const Remote = ({
                     </button>
                   </div>
                 ) : (
-                  (canEditMetadata || name.trim()) && (
-                    <button
-                      type="button"
-                      aria-label="Editar seu nome"
-                      onClick={() => setNameEditorOpen(true)}
-                      className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-purple-200/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    >
-                      <span>{canEditMetadata ? (name.trim() ? `Host · ${name.trim()}` : 'Host') : name.trim()}</span>
-                      <EditIcon className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  )
+                  (canEditMetadata || name.trim()) && (() => {
+                    const visibleNameLabel = canEditMetadata
+                      ? name.trim()
+                        ? `Host · ${name.trim()}`
+                        : 'Host'
+                      : name.trim();
+                    return (
+                      <button
+                        type="button"
+                        data-testid="my-orders-edit-name"
+                        aria-label={`${visibleNameLabel} — editar seu nome`}
+                        onClick={() => setNameEditorOpen(true)}
+                        className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-purple-200/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      >
+                        <span>{visibleNameLabel}</span>
+                        <EditIcon className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    );
+                  })()
                 )}
               </div>
               {!myOrdersCollapsed && (
