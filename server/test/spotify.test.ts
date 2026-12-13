@@ -1495,15 +1495,19 @@ describe('Spotify integration', () => {
     try {
       vi.setSystemTime(new Date('2026-12-13T12:00:00Z'));
       let playerCalls = 0;
+      let rateLimitActive = true;
       const baseFake = fakeSpotify();
       const fetchFn: typeof fetch = async (input, init) => {
         const url = String(input);
         if (url.endsWith('/v1/me/player') && (init?.method ?? 'GET') === 'GET') {
           playerCalls += 1;
-          return new Response(JSON.stringify({ error: { message: 'Too many requests' } }), {
-            status: 429,
-            headers: { 'Retry-After': '60', 'Content-Type': 'application/json' },
-          });
+          if (rateLimitActive) {
+            return new Response(JSON.stringify({ error: { message: 'Too many requests' } }), {
+              status: 429,
+              headers: { 'Retry-After': '60', 'Content-Type': 'application/json' },
+            });
+          }
+          return new Response(null, { status: 204 });
         }
         return baseFake.fetchFn(input, init);
       };
@@ -1520,13 +1524,131 @@ describe('Spotify integration', () => {
 
       // Even if pollSpotifyFollow or pollSpotifyPlayback is invoked repeatedly during cooldown, no API calls happen
       await jukebox.pollSpotifyFollow();
+      await jukebox.pollSpotifyPlayback();
       vi.advanceTimersByTime(30_000);
       await jukebox.pollSpotifyFollow();
+      await jukebox.pollSpotifyPlayback();
       expect(playerCalls).toBe(1);
+
+      // After cooldown expires (>60s), polling resumes cleanly
+      rateLimitActive = false;
+      vi.advanceTimersByTime(31_000);
+      expect(jukebox.spotify.isRateLimited).toBe(false);
+      await jukebox.pollSpotifyFollow();
+      expect(playerCalls).toBe(2);
 
       jukebox.stop();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('does not re-persist tokens or stale devices cache when disconnect() runs during in-flight requests (#185)', async () => {
+    let resolveRefresh!: (res: Response) => void;
+    let resolveDevices!: (res: Response) => void;
+    const baseFake = fakeSpotify();
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/token') && String(init?.body ?? '').includes('grant_type=refresh_token')) {
+        return new Promise<Response>((resolve) => {
+          resolveRefresh = resolve;
+        });
+      }
+      if (url.endsWith('/v1/me/player/devices')) {
+        return new Promise<Response>((resolve) => {
+          resolveDevices = resolve;
+        });
+      }
+      return baseFake.fetchFn(input, init);
+    };
+
+    const { config, jukebox } = setup(SPOTIFY_ENV, fetchFn);
+    const app = createApp({ config, jukebox });
+    const state = new URL((await request(app).get('/api/spotify/auth')).headers.location).searchParams.get('state');
+    await request(app).get('/api/spotify/callback').query({ code: 'c', state });
+
+    // 1. Force token expired and start refresh in-flight, then disconnect before it resolves
+    jukebox.settings!.set('spotify_tokens', {
+      accessToken: 'expired',
+      refreshToken: 'old-refresh',
+      expiresAt: Date.now() - 1000,
+      scope: 'user-read-playback-state user-modify-playback-state',
+    });
+    const refreshPromise = jukebox.spotify.getPlaybackState();
+    await new Promise((r) => setTimeout(r, 10));
+    jukebox.spotify.disconnect();
+    resolveRefresh(
+      new Response(JSON.stringify({ access_token: 'rotated-access', refresh_token: 'rotated-refresh', expires_in: 3600 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(refreshPromise).rejects.toThrow(/Conecte uma conta Spotify primeiro/);
+    expect(jukebox.spotify.connected).toBe(false);
+
+    // 2. Reconnect, start getDevices in-flight, disconnect before it resolves -> must not populate stale cache
+    const state2 = new URL((await request(app).get('/api/spotify/auth')).headers.location).searchParams.get('state');
+    await request(app).get('/api/spotify/callback').query({ code: 'c2', state: state2 });
+    const devicesPromise = jukebox.spotify.getDevices();
+    await new Promise((r) => setTimeout(r, 10));
+    jukebox.spotify.disconnect();
+    resolveDevices(
+      new Response(JSON.stringify({ devices: [{ id: 'stale-dev', name: 'Stale', type: 'Speaker', is_active: true, is_restricted: false, volume_percent: 50 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await devicesPromise;
+    // Reconnect again and verify getDevices triggers a fresh call (not stale cache)
+    const state3 = new URL((await request(app).get('/api/spotify/auth')).headers.location).searchParams.get('state');
+    await request(app).get('/api/spotify/callback').query({ code: 'c3', state: state3 });
+    const freshPromise = jukebox.spotify.getDevices();
+    await new Promise((r) => setTimeout(r, 10));
+    resolveDevices(
+      new Response(JSON.stringify({ devices: [{ id: 'fresh-dev', name: 'Fresh', type: 'Speaker', is_active: true, is_restricted: false, volume_percent: 80 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const freshDevices = await freshPromise;
+    expect(freshDevices.map((d) => d.id)).toEqual(['fresh-dev']);
+    jukebox.stop();
+  });
+
+  it('deduplicates concurrent search() calls and does not cache search errors (#185)', async () => {
+    let searchCalls = 0;
+    let shouldFail = true;
+    const baseFake = fakeSpotify();
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/v1/search?')) {
+        searchCalls += 1;
+        await new Promise((r) => setTimeout(r, 15));
+        if (shouldFail) {
+          return new Response(JSON.stringify({ error: { message: 'Temporary error' } }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return baseFake.fetchFn(input, init);
+      }
+      return baseFake.fetchFn(input, init);
+    };
+
+    const { jukebox } = setup(SPOTIFY_ENV, fetchFn);
+    // Error must not be cached
+    await expect(jukebox.spotify.search('Bohemian Rhapsody', 5)).rejects.toThrow();
+    expect(searchCalls).toBe(1);
+
+    // Concurrent calls with normalized equivalent queries coalesce into a single API request
+    shouldFail = false;
+    const [r1, r2] = await Promise.all([
+      jukebox.spotify.search('  Bohemian Rhapsody  ', 5),
+      jukebox.spotify.search('bohemian rhapsody', 5),
+    ]);
+    expect(searchCalls).toBe(2);
+    expect(r1.length).toBeGreaterThan(0);
+    expect(r2.length).toBe(r1.length);
+    jukebox.stop();
   });
 });

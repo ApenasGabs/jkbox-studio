@@ -190,10 +190,12 @@ export class SpotifyService {
   private appToken: { token: string; expiresAt: number } | null = null;
   private appTokenInFlight: Promise<string> | null = null;
   private userTokenRefreshInFlight: Promise<string> | null = null;
+  private userSessionGen = 0;
   private readonly pendingStates = new Map<string, number>();
   private rateLimitedUntil = 0;
   private devicesCache: { devices: SpotifyDevice[]; expiresAt: number } | null = null;
   private devicesInFlight: Promise<SpotifyDevice[]> | null = null;
+  private devicesCacheGen = 0;
   private playbackStateInFlight: Promise<SpotifyPlaybackState | null> | null = null;
   private readonly searchCache = new Map<string, { results: SearchResult[]; expiresAt: number }>();
   private readonly searchInFlight = new Map<string, Promise<SearchResult[]>>();
@@ -286,12 +288,18 @@ export class SpotifyService {
       code,
       redirect_uri: this.config.redirectUri,
     });
+    this.userSessionGen += 1;
+    this.devicesCacheGen += 1;
     this.saveUserTokens(data);
     this.userTokenRefreshInFlight = null;
     this.devicesCache = null;
+    this.devicesInFlight = null;
+    this.playbackStateInFlight = null;
   }
 
   disconnect(): void {
+    this.userSessionGen += 1;
+    this.devicesCacheGen += 1;
     this.settings.delete('spotify_tokens');
     this.userTokenRefreshInFlight = null;
     this.devicesCache = null;
@@ -786,10 +794,11 @@ export class SpotifyService {
       this.devicesCache = null;
     }
     if (!this.devicesInFlight) {
+      const cacheGen = this.devicesCacheGen;
       const request = this.api<{ devices?: SpotifyApiDevice[] }>('/me/player/devices', {}, 'user')
         .then((data) => {
           const devices = (data?.devices ?? []).filter((d) => Boolean(d.id)).map(mapDevice);
-          if (this.devicesCacheTtlMs > 0) {
+          if (this.devicesCacheTtlMs > 0 && this.devicesCacheGen === cacheGen) {
             this.devicesCache = { devices, expiresAt: Date.now() + this.devicesCacheTtlMs };
           }
           return devices;
@@ -860,7 +869,9 @@ export class SpotifyService {
 
   async transferPlayback(deviceId: string, play = false): Promise<void> {
     this.requireConfigured();
+    this.devicesCacheGen += 1;
     this.devicesCache = null;
+    this.devicesInFlight = null;
     await this.api<void>(
       '/me/player',
       {
@@ -870,7 +881,9 @@ export class SpotifyService {
       'user',
       { expectJson: false },
     );
+    this.devicesCacheGen += 1;
     this.devicesCache = null;
+    this.devicesInFlight = null;
   }
 
   async playTrack(uri: string, deviceId?: string, positionMs?: number): Promise<void> {
@@ -1035,8 +1048,12 @@ export class SpotifyService {
       if (tokens.expiresAt > Date.now()) return tokens.accessToken;
       if (!this.userTokenRefreshInFlight) {
         const refreshToken = tokens.refreshToken;
+        const sessionGen = this.userSessionGen;
         const request = this.tokenRequest({ grant_type: 'refresh_token', refresh_token: refreshToken })
           .then((data) => {
+            if (this.userSessionGen !== sessionGen) {
+              throw new SpotifyError('Conecte uma conta Spotify primeiro', 409);
+            }
             this.saveUserTokens(data);
             return this.settings.get<UserTokens>('spotify_tokens')!.accessToken;
           })
