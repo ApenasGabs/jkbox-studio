@@ -2456,9 +2456,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
     }
 
-    if (youtubeChanged && nextYoutubeId) {
-      const isNowPlaying = this.queue.state().nowPlaying?.item.trackId === track.id;
-      this.downloads.ensure(track.id, isNowPlaying ? 'urgent' : 'high', { forceVideo: true });
+    if (nextYoutubeId && (youtubeChanged || track.status === 'error')) {
+      const queueState = this.queue.state();
+      const inPlaybackQueue =
+        queueState.nowPlaying?.item.trackId === track.id ||
+        queueState.queue.some((entry) => entry.trackId === track.id);
+      this.downloads.ensure(track.id, inPlaybackQueue ? 'urgent' : 'high', { forceVideo: true });
     }
 
     this.queue.emit('change');
@@ -2908,6 +2911,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         error: sanitizeYtdlpError(track.error),
         priority,
         queuePosition,
+        youtubeId: track.youtubeId,
+        spotifyUri: track.spotifyUri,
         playlistIds: lists.map((p) => p.id),
         playlistNames: lists.map((p) => p.name),
       };

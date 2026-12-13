@@ -985,6 +985,20 @@ export const createApp = ({
     res.json({ removed: queue.clearFailed() });
   });
 
+  api.delete('/queue', requireHost, (_req, res) => {
+    res.json(queue.clearQueue());
+  });
+
+  api.post('/queue/restore', requireHost, (req, res, next) => {
+    try {
+      const undoToken = str(req.body?.undoToken).trim();
+      if (!undoToken) throw new QueueError('undoToken obrigatório', 400);
+      res.json(queue.restoreClearedQueue(undoToken));
+    } catch (err) {
+      next(err);
+    }
+  });
+
   api.delete('/queue/:id', (req, res, next) => {
     try {
       queue.remove(Number(req.params.id), str(req.body?.clientId) || str(req.query.clientId), isHost(req));

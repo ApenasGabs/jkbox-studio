@@ -16,6 +16,8 @@ import {
   stepLocalRadioDelaySec,
 } from '../lib/localRadioDelay';
 import {
+  ChevronDownIcon,
+  ChevronUpIcon,
   CloseIcon,
   DownloadIcon,
   EyeIcon,
@@ -88,7 +90,12 @@ import { formatSearchSourceError, formatSourceDisplayName, formatUserError } fro
 import { formatTime, splitDisplayTrackTitle } from '../lib/format';
 import { activateHostPin, takePinFromUrl } from '../lib/hostPin';
 import { applyKaraokeFilter } from '../lib/karaoke';
-import { matchTargetFromTrack, type TrackMatchTab, type TrackMatchTarget } from '../lib/trackMatch';
+import {
+  matchTargetFromDownloadEntry,
+  matchTargetFromTrack,
+  type TrackMatchTab,
+  type TrackMatchTarget,
+} from '../lib/trackMatch';
 import {
   describePlaylistImportError,
   detectPlaylistLink,
@@ -108,14 +115,19 @@ import { describeSpotifyConnectError, formatSpotifyOutputBadge } from '../lib/sp
 import { useModalDialog } from '../lib/useModalDialog';
 import { useQueueReorder } from '../lib/queueReorder';
 import { canRetryQueueEntry, resolveVisibleQueue, useQueueRetryActions } from '../lib/queueRetry';
+import { useClearQueueAction } from '../lib/useClearQueue';
 import { evaluateGuestLimit, getVisibleSearchTabs } from '../lib/guestLimits';
 import { buildGuestHistory } from '../lib/remoteGuestHistory';
 import {
   buildGuestOrders,
+  formatGuestOrdersSummary,
   formatGuestWaitMessage,
+  readMyOrdersCollapsed,
   resolvePredictedUpNext,
   resolveQueueTabLabel,
+  sliceGuestOrdersPreview,
   triggerGuestVibrate,
+  writeMyOrdersCollapsed,
 } from '../lib/remoteGuestOrders';
 import {
   type AppConfig,
@@ -184,6 +196,7 @@ export interface RemoteProps {
   initialResults?: SearchResult[];
   initialSearchedQuery?: string | null;
   initialHistory?: QueueEntry[];
+  initialMyOrdersCollapsed?: boolean;
   clientId?: string;
 }
 
@@ -209,6 +222,7 @@ export const Remote = ({
   initialResults = [],
   initialSearchedQuery = null,
   initialHistory = [],
+  initialMyOrdersCollapsed,
   clientId: clientIdOverride,
 }: RemoteProps = {}) => {
   const {
@@ -267,6 +281,7 @@ export const Remote = ({
   const [catalogHistory, setCatalogHistory] = useState<CatalogRoute[]>([{ kind: 'root' }]);
   const [catalogFilter, setCatalogFilter] = useState('');
   const [catalogReloadKey, setCatalogReloadKey] = useState(0);
+  const [downloadQueueBump, setDownloadQueueBump] = useState(0);
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([...DEFAULT_CATEGORY_SUGGESTIONS]);
   const [editingTrack, setEditingTrack] = useState<EditableTrack | null>(null);
   const [matchingTrack, setMatchingTrack] = useState<TrackMatchTarget | null>(null);
@@ -293,6 +308,10 @@ export const Remote = ({
   const [localVolume, setLocalVolume] = useState(80);
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [nameEditorOpen, setNameEditorOpen] = useState(false);
+  const [myOrdersCollapsed, setMyOrdersCollapsed] = useState<boolean>(
+    () => initialMyOrdersCollapsed ?? readMyOrdersCollapsed(),
+  );
+  const [showAllGuestOrders, setShowAllGuestOrders] = useState(false);
   const [pendingGuestNameOrder, setPendingGuestNameOrder] = useState<{ result: SearchResult; force: boolean } | null>(
     null,
   );
@@ -312,6 +331,7 @@ export const Remote = ({
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
   );
+  const { clearQueueBusy, clearQueue } = useClearQueueAction(toast.show, toast.dismiss);
   const playbackOutput = resolvePlaybackOutput(livePlaybackOutput, config, wsPlaybackOutput);
   const isSpotifyOutput = playbackOutput.type === 'spotify';
   const isSpotifyFollow = playbackOutput.type === 'spotify_follow';
@@ -378,13 +398,24 @@ export const Remote = ({
         clientId: me,
         nowPlaying: state.nowPlaying,
         queue: listedQueue,
-        history,
         downloads,
         currentRemainingSec: queueRemainingSec,
         isSpotifyOutput,
       }),
-    [me, state.nowPlaying, listedQueue, history, downloads, queueRemainingSec, isSpotifyOutput],
+    [me, state.nowPlaying, listedQueue, downloads, queueRemainingSec, isSpotifyOutput],
   );
+  const guestOrdersSummary = useMemo(() => formatGuestOrdersSummary(guestOrders), [guestOrders]);
+  const guestOrdersPreview = useMemo(
+    () => sliceGuestOrdersPreview(guestOrders, showAllGuestOrders),
+    [guestOrders, showAllGuestOrders],
+  );
+  const toggleMyOrdersCollapsed = useCallback(() => {
+    setMyOrdersCollapsed((prev) => {
+      const next = !prev;
+      writeMyOrdersCollapsed(next);
+      return next;
+    });
+  }, []);
   const activeGuestOrder = useMemo(
     () => guestOrders.find((order) => order.orderState === 'queued' || order.orderState === 'downloading') ?? null,
     [guestOrders],
@@ -512,6 +543,7 @@ export const Remote = ({
       setResults((prev) => prev.filter((item) => !item.trackId || !removedSet.has(item.trackId)));
       setHistory((prev) => prev.filter((entry) => !removedSet.has(entry.track.id)));
       setCatalogReloadKey((k) => k + 1);
+      setDownloadQueueBump((n) => n + 1);
       toast.show(`${result.deletedCount} faixa(s) removida(s) do acervo`);
       setDeleteTarget(null);
     } catch (err) {
@@ -980,6 +1012,7 @@ export const Remote = ({
   const handleMetadataSaved = (updated: Track) => {
     toast.show(`Metadados de "${updated.title}" atualizados`);
     setCatalogReloadKey((k) => k + 1);
+    setDownloadQueueBump((n) => n + 1);
     setResults((prev) =>
       prev.map((item) => (item.trackId === updated.id ? { ...item, ...trackToSearchResult(updated) } : item)),
     );
@@ -993,6 +1026,7 @@ export const Remote = ({
         : `Faixa "${updated.title}" casada com Spotify ✓`,
     );
     setCatalogReloadKey((k) => k + 1);
+    setDownloadQueueBump((n) => n + 1);
     setResults((prev) =>
       prev.map((item) => (item.trackId === updated.id ? { ...item, ...trackToSearchResult(updated) } : item)),
     );
@@ -1930,9 +1964,33 @@ export const Remote = ({
               className="flex flex-col gap-2 rounded-2xl border border-accent/30 bg-accent/[0.07] p-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-xs font-bold uppercase tracking-wide text-purple-200">
-                  Meus pedidos ({guestOrders.length})
-                </h2>
+                <button
+                  type="button"
+                  data-testid="my-orders-toggle"
+                  aria-expanded={!myOrdersCollapsed}
+                  aria-controls="my-orders-list"
+                  onClick={toggleMyOrdersCollapsed}
+                  className="inline-flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 text-left transition hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  {myOrdersCollapsed ? (
+                    <ChevronDownIcon className="h-4 w-4 shrink-0 text-purple-200" aria-hidden="true" />
+                  ) : (
+                    <ChevronUpIcon className="h-4 w-4 shrink-0 text-purple-200" aria-hidden="true" />
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs font-bold uppercase tracking-wide text-purple-200">
+                      Meus pedidos ({guestOrders.length})
+                    </span>
+                    {myOrdersCollapsed && guestOrdersSummary && (
+                      <span
+                        data-testid="my-orders-summary"
+                        className="mt-0.5 block text-[11px] font-medium leading-snug text-purple-100/80"
+                      >
+                        {guestOrdersSummary}
+                      </span>
+                    )}
+                  </span>
+                </button>
                 {nameEditorOpen ? (
                   <div className="flex items-center gap-1.5">
                     <input
@@ -1958,62 +2016,99 @@ export const Remote = ({
                   (canEditMetadata || name.trim()) && (
                     <button
                       type="button"
+                      aria-label="Editar seu nome"
                       onClick={() => setNameEditorOpen(true)}
-                      className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-purple-200/80 hover:bg-white/10 hover:text-white"
+                      className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-purple-200/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       <span>{canEditMetadata ? (name.trim() ? `Host · ${name.trim()}` : 'Host') : name.trim()}</span>
-                      <EditIcon className="h-3 w-3" />
+                      <EditIcon className="h-3 w-3" aria-hidden="true" />
                     </button>
                   )
                 )}
               </div>
-              <ul className="flex flex-col gap-2">
-                {guestOrders.map((order) => {
-                  const display = splitDisplayTrackTitle(order.entry.track.title, order.entry.track.artist);
-                  const waitText = formatGuestWaitMessage(order.position, order.etaLabel);
-                  const statePillClass =
-                    order.orderState === 'playing'
-                      ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
-                      : order.orderState === 'downloading'
-                        ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                        : order.orderState === 'queued'
-                          ? 'border-accent/40 bg-accent/20 text-purple-100'
-                          : 'border-white/15 bg-white/10 text-zinc-300';
-                  return (
-                    <li
-                      key={`${order.orderState}-${order.entry.id}`}
-                      data-testid={`my-order-item-${order.entry.id}`}
-                      className="flex items-center gap-2.5 rounded-xl bg-black/25 p-2"
-                    >
-                      <Cover src={order.entry.track.thumbnail} alt={display.title} className="h-10 w-10 shrink-0 rounded-lg" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-white">{display.title}</p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
-                          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 font-semibold ${statePillClass}`}>
-                            {order.orderState === 'downloading' && order.progress !== null
-                              ? `${order.stateLabel} ${order.progress}%`
-                              : order.stateLabel}
-                          </span>
-                          {waitText && <span className="text-purple-200">{waitText}</span>}
-                          {order.orderState === 'played' && order.entry.finishedAt && (
-                            <span className="text-zinc-400">{formatPlayedAt(order.entry.finishedAt)}</span>
-                          )}
-                        </div>
-                      </div>
-                      {order.canCancel && (
-                        <button
-                          type="button"
-                          onClick={() => void remove(order.entry)}
-                          aria-label={`Cancelar pedido ${display.title}`}
-                          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-red-400/30 bg-red-500/15 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
+              {!myOrdersCollapsed && (
+                <>
+                  <ul id="my-orders-list" className="flex flex-col gap-2">
+                    {guestOrdersPreview.visibleOrders.map((order) => {
+                      const display = splitDisplayTrackTitle(order.entry.track.title, order.entry.track.artist);
+                      const waitText = formatGuestWaitMessage(order.position, order.etaLabel);
+                      const statePillClass =
+                        order.orderState === 'playing'
+                          ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                          : order.orderState === 'downloading'
+                            ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                            : order.orderState === 'error'
+                              ? 'border-red-400/40 bg-red-500/20 text-red-200'
+                              : 'border-accent/40 bg-accent/20 text-purple-100';
+                      return (
+                        <li
+                          key={`${order.orderState}-${order.entry.id}`}
+                          data-testid={`my-order-item-${order.entry.id}`}
+                          className="flex items-center gap-2.5 rounded-xl bg-black/25 p-2"
                         >
-                          Cancelar
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+                          <Cover src={order.entry.track.thumbnail} alt={display.title} className="h-10 w-10 shrink-0 rounded-lg" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-white">{display.title}</p>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-300">
+                              <span className={`inline-flex items-center rounded-full border px-2 py-0.5 font-semibold ${statePillClass}`}>
+                                {order.orderState === 'downloading' && order.progress !== null
+                                  ? `${order.stateLabel} ${order.progress}%`
+                                  : order.stateLabel}
+                              </span>
+                              {waitText && <span className="text-purple-200">{waitText}</span>}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                            {order.hasDownloadError && canEditMetadata && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setMatchingTrack(matchTargetFromTrack(order.entry.track))}
+                                  aria-label={`Escolher outra versão para ${display.title}`}
+                                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-accent/40 bg-accent/20 px-3 text-xs font-semibold text-white transition hover:bg-accent/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                >
+                                  Escolher outra versão
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDeleteTarget({ trackIds: [order.entry.track.id], label: display.title })
+                                  }
+                                  aria-label={`Remover ${display.title} do acervo`}
+                                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-red-400/35 bg-red-500/15 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                                >
+                                  Remover
+                                </button>
+                              </>
+                            )}
+                            {order.canCancel && (
+                              <button
+                                type="button"
+                                onClick={() => void remove(order.entry)}
+                                aria-label={`Cancelar pedido ${display.title}`}
+                                className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-red-400/30 bg-red-500/15 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                              >
+                                Cancelar
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {guestOrdersPreview.hasMore && (
+                    <button
+                      type="button"
+                      data-testid="my-orders-show-all"
+                      aria-expanded={showAllGuestOrders}
+                      onClick={() => setShowAllGuestOrders((prev) => !prev)}
+                      className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-accent/25 bg-white/5 px-3 text-xs font-semibold text-purple-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      {showAllGuestOrders ? 'Mostrar menos' : `Ver todos (${guestOrders.length})`}
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           )}
           <QueueList
@@ -2032,6 +2127,9 @@ export const Remote = ({
             onClearFailed={clearFailed}
             batchRetryBusy={batchRetryBusy}
             batchClearBusy={batchClearBusy}
+            canClearQueue={canEditMetadata}
+            onClearQueue={clearQueue}
+            clearQueueBusy={clearQueueBusy}
             canReorder={canEditMetadata}
             reorderBusy={queueReorder.reorderBusy}
             onPlayNext={canEditMetadata ? queueReorder.playNextEntry : undefined}
@@ -2399,8 +2497,10 @@ export const Remote = ({
           downloadsActive={hostDownloadsActive}
           returnFocusTo={hostPanelTriggerRef.current}
           initialTab={hostPanelTab}
-          downloadQueueVersion={downloadQueue.version}
+          downloadQueueVersion={downloadQueue.version + downloadQueueBump}
           liveDownloads={liveDownloads}
+          onChooseAlternativeDownload={(entry) => setMatchingTrack(matchTargetFromDownloadEntry(entry))}
+          onDeleteFailedDownload={(entry) => setDeleteTarget({ trackIds: [entry.trackId], label: entry.title })}
           onImportPlaylist={importPlaylistByUrl}
           onRefreshPlaylists={() => loadHostPlaylists()}
           playlists={hostPlaylists}

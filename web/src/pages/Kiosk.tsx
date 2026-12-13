@@ -109,6 +109,7 @@ import { useSpotifyVolumeControl } from '../lib/useSpotifyVolume';
 import { useTrackLyrics } from '../lib/useTrackLyrics';
 import { type QueueListDragProps, useQueueReorder } from '../lib/queueReorder';
 import { resolveVisibleQueue, useQueueRetryActions } from '../lib/queueRetry';
+import { useClearQueueAction } from '../lib/useClearQueue';
 import { resolveGuestModeAfterCommand } from '../lib/kioskGuestMode';
 import {
   detectInitialKioskAutoUnlock,
@@ -292,6 +293,7 @@ export function Kiosk() {
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
   );
+  const { clearQueueBusy, clearQueue } = useClearQueueAction(toast.show, toast.dismiss);
   const visibleQueue = resolveVisibleQueue(state.queue, state.nowPlaying);
   const queueReorder = useQueueReorder(visibleQueue, toast.show);
   const listedQueue = queueReorder.orderedQueue;
@@ -2435,6 +2437,9 @@ export function Kiosk() {
               onClearFailed={clearFailed}
               batchRetryBusy={batchRetryBusy}
               batchClearBusy={batchClearBusy}
+              canClearQueue={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
+              onClearQueue={clearQueue}
+              clearQueueBusy={clearQueueBusy}
               canReorder={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
               reorderBusy={queueReorder.reorderBusy}
               onPlayNext={queueReorder.playNextEntry}
@@ -2539,6 +2544,9 @@ export function Kiosk() {
                 onClearFailed={clearFailed}
                 batchRetryBusy={batchRetryBusy}
                 batchClearBusy={batchClearBusy}
+                canClearQueue={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
+                onClearQueue={clearQueue}
+                clearQueueBusy={clearQueueBusy}
                 canReorder={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
                 reorderBusy={queueReorder.reorderBusy}
                 onPlayNext={queueReorder.playNextEntry}
@@ -2988,6 +2996,9 @@ function QueueSidebarContent({
   onClearFailed,
   batchRetryBusy,
   batchClearBusy,
+  canClearQueue,
+  onClearQueue,
+  clearQueueBusy,
   canReorder,
   reorderBusy,
   onPlayNext,
@@ -3016,6 +3027,9 @@ function QueueSidebarContent({
   onClearFailed: () => void | Promise<unknown>;
   batchRetryBusy: boolean;
   batchClearBusy: boolean;
+  canClearQueue?: boolean;
+  onClearQueue?: () => void | Promise<unknown>;
+  clearQueueBusy?: boolean;
   canReorder?: boolean;
   reorderBusy?: boolean;
   onPlayNext?: (entry: QueueEntry) => void | Promise<unknown>;
@@ -3061,6 +3075,9 @@ function QueueSidebarContent({
             onClearFailed={onClearFailed}
             batchRetryBusy={batchRetryBusy}
             batchClearBusy={batchClearBusy}
+            canClearQueue={canClearQueue}
+            onClearQueue={onClearQueue}
+            clearQueueBusy={clearQueueBusy}
             canReorder={canReorder}
             reorderBusy={reorderBusy}
             onPlayNext={onPlayNext}
