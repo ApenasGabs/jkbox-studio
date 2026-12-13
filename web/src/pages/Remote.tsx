@@ -7,14 +7,12 @@ import { DiscoveryModal, type DiscoveryRequestContext } from '../components/Disc
 import { GenreBadges } from '../components/GenreBadges';
 import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
 import {
-  clampLocalRadioDelaySec,
   formatLocalRadioDelaySec,
-  LOCAL_RADIO_DEFAULT_DELAY_SEC,
   LOCAL_RADIO_DELAY_STEP_SEC,
   LOCAL_RADIO_MAX_DELAY_SEC,
   LOCAL_RADIO_MIN_DELAY_SEC,
-  stepLocalRadioDelaySec,
 } from '../lib/localRadioDelay';
+import { useLocalRadioDelayControl } from '../lib/useLocalRadioDelayControl';
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -457,6 +455,15 @@ export const Remote = ({
     },
     [setKioskSettings],
   );
+  const saveLocalRadioDelay = useCallback(
+    (nextSec: number) => updateKioskSettings({ localRadioDelaySec: nextSec }),
+    [updateKioskSettings],
+  );
+  // Optimistic ± so quick taps accumulate before the WebSocket echo arrives (#175).
+  const localRadioDelay = useLocalRadioDelayControl(effectiveKioskSettings?.localRadioDelaySec, saveLocalRadioDelay, {
+    onSaved: (sec) => toast.show(`Atraso da TV: ${formatLocalRadioDelaySec(sec)}`),
+    onError: (err) => toast.show(err.message, true),
+  });
   const updateGuestLimits = useCallback(
     async (patch: GuestLimitsPatch) => {
       const res = await api.updateGuestLimits(patch);
@@ -1279,9 +1286,7 @@ export const Remote = ({
               <p className="text-[11px] text-sky-200/80">
                 Atraso da TV:{' '}
                 <span data-testid="remote-local-radio-delay-value" className="font-semibold tabular-nums">
-                  {formatLocalRadioDelaySec(
-                    clampLocalRadioDelaySec(effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC),
-                  )}
+                  {formatLocalRadioDelaySec(localRadioDelay.displayed)}
                 </span>
               </p>
             </div>
@@ -1289,20 +1294,8 @@ export const Remote = ({
               <button
                 type="button"
                 data-testid="remote-local-radio-delay-dec"
-                disabled={
-                  clampLocalRadioDelaySec(effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC) <=
-                  LOCAL_RADIO_MIN_DELAY_SEC
-                }
-                onClick={() => {
-                  const currentDelay = clampLocalRadioDelaySec(
-                    effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC,
-                  );
-                  const next = stepLocalRadioDelaySec(currentDelay, -LOCAL_RADIO_DELAY_STEP_SEC);
-                  void updateKioskSettings({ localRadioDelaySec: next }).then(
-                    () => toast.show(`Atraso da TV: ${formatLocalRadioDelaySec(next)}`),
-                    (err) => toast.show((err as Error).message, true),
-                  );
-                }}
+                disabled={localRadioDelay.displayed <= LOCAL_RADIO_MIN_DELAY_SEC}
+                onClick={() => localRadioDelay.step(-LOCAL_RADIO_DELAY_STEP_SEC)}
                 aria-label="Diminuir atraso da TV em 0,5 segundo"
                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-sky-300/35 bg-sky-500/20 px-3 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-40"
               >
@@ -1311,20 +1304,8 @@ export const Remote = ({
               <button
                 type="button"
                 data-testid="remote-local-radio-delay-inc"
-                disabled={
-                  clampLocalRadioDelaySec(effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC) >=
-                  LOCAL_RADIO_MAX_DELAY_SEC
-                }
-                onClick={() => {
-                  const currentDelay = clampLocalRadioDelaySec(
-                    effectiveKioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC,
-                  );
-                  const next = stepLocalRadioDelaySec(currentDelay, LOCAL_RADIO_DELAY_STEP_SEC);
-                  void updateKioskSettings({ localRadioDelaySec: next }).then(
-                    () => toast.show(`Atraso da TV: ${formatLocalRadioDelaySec(next)}`),
-                    (err) => toast.show((err as Error).message, true),
-                  );
-                }}
+                disabled={localRadioDelay.displayed >= LOCAL_RADIO_MAX_DELAY_SEC}
+                onClick={() => localRadioDelay.step(LOCAL_RADIO_DELAY_STEP_SEC)}
                 aria-label="Aumentar atraso da TV em 0,5 segundo"
                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-sky-300/35 bg-sky-500/20 px-3 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-40"
               >
