@@ -99,6 +99,7 @@ import { describeSpotifyConnectError, formatSpotifyOutputBadge } from '../lib/sp
 import { useModalDialog } from '../lib/useModalDialog';
 import { useQueueReorder } from '../lib/queueReorder';
 import { canRetryQueueEntry, resolveVisibleQueue, useQueueRetryActions } from '../lib/queueRetry';
+import { useClearQueueAction } from '../lib/useClearQueue';
 import { evaluateGuestLimit, getVisibleSearchTabs } from '../lib/guestLimits';
 import { buildGuestHistory } from '../lib/remoteGuestHistory';
 import {
@@ -303,6 +304,7 @@ export const Remote = ({
   const { retryingIds, batchRetryBusy, batchClearBusy, retryEntry, retryAllFailed, clearFailed } = useQueueRetryActions(
     toast.show,
   );
+  const { clearQueueBusy, clearQueue } = useClearQueueAction(toast.show, toast.dismiss);
   const playbackOutput = resolvePlaybackOutput(livePlaybackOutput, config, wsPlaybackOutput);
   const isSpotifyOutput = playbackOutput.type === 'spotify';
   const isSpotifyFollow = playbackOutput.type === 'spotify_follow';
@@ -1956,6 +1958,9 @@ export const Remote = ({
             onClearFailed={clearFailed}
             batchRetryBusy={batchRetryBusy}
             batchClearBusy={batchClearBusy}
+            canClearQueue={canEditMetadata}
+            onClearQueue={clearQueue}
+            clearQueueBusy={clearQueueBusy}
             canReorder={canEditMetadata}
             reorderBusy={queueReorder.reorderBusy}
             onPlayNext={canEditMetadata ? queueReorder.playNextEntry : undefined}

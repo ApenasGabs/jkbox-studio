@@ -370,4 +370,77 @@ describe('HTTP API', () => {
     expect(jukebox.queue.state().nowPlaying?.item.track.sourceId).toBe('aaaaaaaaaaa');
     expect(jukebox.queue.state().queue.map((e) => e.track.sourceId)).toEqual(['ccccccccccc']);
   });
+
+  it('clears waiting queue via DELETE /api/queue (Host only), preserves nowPlaying & tracks, emits change, and restores order on undo', async () => {
+    const { app, jukebox } = makeApp({ HOST_PIN: '1234' });
+
+    await request(app).post('/api/queue').send({ result: ytResult('aaaaaaaaaaa'), clientId: 'a' }).expect(201);
+    const qB = await request(app).post('/api/queue').send({ result: ytResult('bbbbbbbbbbb'), clientId: 'b' }).expect(201);
+    const qC = await request(app).post('/api/queue').send({ result: ytResult('ccccccccccc'), clientId: 'c' }).expect(201);
+    const qD = await request(app).post('/api/queue').send({ result: ytResult('ddddddddddd'), clientId: 'd' }).expect(201);
+    await jukebox.downloads.idle();
+
+    // Vote on qC and pin qD to top of waiting queue so order is non-trivial: [D, C, B]
+    await request(app).post(`/api/queue/${qC.body.item.id}/vote`).send({ clientId: 'voter-1' }).expect(200);
+    await request(app)
+      .post(`/api/queue/${qD.body.item.id}/play-next`)
+      .set('x-host-pin', '1234')
+      .expect(200);
+
+    const orderBefore = jukebox.queue.state().queue.map((e) => e.track.sourceId);
+    expect(orderBefore).toEqual(['ddddddddddd', 'bbbbbbbbbbb', 'ccccccccccc']);
+
+    // Guest cannot clear or restore queue
+    await request(app).delete('/api/queue').expect(403);
+    await request(app).post('/api/queue/restore').send({ undoToken: 'fake' }).expect(403);
+
+    let changeEvents = 0;
+    jukebox.queue.on('change', () => {
+      changeEvents += 1;
+    });
+
+    const cleared = await request(app).delete('/api/queue').set('x-host-pin', '1234').expect(200);
+    expect(cleared.body.removed).toBe(3);
+    expect(typeof cleared.body.undoToken).toBe('string');
+    expect(changeEvents).toBe(1);
+
+    // Current track is preserved and waiting queue is empty
+    expect(jukebox.queue.state().nowPlaying?.item.track.sourceId).toBe('aaaaaaaaaaa');
+    expect(jukebox.queue.state().queue).toEqual([]);
+
+    // Library tracks are NOT deleted
+    expect(jukebox.tracks.get(qB.body.item.trackId)).toBeTruthy();
+    expect(jukebox.tracks.get(qC.body.item.trackId)).toBeTruthy();
+    expect(jukebox.tracks.get(qD.body.item.trackId)).toBeTruthy();
+
+    // Undo restores exact previous order and votes, and emits change
+    const restored = await request(app)
+      .post('/api/queue/restore')
+      .set('x-host-pin', '1234')
+      .send({ undoToken: cleared.body.undoToken })
+      .expect(200);
+    expect(restored.body).toEqual({ restored: 3 });
+    expect(changeEvents).toBe(2);
+
+    const stateAfter = jukebox.queue.state();
+    expect(stateAfter.nowPlaying?.item.track.sourceId).toBe('aaaaaaaaaaa');
+    expect(stateAfter.queue.map((e) => e.track.sourceId)).toEqual(orderBefore);
+    expect(stateAfter.queue.find((e) => e.track.sourceId === 'ccccccccccc')?.votes).toBe(1);
+    expect(stateAfter.queue.find((e) => e.track.sourceId === 'ddddddddddd')?.pinnedByHost).toBe(true);
+
+    // Token is one-shot
+    await request(app)
+      .post('/api/queue/restore')
+      .set('x-host-pin', '1234')
+      .send({ undoToken: cleared.body.undoToken })
+      .expect(409);
+
+    // Clearing an already-empty queue is a no-op with undoToken: null
+    const emptyAgain = await request(app).delete('/api/queue').set('x-host-pin', '1234').expect(200);
+    // Clear first so it's empty
+    expect(emptyAgain.body.removed).toBe(3);
+    const noopClear = await request(app).delete('/api/queue').set('x-host-pin', '1234').expect(200);
+    expect(noopClear.body).toEqual({ removed: 0, undoToken: null });
+    expect(qB.body.item.id).toBeTypeOf('number');
+  });
 });
