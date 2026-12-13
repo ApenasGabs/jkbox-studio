@@ -126,8 +126,21 @@ export function buildGuestOrders({
     });
   }
 
-  const etas = computeQueueEtas([...queue], currentRemainingSec);
-  queue.forEach((entry, idx) => {
+  const playableQueue: QueueEntry[] = [];
+  const playableIndexById = new Map<number, number>();
+  for (const entry of queue) {
+    if (seenIds.has(entry.id)) continue;
+    const live = downloads[entry.trackId];
+    const dlStatus = live?.status ?? entry.track.status;
+    const hasDownloadError = !isSpotifyOutput && dlStatus === 'error';
+    if (!hasDownloadError) {
+      playableIndexById.set(entry.id, playableQueue.length);
+      playableQueue.push(entry);
+    }
+  }
+
+  const etas = computeQueueEtas(playableQueue, currentRemainingSec);
+  queue.forEach((entry) => {
     if (entry.requesterId !== clientId || seenIds.has(entry.id)) return;
     seenIds.add(entry.id);
     const live = downloads[entry.trackId];
@@ -137,13 +150,14 @@ export function buildGuestOrders({
     const isDownloading = !isSpotifyOutput && (dlStatus === 'downloading' || dlStatus === 'pending');
     const orderState: GuestOrderState = hasDownloadError ? 'error' : isDownloading ? 'downloading' : 'queued';
     const stateLabel = hasDownloadError ? 'Com erro' : isDownloading ? 'Baixando' : 'Na fila';
-    const etaSec = hasDownloadError ? null : (etas[idx] ?? null);
+    const playableIdx = playableIndexById.get(entry.id);
+    const etaSec = hasDownloadError || playableIdx === undefined ? null : (etas[playableIdx] ?? null);
     const etaLabel = formatEta(etaSec);
     orders.push({
       entry,
       orderState,
       stateLabel,
-      position: hasDownloadError ? null : idx + 1,
+      position: hasDownloadError || playableIdx === undefined ? null : playableIdx + 1,
       etaSec,
       etaLabel,
       progress: isDownloading ? Math.round(rawProgress * 100) : null,
@@ -224,6 +238,16 @@ export function writeMyOrdersCollapsed(collapsed: boolean, storage?: Pick<Storag
   } catch {
     // Ignore storage quota or private browsing errors.
   }
+}
+
+/** Flips the collapsed state for "Meus pedidos" and persists the next value. */
+export function toggleMyOrdersCollapsedState(
+  current: boolean,
+  storage?: Pick<Storage, 'setItem'> | null,
+): boolean {
+  const next = !current;
+  writeMyOrdersCollapsed(next, storage);
+  return next;
 }
 
 /** Triggers `navigator.vibrate` safely when supported by the browser/device. */
