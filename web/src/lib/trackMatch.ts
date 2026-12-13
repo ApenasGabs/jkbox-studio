@@ -1,5 +1,5 @@
 import { splitDisplayTrackTitle } from './format';
-import type { SearchResult, Track, TrackLinksPatch, TrackSource } from './types';
+import type { DownloadQueueEntry, SearchResult, Track, TrackLinksPatch, TrackSource, TrackStatus } from './types';
 
 export type TrackMatchTab = 'youtube' | 'spotify';
 
@@ -14,6 +14,7 @@ export interface TrackMatchTarget {
   spotifyUri?: string | null;
   source?: TrackSource;
   sourceId?: string;
+  status?: TrackStatus;
 }
 
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
@@ -35,6 +36,20 @@ export function matchTargetFromTrack(track: Track): TrackMatchTarget {
       (track.source === 'spotify' && SPOTIFY_ID_RE.test(track.sourceId) ? `spotify:track:${track.sourceId}` : null),
     source: track.source,
     sourceId: track.sourceId,
+    status: track.status,
+  };
+}
+
+/** Converts a DownloadQueueEntry (e.g. a failed download in Host -> Acervo) into a target for `TrackMatchModal`. */
+export function matchTargetFromDownloadEntry(entry: DownloadQueueEntry): TrackMatchTarget {
+  return {
+    id: entry.trackId,
+    title: entry.title,
+    artist: entry.artist,
+    thumbnail: entry.thumbnail,
+    youtubeId: entry.youtubeId ?? null,
+    spotifyUri: entry.spotifyUri ?? null,
+    status: entry.status,
   };
 }
 

@@ -79,7 +79,12 @@ import { formatSearchSourceError, formatSourceDisplayName, formatUserError } fro
 import { formatTime, splitDisplayTrackTitle } from '../lib/format';
 import { activateHostPin, takePinFromUrl } from '../lib/hostPin';
 import { applyKaraokeFilter } from '../lib/karaoke';
-import { matchTargetFromTrack, type TrackMatchTab, type TrackMatchTarget } from '../lib/trackMatch';
+import {
+  matchTargetFromDownloadEntry,
+  matchTargetFromTrack,
+  type TrackMatchTab,
+  type TrackMatchTarget,
+} from '../lib/trackMatch';
 import {
   describePlaylistImportError,
   detectPlaylistLink,
@@ -259,6 +264,7 @@ export const Remote = ({
   const [catalogHistory, setCatalogHistory] = useState<CatalogRoute[]>([{ kind: 'root' }]);
   const [catalogFilter, setCatalogFilter] = useState('');
   const [catalogReloadKey, setCatalogReloadKey] = useState(0);
+  const [downloadQueueBump, setDownloadQueueBump] = useState(0);
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([...DEFAULT_CATEGORY_SUGGESTIONS]);
   const [editingTrack, setEditingTrack] = useState<EditableTrack | null>(null);
   const [matchingTrack, setMatchingTrack] = useState<TrackMatchTarget | null>(null);
@@ -505,6 +511,7 @@ export const Remote = ({
       setResults((prev) => prev.filter((item) => !item.trackId || !removedSet.has(item.trackId)));
       setHistory((prev) => prev.filter((entry) => !removedSet.has(entry.track.id)));
       setCatalogReloadKey((k) => k + 1);
+      setDownloadQueueBump((n) => n + 1);
       toast.show(`${result.deletedCount} faixa(s) removida(s) do acervo`);
       setDeleteTarget(null);
     } catch (err) {
@@ -973,6 +980,7 @@ export const Remote = ({
   const handleMetadataSaved = (updated: Track) => {
     toast.show(`Metadados de "${updated.title}" atualizados`);
     setCatalogReloadKey((k) => k + 1);
+    setDownloadQueueBump((n) => n + 1);
     setResults((prev) =>
       prev.map((item) => (item.trackId === updated.id ? { ...item, ...trackToSearchResult(updated) } : item)),
     );
@@ -986,6 +994,7 @@ export const Remote = ({
         : `Faixa "${updated.title}" casada com Spotify ✓`,
     );
     setCatalogReloadKey((k) => k + 1);
+    setDownloadQueueBump((n) => n + 1);
     setResults((prev) =>
       prev.map((item) => (item.trackId === updated.id ? { ...item, ...trackToSearchResult(updated) } : item)),
     );
@@ -1920,22 +1929,51 @@ export const Remote = ({
                               ? `${order.stateLabel} ${order.progress}%`
                               : order.stateLabel}
                           </span>
+                          {order.hasDownloadError && (
+                            <span className="inline-flex items-center rounded-full border border-red-400/35 bg-red-500/15 px-2 py-0.5 font-semibold text-red-200">
+                              Erro no download
+                            </span>
+                          )}
                           {waitText && <span className="text-purple-200">{waitText}</span>}
                           {order.orderState === 'played' && order.entry.finishedAt && (
                             <span className="text-zinc-400">{formatPlayedAt(order.entry.finishedAt)}</span>
                           )}
                         </div>
                       </div>
-                      {order.canCancel && (
-                        <button
-                          type="button"
-                          onClick={() => void remove(order.entry)}
-                          aria-label={`Cancelar pedido ${display.title}`}
-                          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-red-400/30 bg-red-500/15 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
-                        >
-                          Cancelar
-                        </button>
-                      )}
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {order.hasDownloadError && canEditMetadata && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setMatchingTrack(matchTargetFromTrack(order.entry.track))}
+                              aria-label={`Escolher outra versão para ${display.title}`}
+                              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-accent/40 bg-accent/20 px-3 text-xs font-semibold text-white transition hover:bg-accent/35"
+                            >
+                              Escolher outra versão
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteTarget({ trackIds: [order.entry.track.id], label: display.title })
+                              }
+                              aria-label={`Remover ${display.title} do acervo`}
+                              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-red-400/35 bg-red-500/15 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
+                            >
+                              Remover
+                            </button>
+                          </>
+                        )}
+                        {order.canCancel && (
+                          <button
+                            type="button"
+                            onClick={() => void remove(order.entry)}
+                            aria-label={`Cancelar pedido ${display.title}`}
+                            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-red-400/30 bg-red-500/15 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
+                          >
+                            Cancelar
+                          </button>
+                        )}
+                      </div>
                     </li>
                   );
                 })}
@@ -2328,8 +2366,10 @@ export const Remote = ({
           downloadsActive={hostDownloadsActive}
           returnFocusTo={hostPanelTriggerRef.current}
           initialTab={hostPanelTab}
-          downloadQueueVersion={downloadQueue.version}
+          downloadQueueVersion={downloadQueue.version + downloadQueueBump}
           liveDownloads={liveDownloads}
+          onChooseAlternativeDownload={(entry) => setMatchingTrack(matchTargetFromDownloadEntry(entry))}
+          onDeleteFailedDownload={(entry) => setDeleteTarget({ trackIds: [entry.trackId], label: entry.title })}
           onImportPlaylist={importPlaylistByUrl}
           onRefreshPlaylists={() => loadHostPlaylists()}
           playlists={hostPlaylists}

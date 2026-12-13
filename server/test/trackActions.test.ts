@@ -246,4 +246,59 @@ describe('PATCH /api/tracks/:id/links (#141)', () => {
     await request(app).patch(`/api/tracks/${track.id}/links`).send({ spotifyUri: 'spotify:album:123' }).expect(400);
     jukebox.stop();
   });
+
+  it('re-queues a failed track in playback queue when switching YouTube source, preserving position and requester (#165)', async () => {
+    const { app, jukebox } = makeApp({ HOST_PIN: '1234' });
+    const first = jukebox.tracks.upsertFromResult(ytResult('firstOk0001', 'First Ready'));
+    jukebox.tracks.update(first.id, { status: 'ready', progress: 1, filePath: '/tmp/first.opus' });
+    const failedTrack = jukebox.tracks.upsertFromResult(ytResult('badSource01', 'Failed Song', 'Old Channel'));
+    jukebox.tracks.update(failedTrack.id, { status: 'error', error: 'Video unavailable' });
+    const third = jukebox.tracks.upsertFromResult(ytResult('thirdOk0003', 'Third Ready'));
+    jukebox.tracks.update(third.id, { status: 'ready', progress: 1, filePath: '/tmp/third.opus' });
+
+    const q1 = jukebox.queue.enqueue(first.id, 'guest-1', 'Ana');
+    const q2 = jukebox.queue.enqueue(failedTrack.id, 'guest-2', 'Bruno');
+    const q3 = jukebox.queue.enqueue(third.id, 'guest-3', 'Carla');
+    expect(jukebox.queue.state().nowPlaying?.item.id).toBe(q1.item.id);
+
+    // Guest cannot switch source or delete track
+    await request(app)
+      .patch(`/api/tracks/${failedTrack.id}/links`)
+      .send({ youtubeId: 'goodSrc0002' })
+      .expect(403);
+    await request(app).delete(`/api/tracks/${failedTrack.id}`).expect(403);
+
+    // Host switches to another YouTube version (using a manual link)
+    const res = await request(app)
+      .patch(`/api/tracks/${failedTrack.id}/links`)
+      .set('x-host-pin', '1234')
+      .send({ youtubeId: 'https://www.youtube.com/watch?v=goodSrc0002' })
+      .expect(200);
+
+    expect(res.body.track).toMatchObject({
+      id: failedTrack.id,
+      youtubeId: 'goodSrc0002',
+      error: null,
+    });
+    expect(['pending', 'downloading']).toContain(res.body.track.status);
+    expect(jukebox.tracks.getDownloadPriority(failedTrack.id)).toBe('urgent');
+
+    // Playback queue preserves exact order and requester
+    const state = jukebox.queue.state();
+    expect(state.queue.map((e) => ({ id: e.id, trackId: e.trackId, requesterId: e.requesterId }))).toEqual([
+      { id: q2.item.id, trackId: failedTrack.id, requesterId: 'guest-2' },
+      { id: q3.item.id, trackId: third.id, requesterId: 'guest-3' },
+    ]);
+
+    // Host can also permanently remove the failed track from library & queue
+    const del = await request(app)
+      .delete(`/api/tracks/${failedTrack.id}`)
+      .set('x-host-pin', '1234')
+      .expect(200);
+    expect(del.body.deleted).toBe(true);
+    expect(jukebox.tracks.get(failedTrack.id)).toBeNull();
+    expect(jukebox.queue.state().queue.map((e) => e.id)).toEqual([q3.item.id]);
+
+    jukebox.stop();
+  });
 });

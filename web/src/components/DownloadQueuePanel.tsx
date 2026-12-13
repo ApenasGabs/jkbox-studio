@@ -23,12 +23,24 @@ interface Props {
   onToast: (message: string, error?: boolean) => void;
   /** Called after a priority change so playlist summaries can refresh. */
   onChanged?: () => void;
+  /** Opens the alternative version picker for a failed download (Host). */
+  onChooseAlternative?: (entry: DownloadQueueEntry) => void;
+  /** Opens permanent track deletion confirmation for a failed download (Host). */
+  onDeleteTrack?: (entry: DownloadQueueEntry) => void;
   /** Scrolls the panel into view on mount (opened from the header downloads badge). */
   autoFocus?: boolean;
 }
 
 /** Host view of the real download order with per-track priority controls (#101). */
-export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onChanged, autoFocus = false }: Props) {
+export function DownloadQueuePanel({
+  version,
+  liveDownloads = {},
+  onToast,
+  onChanged,
+  onChooseAlternative,
+  onDeleteTrack,
+  autoFocus = false,
+}: Props) {
   const sectionRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!autoFocus) return;
@@ -233,15 +245,39 @@ export function DownloadQueuePanel({ version, liveDownloads = {}, onToast, onCha
                 </div>
                 <div className="flex flex-wrap gap-1.5 empty:hidden" role="group" aria-label={`Ações de download de ${entry.title}`}>
                   {isFailed ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void change(entry, entry.priority)}
-                      aria-label={`Tentar baixar de novo: ${entry.title}`}
-                      className="min-h-11 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50"
-                    >
-                      Tentar de novo
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void change(entry, entry.priority)}
+                        aria-label={`Tentar baixar de novo: ${entry.title}`}
+                        className="min-h-11 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50"
+                      >
+                        Tentar de novo
+                      </button>
+                      {onChooseAlternative && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onChooseAlternative(entry)}
+                          aria-label={`Escolher outra versão para ${entry.title}`}
+                          className="min-h-11 rounded-lg border border-accent/40 bg-accent/20 px-3 text-xs font-semibold text-white hover:bg-accent/35 disabled:opacity-50"
+                        >
+                          Escolher outra versão
+                        </button>
+                      )}
+                      {onDeleteTrack && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onDeleteTrack(entry)}
+                          aria-label={`Remover ${entry.title} do acervo`}
+                          className="min-h-11 rounded-lg border border-red-400/35 bg-red-500/15 px-3 text-xs font-semibold text-red-200 hover:bg-red-500/25 disabled:opacity-50"
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </>
                   ) : isRunning ? null : (
                     <>
                       {entry.priority !== 'urgent' && (
