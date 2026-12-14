@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SpotifyAccountPanel } from '../components/HostControls';
 import { SpotifyConnectSelector } from '../components/SpotifyConnectSelector';
 import type { AppConfig, SpotifyStatus } from './types';
-import { resolveRateLimitRemainingSec, startRateLimitCountdown } from './useSpotifyRateLimit';
+import { formatRateLimitDuration, resolveRateLimitRemainingSec, startRateLimitCountdown } from './useSpotifyRateLimit';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -109,5 +109,23 @@ describe('Spotify 429 cooldown countdown (#185)', () => {
       />,
     );
     expect(selectorClearedHtml).not.toContain('data-testid="spotify-connect-rate-limit-banner"');
+  });
+
+  it('formats multi-hour and multi-minute cooldowns cleanly and reassures YouTube/local still work (#191)', () => {
+    expect(formatRateLimitDuration(45)).toBe('45s');
+    expect(formatRateLimitDuration(120)).toBe('2min');
+    expect(formatRateLimitDuration(125)).toBe('2min 05s');
+    expect(formatRateLimitDuration(7200)).toBe('2h');
+    expect(formatRateLimitDuration(14834)).toBe('4h 07min');
+
+    const longHtml = renderToStaticMarkup(
+      <SpotifyAccountPanel
+        spotify={{ ...baseSpotify, rateLimitRemainingSec: 14834, rateLimitedUntil: Date.now() + 14_834_000 }}
+        onChanged={vi.fn()}
+        run={vi.fn(async () => {})}
+      />,
+    );
+    expect(longHtml).toContain('4h 07min');
+    expect(longHtml).toContain('YouTube e Acervo Local continuam funcionando normalmente');
   });
 });

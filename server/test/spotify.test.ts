@@ -1530,11 +1530,10 @@ describe('Spotify integration', () => {
       await jukebox.pollSpotifyPlayback();
       expect(playerCalls).toBe(1);
 
-      // After cooldown expires (>60s), polling resumes cleanly
+      // After cooldown expires (>60s), scheduled polling resumes automatically
       rateLimitActive = false;
-      vi.advanceTimersByTime(31_000);
+      await vi.advanceTimersByTimeAsync(31_000);
       expect(jukebox.spotify.isRateLimited).toBe(false);
-      await jukebox.pollSpotifyFollow();
       expect(playerCalls).toBe(2);
 
       jukebox.stop();
@@ -1649,6 +1648,165 @@ describe('Spotify integration', () => {
     expect(searchCalls).toBe(2);
     expect(r1.length).toBeGreaterThan(0);
     expect(r2.length).toBe(r1.length);
+    jukebox.stop();
+  });
+
+  it('respects multi-hour Retry-After up to 24h and persists cooldown across restarts (#191)', async () => {
+    const baseFake = fakeSpotify();
+    let apiCalls = 0;
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/v1/search?')) {
+        apiCalls += 1;
+        return new Response(JSON.stringify({ error: { message: 'Too many requests' } }), {
+          status: 429,
+          headers: { 'Retry-After': '25395', 'Content-Type': 'application/json' },
+        });
+      }
+      return baseFake.fetchFn(input, init);
+    };
+
+    const { config, jukebox } = setup(SPOTIFY_ENV, fetchFn);
+    await expect(jukebox.spotify.search('Queen', 5)).rejects.toThrow(/25395s/);
+    expect(jukebox.spotify.rateLimitRemainingSec).toBeGreaterThan(25_000);
+    expect(apiCalls).toBe(1);
+
+    // Simulate process restart reusing the same SQLite settings store
+    const { SpotifyService } = await import('../src/services/spotify.js');
+    const restarted = new SpotifyService(config.spotify, jukebox.settings!, fetchFn, () => {});
+    expect(restarted.isRateLimited).toBe(true);
+    expect(restarted.rateLimitRemainingSec).toBeGreaterThan(25_000);
+    await expect(restarted.search('Queen', 5)).rejects.toThrow(/cooldown \(429\)/);
+    expect(apiCalls).toBe(1);
+    jukebox.stop();
+  });
+
+  it('skips paginating playlist /items when snapshot_id has not changed (#191)', async () => {
+    let snapshotId = 'snap-v1';
+    let itemsCalls = 0;
+    let metaCalls = 0;
+    const baseFake = fakeSpotify();
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/v1/playlists/pl-1?fields=snapshot_id')) {
+        metaCalls += 1;
+        return new Response(JSON.stringify({ snapshot_id: snapshotId }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/v1/playlists/pl-1/items')) {
+        itemsCalls += 1;
+        return new Response(JSON.stringify({ items: [], next: null, total: 0 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return baseFake.fetchFn(input, init);
+    };
+
+    const { config, jukebox } = setup(SPOTIFY_ENV, fetchFn);
+    const app = createApp({ config, jukebox });
+    const state = new URL((await request(app).get('/api/spotify/auth')).headers.location).searchParams.get('state');
+    await request(app).get('/api/spotify/callback').query({ code: 'c', state });
+    jukebox.settings!.set('spotify_playlist_id', 'pl-1');
+
+    // First check: no saved snapshot -> fetches items once and stores snap-v1
+    await jukebox.spotify.fetchNewPlaylistTracks();
+    expect(metaCalls).toBe(1);
+    expect(itemsCalls).toBe(1);
+
+    // Second check with same snapshot_id -> skips /items completely
+    const second = await jukebox.spotify.fetchNewPlaylistTracks();
+    expect(second).toEqual([]);
+    expect(metaCalls).toBe(2);
+    expect(itemsCalls).toBe(1);
+
+    // Snapshot changes -> fetches /items again
+    snapshotId = 'snap-v2';
+    await jukebox.spotify.fetchNewPlaylistTracks();
+    expect(metaCalls).toBe(3);
+    expect(itemsCalls).toBe(2);
+    jukebox.stop();
+  });
+
+  it('pauses background jobs when token bucket drops below backgroundMinTokens (#191)', async () => {
+    const baseFake = fakeSpotify();
+    const { jukebox } = setup(SPOTIFY_ENV, baseFake.fetchFn);
+    jukebox.spotify.maxRequestsPerMinute = 20;
+    jukebox.spotify.bucketCapacity = 6;
+    jukebox.spotify.backgroundMinTokens = 5;
+
+    // Fresh bucket (6+ tokens): background allowed
+    expect(jukebox.spotify.hasBackgroundBudget()).toBe(true);
+    // Spend tokens via 6 interactive searches (different queries to bypass search cache)
+    for (let i = 0; i < 6; i += 1) {
+      await jukebox.spotify.search(`unique-query-${i}`, 5);
+    }
+    // Now bucket is below backgroundMinTokens -> background jobs pause to preserve user headroom
+    expect(jukebox.spotify.hasBackgroundBudget()).toBe(false);
+    jukebox.stop();
+  });
+
+  it('pauses startSpotifyImport while in standby and resumes after exitStandby (#191)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-14T12:00:00Z'));
+      let snapshotCalls = 0;
+      const baseFake = fakeSpotify();
+      const fetchFn: typeof fetch = async (input, init) => {
+        const url = String(input);
+        if (url.includes('/v1/playlists/pl-standby?fields=snapshot_id')) {
+          snapshotCalls += 1;
+          return new Response(JSON.stringify({ snapshot_id: 'snap-1' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.includes('/v1/playlists/pl-standby/items')) {
+          return new Response(JSON.stringify({ items: [], next: null, total: 0 }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return baseFake.fetchFn(input, init);
+      };
+
+      const { config, jukebox } = setup(SPOTIFY_ENV, fetchFn);
+      const app = createApp({ config, jukebox });
+      const state = new URL((await request(app).get('/api/spotify/auth')).headers.location).searchParams.get('state');
+      await request(app).get('/api/spotify/callback').query({ code: 'c', state });
+      jukebox.settings!.set('spotify_playlist_id', 'pl-standby');
+
+      jukebox.startSpotifyImport(60);
+      jukebox.setStandby(true, 'manual');
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(snapshotCalls).toBe(0);
+
+      jukebox.setStandby(false, 'manual');
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(snapshotCalls).toBeGreaterThanOrEqual(1);
+      jukebox.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('serializes concurrent acquireRequestToken calls without stampeding when bucket is empty (#191)', async () => {
+    const baseFake = fakeSpotify();
+    const { jukebox } = setup(SPOTIFY_ENV, baseFake.fetchFn);
+    // 10 req/min => 1 token every 6000ms (> 5000ms max wait), burst capacity = 1
+    jukebox.spotify.maxRequestsPerMinute = 10;
+    jukebox.spotify.bucketCapacity = 1;
+    // Drain the single available token
+    await jukebox.spotify.search('drain-0', 5);
+
+    // Two concurrent searches when empty must both fail fast (waitMs=6000 > 5000) without stampede
+    const results = await Promise.allSettled([
+      jukebox.spotify.search('concurrent-a', 5),
+      jukebox.spotify.search('concurrent-b', 5),
+    ]);
+    expect(results.every((r) => r.status === 'rejected')).toBe(true);
     jukebox.stop();
   });
 });

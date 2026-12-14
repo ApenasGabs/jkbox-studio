@@ -98,8 +98,12 @@ export type SpotifyErrorCode =
   | (string & {});
 
 const MIN_RATE_LIMIT_SEC = 30;
-const MAX_RATE_LIMIT_SEC = 600;
+/** Respect real Spotify Retry-After windows up to 24h so we never hammer an active ban (#191). */
+const MAX_RATE_LIMIT_SEC = 86_400;
 const DEFAULT_RATE_LIMIT_SEC = 30;
+const DEFAULT_MAX_REQUESTS_PER_MINUTE = 20;
+const DEFAULT_BUCKET_CAPACITY = 10;
+const DEFAULT_BACKGROUND_MIN_TOKENS = 5;
 
 function parseRetryAfterSec(rawHeader: string | null): number {
   if (!rawHeader) return DEFAULT_RATE_LIMIT_SEC;
@@ -133,6 +137,7 @@ export type FetchFn = typeof fetch;
 
 interface SpotifyApiOptions {
   expectJson?: boolean;
+  background?: boolean;
 }
 
 const isPlaybackCommandRequest = (path: string, method?: string): boolean => {
@@ -203,13 +208,85 @@ export class SpotifyService {
   public devicesCacheTtlMs = 15_000;
   /** Short TTL cache for identical `GET /v1/search` track queries (#185). */
   public searchCacheTtlMs = 30_000;
+  /** Proactive client-side token bucket to keep API usage safely below Spotify dev-mode limits (#191). */
+  public maxRequestsPerMinute = DEFAULT_MAX_REQUESTS_PER_MINUTE;
+  public bucketCapacity = DEFAULT_BUCKET_CAPACITY;
+  public backgroundMinTokens = DEFAULT_BACKGROUND_MIN_TOKENS;
+  private bucketTokens = DEFAULT_BUCKET_CAPACITY;
+  private bucketLastRefillMs = Date.now();
+  private bucketQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly config: Config['spotify'],
     private readonly settings: Settings,
     private readonly fetchFn: FetchFn = fetch,
     private readonly logger: (msg: string) => void = console.warn,
-  ) {}
+  ) {
+    const persistedUntil = this.settings.get<number>('spotify_rate_limited_until');
+    if (typeof persistedUntil === 'number' && Number.isFinite(persistedUntil) && persistedUntil > Date.now()) {
+      this.rateLimitedUntil = persistedUntil;
+    }
+  }
+
+  private refillBucket(nowMs = Date.now()): void {
+    if (this.maxRequestsPerMinute <= 0) return;
+    const elapsedMs = Math.max(0, nowMs - this.bucketLastRefillMs);
+    const ratePerMs = this.maxRequestsPerMinute / 60_000;
+    this.bucketTokens = Math.min(this.bucketCapacity, this.bucketTokens + elapsedMs * ratePerMs);
+    this.bucketLastRefillMs = nowMs;
+  }
+
+  /**
+   * True when background jobs (shared playlist import, cover backfill) can safely issue calls
+   * without starving interactive user actions or risking a 429 (#191).
+   */
+  hasBackgroundBudget(): boolean {
+    if (this.isRateLimited) return false;
+    if (this.maxRequestsPerMinute <= 0) return true;
+    this.refillBucket();
+    return this.bucketTokens >= this.backgroundMinTokens;
+  }
+
+  private async acquireRequestToken(background = false): Promise<void> {
+    if (this.maxRequestsPerMinute <= 0) return;
+    const prev = this.bucketQueue;
+    let release!: () => void;
+    this.bucketQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      this.refillBucket();
+      if (background && this.bucketTokens < this.backgroundMinTokens) {
+        throw new SpotifyError(
+          'Orçamento de segurança do Spotify reservado para ações do usuário; tarefa de fundo adiada.',
+          429,
+          'RATE_LIMITED',
+        );
+      }
+      if (this.bucketTokens >= 1) {
+        this.bucketTokens -= 1;
+        return;
+      }
+      const ratePerMs = this.maxRequestsPerMinute / 60_000;
+      const waitMs = Math.ceil((1 - this.bucketTokens) / ratePerMs);
+      if (waitMs > 5_000) {
+        throw new SpotifyError(
+          `Limite interno de segurança do Spotify atingido; aguarde ${Math.ceil(waitMs / 1000)}s.`,
+          429,
+          'RATE_LIMITED',
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      this.refillBucket();
+      if (this.bucketTokens < 1) {
+        throw new SpotifyError('Limite interno de segurança do Spotify atingido; tente novamente em instantes.', 429, 'RATE_LIMITED');
+      }
+      this.bucketTokens -= 1;
+    } finally {
+      release();
+    }
+  }
 
   get isRateLimited(): boolean {
     return Date.now() < this.rateLimitedUntil;
@@ -301,6 +378,7 @@ export class SpotifyService {
     this.userSessionGen += 1;
     this.devicesCacheGen += 1;
     this.settings.delete('spotify_tokens');
+    this.settings.delete('spotify_playlist_snapshot_id');
     this.userTokenRefreshInFlight = null;
     this.devicesCache = null;
     this.devicesInFlight = null;
@@ -957,6 +1035,7 @@ export class SpotifyService {
     this.settings.set('spotify_playlist_id', created.id);
     this.settings.set('spotify_playlist_linked', false);
     this.settings.set('spotify_seen_uris', []);
+    this.settings.delete('spotify_playlist_snapshot_id');
     return created.id;
   }
 
@@ -968,11 +1047,20 @@ export class SpotifyService {
     this.requireConfigured();
     if (!SPOTIFY_ID_RE.test(id)) throw new SpotifyError('ID de playlist do Spotify inválido', 400);
     if (!this.connected) throw new SpotifyError('Conecte uma conta Spotify primeiro', 409);
-    await this.api(`/playlists/${encodeURIComponent(id)}?fields=id`, {}, 'user');
+    const meta = await this.api<{ id?: string; snapshot_id?: string }>(
+      `/playlists/${encodeURIComponent(id)}?fields=id,snapshot_id`,
+      {},
+      'user',
+    );
     const current = await this.getPlaylistTracks(id, 500);
     this.settings.set('spotify_playlist_id', id);
     this.settings.set('spotify_playlist_linked', true);
     this.settings.set('spotify_seen_uris', []);
+    if (meta?.snapshot_id) {
+      this.settings.set('spotify_playlist_snapshot_id', meta.snapshot_id);
+    } else {
+      this.settings.delete('spotify_playlist_snapshot_id');
+    }
     this.markSeen(current.map((t) => t.spotifyUri).filter((u): u is string => !!u));
   }
 
@@ -989,14 +1077,30 @@ export class SpotifyService {
     this.markSeen(uris);
   }
 
-  /** Returns playlist tracks that weren't added by the jukebox itself nor imported before. */
+  /**
+   * Returns playlist tracks that weren't added by the jukebox itself nor imported before.
+   * Checks lightweight `snapshot_id` first so unchanged playlists never paginate `/items` (#191).
+   */
   async fetchNewPlaylistTracks(): Promise<SearchResult[]> {
     const playlistId = this.playlistId;
     if (!this.connected || !playlistId) return [];
+    const lastSnapshotId = this.settings.get<string>('spotify_playlist_snapshot_id');
+    const meta = await this.api<{ snapshot_id?: string }>(
+      `/playlists/${encodeURIComponent(playlistId)}?fields=snapshot_id`,
+      {},
+      'user',
+      { background: true },
+    );
+    if (meta?.snapshot_id && lastSnapshotId && meta.snapshot_id === lastSnapshotId) {
+      return [];
+    }
     const seen = new Set(this.settings.get<string[]>('spotify_seen_uris') ?? []);
     const tracks = await this.getPlaylistTracks(playlistId, 500);
     const fresh = tracks.filter((t) => t.spotifyUri && !seen.has(t.spotifyUri));
     this.markSeen(fresh.map((t) => t.spotifyUri!));
+    if (meta?.snapshot_id) {
+      this.settings.set('spotify_playlist_snapshot_id', meta.snapshot_id);
+    }
     return fresh;
   }
 
@@ -1098,6 +1202,7 @@ export class SpotifyService {
   private recordRateLimit(retryAfterHeader: string | null, method = 'GET', path = '/'): number {
     const cooldownSec = parseRetryAfterSec(retryAfterHeader);
     this.rateLimitedUntil = Math.max(this.rateLimitedUntil, Date.now() + cooldownSec * 1000);
+    this.settings.set('spotify_rate_limited_until', this.rateLimitedUntil);
     const normalizedMethod = method.toUpperCase();
     const rawHeader = retryAfterHeader?.trim() || 'ausente';
     const targetPath = path || '/';
@@ -1114,6 +1219,7 @@ export class SpotifyService {
     options: SpotifyApiOptions = {},
   ): Promise<T> {
     this.throwIfRateLimited();
+    await this.acquireRequestToken(Boolean(options.background));
     const token = await this.accessToken(kind);
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${token}`);
