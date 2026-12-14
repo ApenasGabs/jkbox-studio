@@ -194,6 +194,7 @@ describe('DiscoveryService & /api/discovery', () => {
       log: () => {},
       externalClassifierLookup: true,
     });
+    jukebox.spotify.maxRequestsPerMinute = 0;
     const app = createApp({ config, jukebox });
 
     // Local track already in library (with Ao Vivo suffix) -> must be deduplicated out!

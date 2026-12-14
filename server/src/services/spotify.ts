@@ -137,6 +137,7 @@ export type FetchFn = typeof fetch;
 
 interface SpotifyApiOptions {
   expectJson?: boolean;
+  background?: boolean;
 }
 
 const isPlaybackCommandRequest = (path: string, method?: string): boolean => {
@@ -213,6 +214,7 @@ export class SpotifyService {
   public backgroundMinTokens = DEFAULT_BACKGROUND_MIN_TOKENS;
   private bucketTokens = DEFAULT_BUCKET_CAPACITY;
   private bucketLastRefillMs = Date.now();
+  private bucketQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly config: Config['spotify'],
@@ -247,30 +249,43 @@ export class SpotifyService {
 
   private async acquireRequestToken(background = false): Promise<void> {
     if (this.maxRequestsPerMinute <= 0) return;
-    this.refillBucket();
-    if (background && this.bucketTokens < this.backgroundMinTokens) {
-      throw new SpotifyError(
-        'Orçamento de segurança do Spotify reservado para ações do usuário; tarefa de fundo adiada.',
-        429,
-        'RATE_LIMITED',
-      );
-    }
-    if (this.bucketTokens >= 1) {
+    const prev = this.bucketQueue;
+    let release!: () => void;
+    this.bucketQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      this.refillBucket();
+      if (background && this.bucketTokens < this.backgroundMinTokens) {
+        throw new SpotifyError(
+          'Orçamento de segurança do Spotify reservado para ações do usuário; tarefa de fundo adiada.',
+          429,
+          'RATE_LIMITED',
+        );
+      }
+      if (this.bucketTokens >= 1) {
+        this.bucketTokens -= 1;
+        return;
+      }
+      const ratePerMs = this.maxRequestsPerMinute / 60_000;
+      const waitMs = Math.ceil((1 - this.bucketTokens) / ratePerMs);
+      if (waitMs > 5_000) {
+        throw new SpotifyError(
+          `Limite interno de segurança do Spotify atingido; aguarde ${Math.ceil(waitMs / 1000)}s.`,
+          429,
+          'RATE_LIMITED',
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      this.refillBucket();
+      if (this.bucketTokens < 1) {
+        throw new SpotifyError('Limite interno de segurança do Spotify atingido; tente novamente em instantes.', 429, 'RATE_LIMITED');
+      }
       this.bucketTokens -= 1;
-      return;
+    } finally {
+      release();
     }
-    const ratePerMs = this.maxRequestsPerMinute / 60_000;
-    const waitMs = Math.ceil((1 - this.bucketTokens) / ratePerMs);
-    if (waitMs > 5_000) {
-      throw new SpotifyError(
-        `Limite interno de segurança do Spotify atingido; aguarde ${Math.ceil(waitMs / 1000)}s.`,
-        429,
-        'RATE_LIMITED',
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
-    this.refillBucket();
-    this.bucketTokens = Math.max(0, this.bucketTokens - 1);
   }
 
   get isRateLimited(): boolean {
@@ -1074,6 +1089,7 @@ export class SpotifyService {
       `/playlists/${encodeURIComponent(playlistId)}?fields=snapshot_id`,
       {},
       'user',
+      { background: true },
     );
     if (meta?.snapshot_id && lastSnapshotId && meta.snapshot_id === lastSnapshotId) {
       return [];
@@ -1203,7 +1219,7 @@ export class SpotifyService {
     options: SpotifyApiOptions = {},
   ): Promise<T> {
     this.throwIfRateLimited();
-    await this.acquireRequestToken(false);
+    await this.acquireRequestToken(Boolean(options.background));
     const token = await this.accessToken(kind);
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${token}`);
