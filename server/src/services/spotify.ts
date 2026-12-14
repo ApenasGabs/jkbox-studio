@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Config } from '../config.js';
 import type { Settings } from '../db.js';
+import type { DebugLogger } from './debugLogger.js';
 import { artistsMatch, normalizeArtistForMatch } from '../lib/artistMatch.js';
 import { SPOTIFY_ID_RE } from '../lib/validate.js';
 import type { SearchResult, SpotifyDevice, SpotifyPlaybackState, SpotifyQueueState } from '../types.js';
@@ -211,6 +212,7 @@ export class SpotifyService {
   /** Proactive client-side token bucket to keep API usage safely below Spotify dev-mode limits (#191). */
   public maxRequestsPerMinute = DEFAULT_MAX_REQUESTS_PER_MINUTE;
   public bucketCapacity = DEFAULT_BUCKET_CAPACITY;
+  public debugLogger?: DebugLogger;
   public backgroundMinTokens = DEFAULT_BACKGROUND_MIN_TOKENS;
   private bucketTokens = DEFAULT_BUCKET_CAPACITY;
   private bucketLastRefillMs = Date.now();
@@ -1209,6 +1211,14 @@ export class SpotifyService {
     this.logger(
       `[spotify] 429 em ${normalizedMethod} ${targetPath} (Retry-After: ${rawHeader} -> cooldown ${cooldownSec}s)`,
     );
+    this.debugLogger?.recordError('spotify', 'spotify_429', {
+      method: normalizedMethod,
+      path: targetPath.split('?')[0],
+      retryAfter: rawHeader,
+      cooldownSec,
+      bucketTokens: Math.round(this.bucketTokens * 100) / 100,
+      bucketCapacity: this.bucketCapacity,
+    });
     return cooldownSec;
   }
 
@@ -1226,10 +1236,21 @@ export class SpotifyService {
     if (init.body !== undefined && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
+    const startedAt = Date.now();
     const res = await this.fetchFn(`${API}${path}`, {
       ...init,
       headers,
     });
+    if (this.debugLogger?.isEnabled()) {
+      this.debugLogger.record('spotify', 'spotify_api_call', res.ok ? 'info' : 'warn', {
+        method: (init.method ?? 'GET').toUpperCase(),
+        path: path.split('?')[0],
+        status: res.status,
+        durationMs: Date.now() - startedAt,
+        bucketTokens: Math.round(this.bucketTokens * 100) / 100,
+        bucketCapacity: this.bucketCapacity,
+      });
+    }
     if (!res.ok) {
       let detail = '';
       let reason = '';

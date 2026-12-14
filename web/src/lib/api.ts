@@ -45,6 +45,8 @@ import type {
   MediaStatus,
   SystemUpdateApplyResult,
   SystemUpdateStatus,
+  DebugSummary,
+  ClientDebugEvent,
 } from './types';
 
 const CLIENT_KEY = 'jkbox.clientId';
@@ -281,11 +283,29 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
-  updateHostSettings: (settings: { autoDjEnabled: boolean }) =>
-    request<{ autoDjEnabled: boolean }>('/api/host/settings', {
+  updateHostSettings: (settings: { autoDjEnabled?: boolean; debugMode?: boolean }) =>
+    request<{ autoDjEnabled: boolean; debugMode: boolean; debugModeSource: 'env' | 'settings' }>('/api/host/settings', {
       method: 'PATCH',
       body: JSON.stringify(settings),
     }),
+  debugSummary: () => request<DebugSummary>('/api/debug/summary'),
+  debugClear: () => post<{ ok: boolean; deletedFiles: number }>('/api/debug/clear'),
+  debugExport: async (format: 'jsonl' | 'json' = 'jsonl'): Promise<{ blob: Blob; filename: string }> => {
+    const headers: Record<string, string> = {};
+    const pin = getHostPin();
+    if (pin) headers['x-host-pin'] = pin;
+    const res = await fetch(`/api/debug/export?format=${format}`, { headers });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new ApiError(body.error ?? `Erro ${res.status}`, res.status, body.code);
+    }
+    const disposition = res.headers.get('Content-Disposition') ?? '';
+    const match = /filename="?([^"]+)"?/i.exec(disposition);
+    const filename = match?.[1] ?? `jkbox-debug.${format}`;
+    return { blob: await res.blob(), filename };
+  },
+  sendDebugClientEvents: (events: ClientDebugEvent[]) =>
+    post<{ ok: boolean; recorded: number } | undefined>('/api/debug/client-events', { events }),
   updateHostname: (patch: { hostname?: string; useForQr?: boolean }) =>
     request<{ mdns: MdnsStatus }>('/api/config/hostname', {
       method: 'PATCH',

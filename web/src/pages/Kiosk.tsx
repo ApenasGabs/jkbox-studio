@@ -95,6 +95,7 @@ import {
   resolveSmartShuffleEnabled,
   useJukebox,
 } from '../lib/useJukebox';
+import { createDebugTelemetry, type DebugTelemetryClient } from '../lib/debugTelemetry';
 import { useKioskInput } from '../lib/useKioskInput';
 import { createStandbyWakeTrigger } from '../lib/kioskStandby';
 import {
@@ -191,6 +192,7 @@ export function Kiosk() {
     kioskSettings: liveKioskSettings,
     standby,
     setStandby,
+    debugMode: wsDebugMode,
     position,
     downloads,
     lyricsOffset,
@@ -206,6 +208,21 @@ export function Kiosk() {
     subscribeKioskControl,
   } = useJukebox();
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const effectiveDebugMode = wsDebugMode ?? Boolean(config?.debugMode);
+  const debugModeRef = useRef(effectiveDebugMode);
+  debugModeRef.current = effectiveDebugMode;
+  const telemetryRef = useRef<DebugTelemetryClient | null>(null);
+  useEffect(() => {
+    const telemetry = createDebugTelemetry({
+      page: 'kiosk',
+      isEnabled: () => debugModeRef.current,
+    });
+    telemetryRef.current = telemetry;
+    return () => {
+      telemetryRef.current = null;
+      telemetry.destroy();
+    };
+  }, []);
   const [qrModeOverride, setQrModeOverride] = useState<QrAddressMode | null>(null);
   const [unlocked, setUnlocked] = useState<boolean>(() => detectInitialKioskAutoUnlock());
   const [playing, setPlaying] = useState(false);
@@ -1869,6 +1886,12 @@ export function Kiosk() {
           if (isSpotifyOutput || !current || current.track.status !== 'ready' || !audioRef.current?.getAttribute('src')) {
             return;
           }
+          telemetryRef.current?.report({
+            kind: 'error',
+            event: 'media_audio_error',
+            level: 'error',
+            data: { trackId: current.trackId, title: current.track.title },
+          });
           toast.show(`Não foi possível tocar "${current.track.title}". Pulando…`, true);
           const id = current.id;
           window.setTimeout(() => api.ended(id).catch(() => {}), 2000);
@@ -2172,6 +2195,12 @@ export function Kiosk() {
                   ) {
                     return;
                   }
+                  telemetryRef.current?.report({
+                    kind: 'error',
+                    event: 'media_video_error',
+                    level: 'error',
+                    data: { trackId: visualCurrent.trackId, title: visualCurrent.track.title },
+                  });
                   setVideoFailedQueueId(visualCurrent.id);
                   toast.show(
                     isSpotifyOutput ? 'Videoclipe indisponível no momento.' : 'Videoclipe indisponível — reproduzindo áudio.',

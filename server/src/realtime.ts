@@ -82,7 +82,8 @@ export type ServerMessage =
   | { type: 'network'; network: EffectivePublicUrlResult }
   | { type: 'kiosk_control'; control: KioskControl }
   | { type: 'youtube_login'; youtubeLogin: YoutubeLoginStateEvent }
-  | { type: 'library_updated'; deletedTrackIds: string[] };
+  | { type: 'library_updated'; deletedTrackIds: string[] }
+  | { type: 'debug_mode'; debugMode: boolean };
 
 export type ClientMessage =
   | { type: 'progress'; queueId: number; positionSec: number; paused: boolean }
@@ -236,6 +237,8 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
   jukebox.on('library_deleted', onLibraryDeleted);
   const onStandby = (standby: boolean) => broadcast({ type: 'standby', standby });
   jukebox.on('standby', onStandby);
+  const onDebugMode = (debugMode: boolean) => broadcast({ type: 'debug_mode', debugMode });
+  jukebox.on('debug_mode', onDebugMode);
   queue.on('progress', (positionSec, paused) => broadcast({ type: 'progress', positionSec, paused }));
   const onDownload = (track: { id: string; status: string; progress: number; error: string | null }) =>
     broadcast({ type: 'download', trackId: track.id, status: track.status, progress: track.progress, error: track.error });
@@ -318,6 +321,12 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
       JSON.stringify({
         type: 'smart_shuffle',
         smartShuffle: jukebox.smartShuffleState,
+      } satisfies ServerMessage),
+    );
+    socket.send(
+      JSON.stringify({
+        type: 'debug_mode',
+        debugMode: jukebox.debugMode,
       } satisfies ServerMessage),
     );
     if (options.mdns) {

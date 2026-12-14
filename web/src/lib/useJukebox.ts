@@ -125,6 +125,7 @@ export function useJukebox() {
   const [kioskSettings, setKioskSettings] = useState<KioskSettings | null>(null);
   const [guestLimits, setGuestLimits] = useState<GuestLimitsConfig | null>(null);
   const [standby, setStandby] = useState(false);
+  const [debugMode, setDebugMode] = useState<boolean | null>(null);
   const [position, setPosition] = useState({ positionSec: 0, paused: false });
   const [downloads, setDownloads] = useState<Record<string, DownloadInfo>>({});
   /** Bumped whenever the server's download queue order/priorities change (refetch GET /api/downloads). */
@@ -279,6 +280,8 @@ export function useJukebox() {
           if (msg.youtubeLogin && typeof msg.youtubeLogin === 'object') {
             setYoutubeLogin(msg.youtubeLogin);
           }
+        } else if (msg.type === 'debug_mode') {
+          setDebugMode(Boolean(msg.debugMode));
         }
       };
       ws.onclose = () => {
@@ -319,6 +322,8 @@ export function useJukebox() {
     setGuestLimits,
     standby,
     setStandby,
+    debugMode,
+    setDebugMode,
     position,
     downloads,
     downloadQueue,

@@ -149,6 +149,7 @@ import {
   resolveSmartShuffleEnabled,
   useJukebox,
 } from '../lib/useJukebox';
+import { createDebugTelemetry } from '../lib/debugTelemetry';
 import { useTrackLyrics } from '../lib/useTrackLyrics';
 
 function trackToSearchResult(track: Track): SearchResult {
@@ -245,6 +246,8 @@ export const Remote = ({
     setGuestLimits,
     standby,
     setStandby,
+    debugMode: wsDebugMode,
+    setDebugMode: setWsDebugMode,
     position,
     downloads: liveDownloads,
     downloadQueue,
@@ -262,6 +265,16 @@ export const Remote = ({
   const downloads =
     Object.keys(liveDownloads).length > 0 ? liveDownloads : (initialDownloads ?? liveDownloads);
   const [config, setConfig] = useState<AppConfig | null>(initialConfig);
+  const effectiveDebugMode = wsDebugMode ?? Boolean(config?.debugMode);
+  const debugModeRef = useRef(effectiveDebugMode);
+  debugModeRef.current = effectiveDebugMode;
+  useEffect(() => {
+    const telemetry = createDebugTelemetry({
+      page: 'remote',
+      isEnabled: () => debugModeRef.current,
+    });
+    return () => telemetry.destroy();
+  }, []);
   const [view, setView] = useState<'search' | 'queue' | 'lyrics' | 'history'>(initialView);
   const [name, setNameState] = useState(() => initialName ?? readInitialGuestName());
   const [query, setQuery] = useState('');
@@ -2557,6 +2570,14 @@ export const Remote = ({
           }}
           onOpenYoutubeRemoteLogin={() => {
             setYoutubeLoginModalOpen(true);
+          }}
+          debugMode={effectiveDebugMode}
+          onToggleDebugMode={async (enabled) => {
+            const res = await api.updateHostSettings({ debugMode: enabled });
+            setWsDebugMode(res.debugMode);
+            setConfig((prev) =>
+              prev ? { ...prev, debugMode: res.debugMode, debugModeSource: res.debugModeSource } : prev,
+            );
           }}
           onClose={() => setHostPanelOpen(false)}
         />
