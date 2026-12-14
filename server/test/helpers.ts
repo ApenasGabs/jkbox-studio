@@ -108,5 +108,6 @@ export function setup(env: Record<string, string> = {}, fetchFn?: FetchFn) {
     externalClassifierLookup: Boolean(fetchFn),
   });
   jukebox.coverReviewSpotifyPacingMs = 0;
+  jukebox.spotify.maxRequestsPerMinute = 0;
   return { config, media, jukebox };
 }

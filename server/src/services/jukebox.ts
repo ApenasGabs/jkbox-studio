@@ -123,8 +123,8 @@ function parsePlaylistPriority(raw: unknown, fallback: PlaylistDownloadPriority)
   throw new PlaylistError('priority deve ser "high", "normal" ou "low"', 400);
 }
 const DEFAULT_PLAYLIST_IMPORT_MAX_TRACKS = 500;
-const DEFAULT_SPOTIFY_POLL_MS = 5000;
-const DEFAULT_SPOTIFY_FOLLOW_IDLE_POLL_MS = 10_000;
+const DEFAULT_SPOTIFY_POLL_MS = 10_000;
+const DEFAULT_SPOTIFY_FOLLOW_IDLE_POLL_MS = 30_000;
 const SPOTIFY_FOLLOW_QUEUE_REFRESH_MS = 25_000;
 const SPOTIFY_FOLLOW_LOOKAHEAD_COUNT = 3;
 const SPOTIFY_START_GRACE_MS = 5000;
@@ -308,7 +308,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private standbyPowerCheckInFlight = false;
   public standbyTransitionGraceMs = 5_000;
   public standbyPowerPollMs = 3_000;
-  public standbySpotifyPollMs = 30_000;
+  public standbySpotifyPollMs = 60_000;
   public displayPower: DisplayPowerService = new DisplayPowerService();
   private autocategorizeInFlight: Promise<AutocategorizeSummary> | null = null;
   private autocategorizeInFlightForce = false;
@@ -3160,14 +3160,14 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     const resolvedSpotify =
       spotifyTrackIdsToResolve.size > 0 ? await this.spotify.resolveTrackCovers([...spotifyTrackIdsToResolve]) : new Map();
 
-    // Match YouTube tracks lacking a spotifyUri against Spotify sequentially with pacing to respect API limits (#185).
+    // Match YouTube tracks lacking a spotifyUri against Spotify sequentially with pacing to respect API limits (#185, #191).
     const youtubeMatched = new Map<string, SearchResult>();
-    if (youtubeTracksNeedingMatch.length > 0 && this.spotify.configured && !this.spotify.isRateLimited) {
+    if (youtubeTracksNeedingMatch.length > 0 && this.spotify.configured && this.spotify.hasBackgroundBudget()) {
       for (let i = 0; i < youtubeTracksNeedingMatch.length; i += 1) {
-        if (this.spotify.isRateLimited) break;
+        if (!this.spotify.hasBackgroundBudget()) break;
         if (i > 0 && this.coverReviewSpotifyPacingMs > 0) {
           await new Promise((resolve) => setTimeout(resolve, this.coverReviewSpotifyPacingMs));
-          if (this.spotify.isRateLimited) break;
+          if (!this.spotify.hasBackgroundBudget()) break;
         }
         const track = youtubeTracksNeedingMatch[i]!;
         try {
@@ -3176,7 +3176,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         } catch {
           // Keep YouTube thumbnail fallback on Spotify lookup failures.
         }
-        if (this.spotify.isRateLimited) break;
+        if (!this.spotify.hasBackgroundBudget()) break;
       }
     }
 
@@ -3444,7 +3444,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   startSpotifyImport(intervalSec: number): void {
     if (intervalSec <= 0 || !this.spotify.configured) return;
     this.importTimer = setInterval(() => {
-      if (!this.spotify.connected || !this.spotify.playlistId || this.spotify.isRateLimited) return;
+      if (this._standby || !this.spotify.connected || !this.spotify.playlistId || !this.spotify.hasBackgroundBudget()) return;
       this.importFromSpotify()
         .then((n) => n > 0 && this.log(`[spotify] ${n} faixa(s) importada(s) da playlist compartilhada`))
         .catch((err) => this.log(`[spotify] falha ao importar playlist: ${errorMessage(err)}`));

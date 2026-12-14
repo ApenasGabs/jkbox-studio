@@ -20,6 +20,22 @@ export function resolveRateLimitRemainingSec(spotify: RateLimitSnapshot, nowMs =
 }
 
 /**
+ * Formats a cooldown duration in seconds into a compact human-readable label (e.g. `4h 07min`,
+ * `2min 05s`, `45s`) so multi-hour Spotify Retry-After windows are easy to read (#191).
+ */
+export function formatRateLimitDuration(totalSec: number): string {
+  const sec = Math.max(0, Math.ceil(totalSec));
+  if (sec < 60) return `${sec}s`;
+  const hours = Math.floor(sec / 3600);
+  const minutes = Math.floor((sec % 3600) / 60);
+  const remSec = sec % 60;
+  if (hours > 0) {
+    return minutes > 0 ? `${hours}h ${String(minutes).padStart(2, '0')}min` : `${hours}h`;
+  }
+  return remSec > 0 ? `${minutes}min ${String(remSec).padStart(2, '0')}s` : `${minutes}min`;
+}
+
+/**
  * Starts a 1-second interval that emits the remaining seconds until reaching 0, then clears itself.
  * Returns a cleanup function to cancel the interval early.
  */

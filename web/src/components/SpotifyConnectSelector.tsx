@@ -6,7 +6,7 @@ import {
   spotifyDeviceLabel,
 } from '../lib/spotifyConnect';
 import type { AppConfig, PlaybackOutput, SpotifyDevice } from '../lib/types';
-import { useSpotifyRateLimitCountdown } from '../lib/useSpotifyRateLimit';
+import { formatRateLimitDuration, useSpotifyRateLimitCountdown } from '../lib/useSpotifyRateLimit';
 import { useSpotifyVolumeControl } from '../lib/useSpotifyVolume';
 import { EyeIcon, MonitorIcon, RefreshIcon, SpeakerIcon, VolumeDownIcon, VolumeUpIcon } from './Icons';
 
@@ -160,7 +160,7 @@ export function SpotifyConnectSelector({
           data-testid="spotify-connect-rate-limit-banner"
           className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200"
         >
-          Spotify em cooldown (429): aguardando {rateLimitRemainingSec}s para retomar consultas.
+          Spotify em cooldown (429): aguardando {formatRateLimitDuration(rateLimitRemainingSec)} para retomar consultas. YouTube e Acervo Local seguem normais.
         </div>
       )}
 

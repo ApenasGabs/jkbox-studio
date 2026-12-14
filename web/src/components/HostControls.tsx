@@ -22,7 +22,7 @@ import type {
   PlaylistSummary,
   SpotifyStatus,
 } from '../lib/types';
-import { useSpotifyRateLimitCountdown } from '../lib/useSpotifyRateLimit';
+import { formatRateLimitDuration, useSpotifyRateLimitCountdown } from '../lib/useSpotifyRateLimit';
 import { ChevronDownIcon, ChevronRightIcon, ExternalLinkIcon, ImageIcon, LibraryIcon, MicIcon, SparkleIcon } from './Icons';
 
 /** Shared Host controls used by the Kiosk (`⚙︎ Host`) and the Main Controller (`/remote`). */
@@ -407,7 +407,7 @@ export function SpotifyAccountPanel({ spotify, onChanged, run }: SpotifyAccountP
           data-testid="spotify-rate-limit-banner"
           className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200"
         >
-          Spotify limitou temporariamente as requisições (429). Aguardando {rateLimitRemainingSec}s para retomar chamadas automaticamente.
+          Spotify limitou temporariamente as requisições (429). Aguardando {formatRateLimitDuration(rateLimitRemainingSec)} para retomar chamadas automaticamente. YouTube e Acervo Local continuam funcionando normalmente.
         </div>
       )}
       {!spotify?.configured && (
