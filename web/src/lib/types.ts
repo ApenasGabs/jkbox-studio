@@ -387,6 +387,8 @@ export interface AppConfig {
   kioskSettings?: KioskSettings;
   guestLimits?: GuestLimitsConfig;
   standby?: boolean;
+  debugMode?: boolean;
+  debugModeSource?: 'env' | 'settings';
   spotify: SpotifyStatus;
   mdns?: MdnsStatus | null;
 }
@@ -485,7 +487,8 @@ export type ServerMessage =
   | { type: 'network'; network: NetworkInfo }
   | { type: 'kiosk_control'; control: KioskControl }
   | { type: 'youtube_login'; youtubeLogin: YoutubeLoginStateEvent }
-  | { type: 'library_updated'; deletedTrackIds: string[] };
+  | { type: 'library_updated'; deletedTrackIds: string[] }
+  | { type: 'debug_mode'; debugMode: boolean };
 
 export type HostPinSource = 'env' | 'auto' | 'none';
 
@@ -571,4 +574,42 @@ export interface SystemUpdateApplyResult {
   updating: boolean;
   message: string;
   command?: string;
+}
+
+export type DebugEventCategory =
+  | 'feature'
+  | 'http_error'
+  | 'ytdlp_error'
+  | 'spotify'
+  | 'client_error'
+  | 'health'
+  | 'system';
+
+export interface DebugEvent {
+  ts: string;
+  category: DebugEventCategory;
+  event: string;
+  level: 'info' | 'warn' | 'error';
+  data?: Record<string, unknown>;
+}
+
+export interface DebugSummary {
+  enabled: boolean;
+  source: 'env' | 'settings';
+  totalEvents: number;
+  totalSizeBytes: number;
+  fileCount: number;
+  topFeatures: Array<{ feature: string; count: number }>;
+  errorCounts: Record<string, number>;
+  recentErrors: DebugEvent[];
+  lastHealth: DebugEvent | null;
+  liveHealth?: Record<string, unknown>;
+}
+
+export interface ClientDebugEvent {
+  kind?: 'error' | 'feature';
+  event: string;
+  page?: 'remote' | 'kiosk';
+  level?: 'info' | 'warn' | 'error';
+  data?: Record<string, unknown>;
 }

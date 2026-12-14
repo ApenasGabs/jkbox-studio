@@ -119,6 +119,9 @@ async function main() {
   );
 
   const alexa = await startAlexaRadio(config, jukebox);
+  jukebox.startHealthMonitor(5 * 60 * 1000, () => ({
+    alexaEnabled: Boolean(alexa),
+  }));
 
   const shutdown = () => {
     writeStdout('[jkbox] encerrando...');

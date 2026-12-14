@@ -52,6 +52,8 @@ export interface Config {
   hostnameHelper: string;
   updateRepo: string;
   versionFile: string;
+  /** Optional env override for Modo Debug (`DEBUG_MODE=true|false`), null when controlled by Host settings (#193). */
+  debugModeEnv: boolean | null;
   /** Alexa "modo rádio" (#157): dedicated listener exposing only the radio stream + skill endpoint. */
   alexa: AlexaConfig;
   spotify: {
@@ -141,9 +143,16 @@ const parseOptionalPort = (value: string | undefined): number | null => {
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : null;
 };
 
-const parseBooleanFlag = (value: string | undefined): boolean => {
+const parseOptionalBooleanFlag = (value: string | undefined): boolean | null => {
   const normalized = (value ?? '').trim().toLowerCase();
-  return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+  if (!normalized) return null;
+  if (normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on') return true;
+  if (normalized === '0' || normalized === 'false' || normalized === 'no' || normalized === 'off') return false;
+  return null;
+};
+
+const parseBooleanFlag = (value: string | undefined): boolean => {
+  return parseOptionalBooleanFlag(value) === true;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -206,6 +215,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     hostnameHelper: (env.JKBOX_HOSTNAME_HELPER ?? '').trim(),
     updateRepo: (env.JKBOX_REPO || 'ApenasGabs/jkbox-studio').trim(),
     versionFile: env.JKBOX_VERSION_FILE || path.join(env.JKBOX_BASE_DIR || '/opt/jkbox', 'current', 'VERSION'),
+    debugModeEnv: parseOptionalBooleanFlag(env.DEBUG_MODE),
     alexa: loadAlexaConfig(env),
     spotify: {
       clientId: env.SPOTIFY_CLIENT_ID ?? '',

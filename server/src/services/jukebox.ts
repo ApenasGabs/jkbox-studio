@@ -15,6 +15,7 @@ import {
   normalizeKioskSettings,
 } from '../lib/kioskSettings.js';
 import type { Settings } from '../db.js';
+import type { DebugLogger } from './debugLogger.js';
 import { DEFAULT_AUTO_DJ_RECENT_WINDOW, isGospelGenre, pickAutoDjTrack } from '../lib/autoDj.js';
 import { parseInput } from '../lib/parseInput.js';
 import {
@@ -107,6 +108,7 @@ export interface JukeboxEvents {
   smart_shuffle: [state: SmartShuffleState];
   library_deleted: [trackIds: string[]];
   standby: [standby: boolean];
+  debug_mode: [debugMode: boolean];
 }
 
 const MAX_BATCH = 50;
@@ -327,6 +329,10 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   public coverReviewSpotifyPacingMs = 250;
   /** Root data directory; disk deletions on track removal are strictly confined inside this path (#150). */
   public dataDir?: string;
+  /** Structured local debug logger & telemetry (#193). */
+  public debugLogger?: DebugLogger;
+  private healthMonitorTimer: NodeJS.Timeout | null = null;
+  private healthExtraProvider?: () => Record<string, unknown>;
   private lyricsBackfill: Promise<LyricsPrefetchSummary> | null = null;
 
   constructor(
@@ -392,6 +398,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
     });
     downloads.on('failed', (track) => {
+      this.debugLogger?.recordError('ytdlp_error', 'ytdlp_download_failed', {
+        trackId: track.id,
+        youtubeId: track.youtubeId ?? null,
+        title: track.title,
+        error: track.error ?? 'Erro desconhecido no download',
+      });
       if (this._playbackOutput.type !== 'spotify_follow' && this.hasActiveTrack(new Set([track.id])) && queue.isIdleWithoutPlayable()) {
         this.maybeEnqueueAutoDj();
       }
@@ -3452,8 +3464,61 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     this.importTimer.unref();
   }
 
+  get debugMode(): boolean {
+    return this.debugLogger?.isEnabled() ?? false;
+  }
+
+  get debugModeSource(): 'env' | 'settings' {
+    return this.debugLogger?.source() ?? 'settings';
+  }
+
+  setDebugMode(enabled: boolean): boolean {
+    if (!this.debugLogger) return false;
+    const effective = this.debugLogger.setEnabled(enabled);
+    this.emit('debug_mode', effective);
+    return effective;
+  }
+
+  collectHealthSnapshot(extra?: Record<string, unknown>): Record<string, unknown> {
+    const mem = process.memoryUsage();
+    const queueState = this.queue.state();
+    const spotifyStatus = this.spotify.status();
+    return {
+      memoryMb: {
+        rss: Math.round(mem.rss / (1024 * 1024)),
+        heapUsed: Math.round(mem.heapUsed / (1024 * 1024)),
+        heapTotal: Math.round(mem.heapTotal / (1024 * 1024)),
+      },
+      queueSize: queueState.queue.length + (queueState.nowPlaying ? 1 : 0),
+      downloadsActive: this.downloads.activeCount,
+      standby: this._standby,
+      playbackOutput: this._playbackOutput.type,
+      spotify: {
+        configured: spotifyStatus.configured,
+        connected: spotifyStatus.connected,
+        rateLimitedUntil: spotifyStatus.rateLimitedUntil ?? null,
+      },
+      ...(this.healthExtraProvider ? this.healthExtraProvider() : {}),
+      ...(extra ?? {}),
+    };
+  }
+
+  startHealthMonitor(intervalMs = 5 * 60 * 1000, extraProvider?: () => Record<string, unknown>): void {
+    if (this.healthMonitorTimer) clearInterval(this.healthMonitorTimer);
+    this.healthExtraProvider = extraProvider;
+    this.healthMonitorTimer = setInterval(() => {
+      if (!this.debugLogger?.isEnabled()) return;
+      this.debugLogger.record('health', 'health_snapshot', 'info', this.collectHealthSnapshot());
+    }, intervalMs);
+    this.healthMonitorTimer.unref();
+  }
+
   stop(): void {
     if (this.importTimer) clearInterval(this.importTimer);
+    if (this.healthMonitorTimer) {
+      clearInterval(this.healthMonitorTimer);
+      this.healthMonitorTimer = null;
+    }
     this.clearAutoStandbyTimer();
     this.stopStandbyPowerMonitor();
     this.stopSpotifyPolling();

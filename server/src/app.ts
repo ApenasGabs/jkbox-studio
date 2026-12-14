@@ -107,6 +107,43 @@ export const createApp = ({
 
   const api = express.Router();
 
+  // Log HTTP 4xx/5xx responses with latency when Modo Debug is enabled (#193).
+  api.use((req, res, next) => {
+    const logger = jukebox.debugLogger;
+    if (!logger?.isEnabled()) return next();
+    const startedAt = Date.now();
+    res.on('finish', () => {
+      if (!logger.isEnabled() || res.statusCode < 400) return;
+      const routePath = (req.route as { path?: string } | undefined)?.path ?? req.path;
+      logger.record('http_error', `http_${res.statusCode}`, res.statusCode >= 500 ? 'error' : 'warn', {
+        method: req.method,
+        path: routePath,
+        status: res.statusCode,
+        durationMs: Date.now() - startedAt,
+      });
+    });
+    next();
+  });
+
+  // Simple per-IP rate limiter for client debug telemetry batches (#193).
+  const clientDebugBuckets = new Map<string, { count: number; resetAt: number }>();
+  const allowClientDebugBatch = (ip: string): boolean => {
+    const now = Date.now();
+    if (clientDebugBuckets.size > 500) {
+      for (const [key, entry] of clientDebugBuckets) {
+        if (entry.resetAt <= now) clientDebugBuckets.delete(key);
+      }
+    }
+    const existing = clientDebugBuckets.get(ip);
+    if (!existing || existing.resetAt <= now) {
+      clientDebugBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (existing.count >= 30) return false;
+    existing.count += 1;
+    return true;
+  };
+
   api.get('/health', (_req, res) => {
     res.json({ ok: true, version, downloadsActive: downloads.activeCount });
   });
@@ -134,6 +171,8 @@ export const createApp = ({
       kioskSettings: jukebox.kioskSettings,
       guestLimits: jukebox.guestLimits,
       standby: jukebox.standby,
+      debugMode: jukebox.debugMode,
+      debugModeSource: jukebox.debugModeSource,
       spotify: spotify.status(),
       mdns: mdns?.status() ?? null,
     });
@@ -320,6 +359,7 @@ export const createApp = ({
       return void res.status(400).json({ error: 'on deve ser booleano' });
     }
     jukebox.setStandby(on, 'api');
+    jukebox.debugLogger?.recordFeature('standby_toggle', { on });
     res.json({ ok: true, standby: jukebox.standby });
   });
 
@@ -335,6 +375,11 @@ export const createApp = ({
     const parsed = parseKioskSettingsPatch(req.body);
     if (!parsed.ok) return void res.status(400).json({ error: parsed.error });
     const kioskSettings = jukebox.updateKioskSettings(parsed.patch);
+    if (parsed.patch.localRadioMode !== undefined) {
+      jukebox.debugLogger?.recordFeature('local_radio_toggle', { enabled: kioskSettings.localRadioMode });
+    } else {
+      jukebox.debugLogger?.recordFeature('kiosk_settings_update');
+    }
     res.json({ kioskSettings });
   });
 
@@ -346,12 +391,29 @@ export const createApp = ({
   });
 
   api.patch('/host/settings', requireHost, (req, res) => {
-    const { autoDjEnabled } = req.body ?? {};
-    if (typeof autoDjEnabled !== 'boolean') {
+    const { autoDjEnabled, debugMode } = req.body ?? {};
+    if (autoDjEnabled === undefined && debugMode === undefined) {
+      return void res.status(400).json({ error: 'autoDjEnabled ou debugMode deve ser informado' });
+    }
+    if (autoDjEnabled !== undefined && typeof autoDjEnabled !== 'boolean') {
       return void res.status(400).json({ error: 'autoDjEnabled deve ser booleano' });
     }
-    jukebox.setAutoDjEnabled(autoDjEnabled);
-    res.json({ autoDjEnabled: jukebox.autoDjEnabled });
+    if (debugMode !== undefined && typeof debugMode !== 'boolean') {
+      return void res.status(400).json({ error: 'debugMode deve ser booleano' });
+    }
+    if (typeof autoDjEnabled === 'boolean') {
+      jukebox.setAutoDjEnabled(autoDjEnabled);
+      jukebox.debugLogger?.recordFeature('autodj_toggle', { enabled: autoDjEnabled });
+    }
+    if (typeof debugMode === 'boolean') {
+      jukebox.setDebugMode(debugMode);
+    }
+    res.json({
+      autoDjEnabled: jukebox.autoDjEnabled,
+      ...(debugMode !== undefined
+        ? { debugMode: jukebox.debugMode, debugModeSource: jukebox.debugModeSource }
+        : {}),
+    });
   });
 
   api.post('/config/autodj', requireHost, (req, res) => {
@@ -425,6 +487,10 @@ export const createApp = ({
       ...(shouldUpdateSubgenre ? { subgenre: nextSubgenre } : {}),
       ...(rawPlaylistId !== undefined ? { playlistId: nextPlaylistId } : {}),
     });
+    jukebox.debugLogger?.recordFeature('autodj_config', {
+      enabled: jukebox.autoDjEnabled,
+      mode: jukebox.autoDjMode,
+    });
 
     res.json({
       autoDjEnabled: jukebox.autoDjEnabled,
@@ -445,6 +511,7 @@ export const createApp = ({
       return void res.status(400).json({ error: 'enabled deve ser booleano' });
     }
     res.json(jukebox.setSmartShuffleEnabled(enabled));
+    jukebox.debugLogger?.recordFeature('smart_shuffle_toggle', { enabled });
   });
 
   api.get('/state', (_req, res) => {
@@ -466,7 +533,12 @@ export const createApp = ({
       if (source === 'spotify' && !spotify.configured) {
         return void res.status(503).json({ error: 'Spotify não configurado', results: [], errors: {} });
       }
-      res.json(await jukebox.search(str(req.query.q), source));
+      const searchRes = await jukebox.search(str(req.query.q), source);
+      jukebox.debugLogger?.recordFeature(`search_${source}`, {
+        source,
+        resultCount: searchRes.results.length,
+      });
+      res.json(searchRes);
     } catch (err) {
       next(err);
     }
@@ -924,6 +996,11 @@ export const createApp = ({
       if (playNext === true && jukebox.playbackOutput.type === 'local') {
         jukebox.wakeFromStandby('play_next');
       }
+      jukebox.debugLogger?.recordFeature(isHost(req) ? 'enqueue_host' : 'enqueue_guest', {
+        source: result?.source ?? outcome.item?.track?.source ?? 'unknown',
+        duplicate: outcome.duplicate,
+        playNext: playNext === true,
+      });
       res.status(outcome.duplicate ? 200 : 201).json(outcome);
     } catch (err) {
       next(err);
@@ -993,6 +1070,7 @@ export const createApp = ({
   });
 
   api.delete('/queue', requireHost, (_req, res) => {
+    jukebox.debugLogger?.recordFeature('clear_queue');
     res.json(queue.clearQueue());
   });
 
@@ -1000,6 +1078,7 @@ export const createApp = ({
     try {
       const undoToken = str(req.body?.undoToken).trim();
       if (!undoToken) throw new QueueError('undoToken obrigatório', 400);
+      jukebox.debugLogger?.recordFeature('restore_queue');
       res.json(queue.restoreClearedQueue(undoToken));
     } catch (err) {
       next(err);
@@ -1192,6 +1271,7 @@ export const createApp = ({
         return void res.status(503).json({ error: 'Spotify não configurado (defina SPOTIFY_CLIENT_ID e SPOTIFY_CLIENT_SECRET)' });
       }
       const playbackOutput = await jukebox.setPlaybackOutput(deviceId);
+      jukebox.debugLogger?.recordFeature('spotify_connect_device', { active: deviceId !== null });
       res.json({ playbackOutput });
     } catch (err) {
       next(err);
@@ -1201,6 +1281,7 @@ export const createApp = ({
   api.post('/spotify/follow', requireSpotify, requireHost, async (_req, res, next) => {
     try {
       const playbackOutput = await jukebox.setSpotifyFollowMode();
+      jukebox.debugLogger?.recordFeature('spotify_follow_mode');
       res.json({ playbackOutput, spotifyFollow: jukebox.spotifyFollowState });
     } catch (err) {
       next(err);
@@ -1236,6 +1317,74 @@ export const createApp = ({
     } catch (err) {
       next(err);
     }
+  });
+
+  // --- Debug & Telemetry (#193) -------------------------------------------
+  api.post('/debug/client-events', (req, res) => {
+    const logger = jukebox.debugLogger;
+    if (!logger?.isEnabled()) {
+      return void res.status(204).end();
+    }
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!allowClientDebugBatch(ip)) {
+      return void res.status(429).json({ error: 'Limite de eventos de debug atingido' });
+    }
+    const rawEvents = Array.isArray(req.body?.events) ? req.body.events : [];
+    const batch = rawEvents.slice(0, 20);
+    let recorded = 0;
+    for (const item of batch) {
+      if (!item || typeof item !== 'object') continue;
+      const ev = item as Record<string, unknown>;
+      const kind = ev.kind === 'feature' ? 'feature' : 'client_error';
+      const eventName = typeof ev.event === 'string' && ev.event.trim() ? ev.event.trim().slice(0, 80) : 'client_event';
+      const page = ev.page === 'kiosk' || ev.page === 'remote' ? ev.page : 'unknown';
+      const level = ev.level === 'info' || ev.level === 'warn' || ev.level === 'error'
+        ? ev.level
+        : kind === 'feature'
+          ? 'info'
+          : 'error';
+      const data: Record<string, unknown> = {
+        page,
+        ...(ev.data && typeof ev.data === 'object' && !Array.isArray(ev.data)
+          ? (ev.data as Record<string, unknown>)
+          : {}),
+      };
+      logger.record(kind, eventName, level, data);
+      recorded += 1;
+    }
+    res.status(202).json({ ok: true, recorded });
+  });
+
+  api.get('/debug/summary', requireHost, (_req, res) => {
+    if (!jukebox.debugLogger) {
+      return void res.status(503).json({ error: 'Logger de debug não inicializado' });
+    }
+    res.json(jukebox.debugLogger.getSummary(jukebox.collectHealthSnapshot()));
+  });
+
+  api.get('/debug/export', requireHost, (req, res) => {
+    if (!jukebox.debugLogger) {
+      return void res.status(503).json({ error: 'Logger de debug não inicializado' });
+    }
+    const format = req.query.format === 'json' ? 'json' : 'jsonl';
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const content = jukebox.debugLogger.exportLogs(format, jukebox.collectHealthSnapshot());
+    if (format === 'json') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="jkbox-debug-${dateStamp}.json"`);
+    } else {
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="jkbox-debug-${dateStamp}.jsonl"`);
+    }
+    res.send(content);
+  });
+
+  api.post('/debug/clear', requireHost, (_req, res) => {
+    if (!jukebox.debugLogger) {
+      return void res.status(503).json({ error: 'Logger de debug não inicializado' });
+    }
+    const result = jukebox.debugLogger.clear();
+    res.json({ ok: true, ...result });
   });
 
   api.use((_req, res) => {

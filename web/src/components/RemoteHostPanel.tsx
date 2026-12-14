@@ -42,6 +42,7 @@ import { QrAccessCard } from './QrAccessCard';
 import { SpotifyConnectSelector } from './SpotifyConnectSelector';
 import { SystemUpdatePanel } from './SystemUpdatePanel';
 import { YoutubeMediaPanel } from './YoutubeMediaPanel';
+import { DebugPanel } from './DebugPanel';
 
 export interface RemoteHostPanelProps {
   config: AppConfig | null;
@@ -96,6 +97,8 @@ export interface RemoteHostPanelProps {
   standby?: boolean;
   powerStatus?: KioskPowerStatus | null;
   onToggleStandby?: (on: boolean) => Promise<unknown>;
+  debugMode?: boolean;
+  onToggleDebugMode?: (enabled: boolean) => Promise<void>;
 }
 
 /** Main Controller panel on `/remote`: full parity with the Kiosk `⚙︎ Host`, split in phone-friendly tabs. */
@@ -139,6 +142,8 @@ export function RemoteHostPanel({
   standby,
   powerStatus,
   onToggleStandby,
+  debugMode,
+  onToggleDebugMode,
 }: RemoteHostPanelProps) {
   const [tab, setTab] = useState<RemoteHostTab>(initialTab);
   const [mediaStatus, setMediaStatus] = useState<MediaStatus | null>(initialMediaStatus ?? null);
@@ -515,6 +520,12 @@ export function RemoteHostPanel({
                 )}
               </section>
               <PwaInstallPanel secondary onToast={onToast} />
+              <DebugPanel
+                debugMode={debugMode ?? Boolean(effectiveConfig?.debugMode)}
+                debugModeSource={effectiveConfig?.debugModeSource ?? 'settings'}
+                onToggleDebugMode={onToggleDebugMode}
+                onToast={onToast}
+              />
               <SystemUpdatePanel onToast={onToast} reloadKey={reloadKey} />
             </>
           )}

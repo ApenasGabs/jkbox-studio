@@ -1,7 +1,9 @@
+import path from 'node:path';
 import type { Config } from './config.js';
 import { openDb, Settings } from './db.js';
 import { ClassifierService } from './services/classifier.js';
 import { CoverCacheService } from './services/coverCache.js';
+import { DebugLogger } from './services/debugLogger.js';
 import { DiscoveryService } from './services/discovery.js';
 import { DisplayPowerService, type DisplayHelperRunner } from './services/displayPower.js';
 import { DownloadManager } from './services/downloads.js';
@@ -28,6 +30,11 @@ export interface ContainerOverrides {
 export function createJukebox(config: Config, overrides: ContainerOverrides = {}): Jukebox {
   const db = openDb(config.dbPath);
   const settings = new Settings(db);
+  const debugLogger = new DebugLogger({
+    logsDir: path.join(config.dataDir, 'logs'),
+    settings,
+    envOverride: config.debugModeEnv,
+  });
   const tracks = new TrackRepository(db);
   const playlists = new PlaylistRepository(db, tracks);
   const media =
@@ -38,6 +45,7 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
       sleepRequestsSec: config.ytdlpSleepRequestsSec,
     });
   const spotify = new SpotifyService(config.spotify, settings, overrides.fetchFn, overrides.log);
+  spotify.debugLogger = debugLogger;
   const lyrics = new LyricsService(db, config.musicDir, overrides.fetchFn, overrides.log, undefined, {
     concurrency: config.lyricsPrefetchConcurrency,
     minIntervalMs: config.lyricsPrefetchIntervalMs,
@@ -79,6 +87,7 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
   );
   jukebox.playlistImportMaxTracks = config.playlistImportMaxTracks;
   jukebox.dataDir = config.dataDir;
+  jukebox.debugLogger = debugLogger;
   jukebox.coverCache = new CoverCacheService(config.coversDir, overrides.fetchFn);
   jukebox.mediaHealth = new MediaHealthService(media, config.ytdlpCookiesFile, overrides.log ?? console.log, Date.now, {
     potProviderUrl: config.ytdlpPotProviderUrl,
