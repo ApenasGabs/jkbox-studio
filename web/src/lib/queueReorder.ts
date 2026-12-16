@@ -108,7 +108,7 @@ export function createQueueReorderController({
     setBusy(true);
     try {
       await apiClient.playNext(entry.id);
-      onToast(`"${entry.track.title}" vai tocar a seguir 👑`);
+      onToast(`"${entry.track.title}" vai tocar a seguir`);
       return true;
     } catch (err) {
       onToast((err as Error).message, true);

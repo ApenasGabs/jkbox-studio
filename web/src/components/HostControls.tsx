@@ -43,7 +43,7 @@ export function formatPlaybackToggleLabel(playbackOutput: PlaybackOutput, paused
   if (playbackOutput.type === 'spotify_follow') {
     return `${outputLabel} (somente leitura)`;
   }
-  return paused ? `▶ Tocar (${outputLabel})` : `❚❚ Pausar (${outputLabel})`;
+  return paused ? `Tocar (${outputLabel})` : `Pausar (${outputLabel})`;
 }
 
 /** Toggles play/pause on whichever output is currently active (Spotify Connect or local TV player). */
@@ -1036,12 +1036,12 @@ export const GestureControlPanel = ({
           </div>
 
           <div className="rounded-xl border border-white/10 bg-black/25 p-2.5 text-[11px] text-zinc-300">
-            <p className="font-semibold text-zinc-200">Mapa rápido (acorde segurando ✋ ou 🤟):</p>
+            <p className="font-semibold text-zinc-200">Mapa rápido (acorde segurando palma aberta):</p>
             <p className="mt-1 text-zinc-400">
-              <strong>Palco:</strong> 👍/👎 Volume · ✊ Play/Pause · ✌️ (1,2s) Pular · ✋ Catálogo · ☝️ Capa/Letra/Clipe
+              <strong>Palco:</strong> Polegar (Volume) · Punho (Play/Pause) · V (1,2s Pular) · Palma (Catálogo) · Indicador (Capa/Letra/Clipe)
             </p>
             <p className="mt-0.5 text-zinc-400">
-              <strong>Catálogo/Modais:</strong> 👍/👎 Subir/Descer · ✌️ Selecionar · ✋ Voltar · ☝️ Trocar aba
+              <strong>Catálogo/Modais:</strong> Polegar (Subir/Descer) · V (Selecionar) · Palma (Voltar) · Indicador (Trocar aba)
             </p>
           </div>
         </div>

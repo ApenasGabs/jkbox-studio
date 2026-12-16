@@ -678,7 +678,7 @@ export const Remote = ({
           if (cancelled) return;
           if (ok) {
             setHostVerified(true);
-            toast.show('Modo Host ativado 🎛');
+            toast.show('Modo Host ativado');
             return;
           }
           toast.show('PIN do Host inválido — entrando como convidado', true);
@@ -848,13 +848,13 @@ export const Remote = ({
       const outcome = await api.enqueue(result, force ? { force: true } : undefined);
       toast.show(
         outcome.duplicate
-          ? 'Essa já está na fila — seu pedido contou como voto 👍'
+          ? 'Essa já está na fila — seu pedido contou como voto'
           : force
             ? 'Adicionada mesmo sem match no Spotify — será pulada se a saída continuar no Spotify.'
             : outcome.cached
-            ? 'Adicionada! Já está no acervo, pronta para tocar ⚡'
+            ? 'Adicionada! Já está no acervo, pronta para tocar'
             : playbackOutput.type === 'spotify'
-              ? 'Adicionada! Pronta para tocar via Spotify Connect ⚡'
+              ? 'Adicionada! Pronta para tocar via Spotify Connect'
               : 'Adicionada! Baixando em segundo plano…',
       );
     } catch (err) {
@@ -921,7 +921,7 @@ export const Remote = ({
       setOpenCardMenuKey(null);
       toast.show(
         outcome.cached
-          ? 'Já está no acervo, pronta para tocar ⚡'
+          ? 'Já está no acervo, pronta para tocar'
           : 'Baixando para o acervo em segundo plano…',
       );
     } catch (err) {
@@ -978,10 +978,10 @@ export const Remote = ({
       }
       if (addedCount > 0) {
         toast.show(
-          `${addedCount} música${addedCount === 1 ? '' : 's'} de "${albumName}" adicionada${addedCount === 1 ? '' : 's'} à fila ⚡`,
+          `${addedCount} música${addedCount === 1 ? '' : 's'} de "${albumName}" adicionada${addedCount === 1 ? '' : 's'} à fila`,
         );
       } else if (votedCount > 0) {
-        toast.show(`As faixas de "${albumName}" já estavam na fila — votos registrados 👍`);
+        toast.show(`As faixas de "${albumName}" já estavam na fila — votos registrados`);
       }
     } catch (err) {
       toast.show(formatUserError(err, 'Não foi possível adicionar o álbum.'), true);
@@ -1059,8 +1059,8 @@ export const Remote = ({
   const handleTrackMatchSaved = (updated: Track, tab: TrackMatchTab) => {
     toast.show(
       tab === 'youtube'
-        ? `Clipe YouTube de "${updated.title}" atualizado ✓`
-        : `Faixa "${updated.title}" casada com Spotify ✓`,
+        ? `Clipe YouTube de "${updated.title}" atualizado`
+        : `Faixa "${updated.title}" casada com Spotify`,
     );
     setCatalogReloadKey((k) => k + 1);
     setDownloadQueueBump((n) => n + 1);
@@ -1185,9 +1185,10 @@ export const Remote = ({
               type="button"
               data-kiosk-default="true"
               onClick={onClose}
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-accent px-4 py-2.5 text-center text-xs font-bold text-white shadow-md shadow-accent/30 transition hover:brightness-110 sm:w-auto sm:text-sm"
+              className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2.5 text-center text-xs font-bold text-white shadow-md shadow-accent/30 transition hover:brightness-110 sm:w-auto sm:text-sm"
             >
-              {EMBEDDED_GUEST_RETURN_LABEL}
+              <CloseIcon className="h-4 w-4" />
+              <span>{EMBEDDED_GUEST_RETURN_LABEL}</span>
             </button>
             <span className="hidden text-xs text-purple-100/90 sm:inline">
               Música continua tocando · Esc para voltar
@@ -2589,7 +2590,7 @@ export const Remote = ({
           setMediaReloadKey((k) => k + 1);
           toast.show(
             next.youtube?.status === 'ok'
-              ? 'YouTube conectado e liberado ✓'
+              ? 'YouTube conectado e liberado'
               : next.kioskLogin?.connected
                 ? 'Conta conectada, mas o YouTube ainda respondeu com restrição'
                 : 'Login do YouTube finalizado',

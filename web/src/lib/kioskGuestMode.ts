@@ -2,7 +2,7 @@ import { isLoopback } from './format';
 import { type RemoteRole, resolveRemoteRole } from './remoteRole';
 import type { KioskCommand } from './types';
 
-export const EMBEDDED_GUEST_RETURN_LABEL = '✕ Voltar para a TV (Kiosk)';
+export const EMBEDDED_GUEST_RETURN_LABEL = 'Voltar para a TV (Kiosk)';
 export const STANDALONE_KIOSK_RETURN_LABEL = '← Voltar ao Kiosk';
 export const STANDALONE_KIOSK_RETURN_HREF = '/';
 

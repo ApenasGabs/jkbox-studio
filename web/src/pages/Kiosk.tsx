@@ -4,7 +4,29 @@ import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { CatalogBrowser, type DiscoverSimilarRequest } from '../components/CatalogBrowser';
 import { Cover } from '../components/Cover';
 import { DiscoveryModal, type DiscoveryRequestContext } from '../components/DiscoveryModal';
-import { DownloadIcon, EyeIcon, SlidersIcon } from '../components/Icons';
+import {
+  CloseIcon,
+  DownloadIcon,
+  EditIcon,
+  EyeIcon,
+  FilmIcon,
+  LibraryIcon,
+  MaximizeIcon,
+  MicIcon,
+  MinimizeIcon,
+  MusicNoteIcon,
+  PauseIcon,
+  PlayIcon,
+  QueueIcon,
+  SettingsIcon,
+  SkipIcon,
+  SlidersIcon,
+  SparkleIcon,
+  SpeakerIcon,
+  VolumeDownIcon,
+  VolumeIcon,
+  VolumeUpIcon,
+} from '../components/Icons';
 import { GenreBadges } from '../components/GenreBadges';
 import { LyricsView } from '../components/LyricsView';
 import { MdnsHostnamePanel } from '../components/MdnsHostnamePanel';
@@ -1091,7 +1113,7 @@ export function Kiosk() {
       setSmartShuffle(nextState);
       setConfig((prev) => mergeSmartShuffleIntoConfig(prev, nextState));
       if (res.enabled) {
-        toast.show('✨ Mistura IA ativada — intercalando recomendações na vibe atual');
+        toast.show('Mistura IA ativada — intercalando recomendações na vibe atual');
       } else if (res.removed > 0) {
         toast.show(
           `Mistura IA desativada — ${res.removed} sugest${res.removed === 1 ? 'ão removida' : 'ões removidas'}`,
@@ -1236,9 +1258,9 @@ export function Kiosk() {
       const outcome = await api.enqueue(result);
       toast.show(
         outcome.duplicate
-          ? 'Essa já está na fila — voto registrado 👍'
+          ? 'Essa já está na fila — voto registrado'
           : outcome.cached
-            ? 'Adicionada à fila ⚡'
+            ? 'Adicionada à fila'
             : 'Adicionada! Baixando em segundo plano…',
       );
     } catch (err) {
@@ -1255,10 +1277,10 @@ export function Kiosk() {
       const outcome = await api.enqueue(result, { playNext: true });
       toast.show(
         outcome.duplicate
-          ? 'Movida para tocar a seguir 👑'
+          ? 'Movida para tocar a seguir'
           : outcome.cached
-            ? 'Marcada para tocar a seguir 👑'
-            : 'Marcada para tocar a seguir! Baixando em segundo plano… 👑',
+            ? 'Marcada para tocar a seguir'
+            : 'Marcada para tocar a seguir! Baixando em segundo plano…',
       );
     } catch (err) {
       toast.show((err as Error).message, true);
@@ -1276,7 +1298,7 @@ export function Kiosk() {
       }
       toast.show(
         outcome.enqueued > 0
-          ? `${outcome.enqueued} música${outcome.enqueued === 1 ? '' : 's'} de "${playlist.name}" adicionada${outcome.enqueued === 1 ? '' : 's'}${shuffle ? ' (embaralhadas)' : ''} ⚡`
+          ? `${outcome.enqueued} música${outcome.enqueued === 1 ? '' : 's'} de "${playlist.name}" adicionada${outcome.enqueued === 1 ? '' : 's'}${shuffle ? ' (embaralhadas)' : ''}`
           : `As faixas de "${playlist.name}" já estavam na fila`,
       );
     } catch (err) {
@@ -1293,7 +1315,7 @@ export function Kiosk() {
       }
       toast.show(
         addedCount > 0
-          ? `${addedCount} música${addedCount === 1 ? '' : 's'} de "${albumName}" adicionada${addedCount === 1 ? '' : 's'} à fila ⚡`
+          ? `${addedCount} música${addedCount === 1 ? '' : 's'} de "${albumName}" adicionada${addedCount === 1 ? '' : 's'} à fila`
           : `As faixas de "${albumName}" já estavam na fila`,
       );
     } catch (err) {
@@ -1947,61 +1969,85 @@ export function Kiosk() {
                 </div>
               )}
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setCatalogOpen(true)}
-                className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium transition hover:bg-white/20 sm:text-sm"
-                title="Explorar acervo local"
-              >
-                📚 Acervo
-              </button>
-              {sidebarCollapsed && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2" role="toolbar" aria-label="Ações do Kiosk">
+              {(Boolean(visualCurrent) || isSpotifyFollow || sidebarCollapsed) && (
+                <div className="flex items-center gap-2" role="group" aria-label="Música e fila">
+                  {(Boolean(visualCurrent) || isSpotifyFollow) && (
+                    <button
+                      type="button"
+                      onClick={() => setCatalogOpen(true)}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-full bg-white/10 px-3.5 text-xs font-medium transition hover:bg-white/20 sm:text-sm"
+                      title="Explorar acervo local"
+                    >
+                      <LibraryIcon className="h-4 w-4" />
+                      <span>Acervo</span>
+                    </button>
+                  )}
+                  {sidebarCollapsed && (
+                    <button
+                      type="button"
+                      aria-expanded={queueDrawerOpen}
+                      onClick={() => setQueueDrawerOpen((v) => !v)}
+                      className={`inline-flex min-h-11 items-center gap-2 rounded-full px-3.5 text-xs font-medium transition sm:text-sm ${
+                        queueDrawerOpen ? 'bg-accent text-white shadow' : 'bg-white/10 hover:bg-white/20'
+                      }`}
+                      title={isSpotifyFollow ? 'Ver próximas faixas do Spotify' : 'Abrir fila de músicas e QR Code'}
+                    >
+                      {isSpotifyFollow ? (
+                        <>
+                          <EyeIcon className="h-4 w-4" />
+                          <span>A seguir ({activeSpotifyFollow?.upNext.length ?? 0})</span>
+                        </>
+                      ) : (
+                        <>
+                          <QueueIcon className="h-4 w-4" />
+                          <span>Fila ({listedQueue.length})</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {(Boolean(visualCurrent) || isSpotifyFollow || sidebarCollapsed) && (
+                <span className="hidden h-6 w-px bg-white/15 sm:block" aria-hidden="true" />
+              )}
+
+              <div className="flex items-center gap-2" role="group" aria-label="Tela e exibição">
                 <button
                   type="button"
-                  aria-expanded={queueDrawerOpen}
-                  onClick={() => setQueueDrawerOpen((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition sm:text-sm ${
-                    queueDrawerOpen ? 'bg-accent text-white shadow' : 'bg-white/10 hover:bg-white/20'
+                  aria-pressed={cinemaMode}
+                  onClick={() => setCinemaMode((v) => !v)}
+                  className={`inline-flex min-h-11 items-center gap-2 rounded-full px-3.5 text-xs font-medium transition sm:text-sm ${
+                    cinemaMode ? 'bg-accent text-white shadow' : 'bg-white/10 hover:bg-white/20'
                   }`}
-                  title={isSpotifyFollow ? 'Ver próximas faixas do Spotify' : 'Abrir fila de músicas e QR Code'}
+                  title={cinemaMode ? 'Sair do Modo Cinema (Esc)' : 'Ocultar fila e controles após inatividade'}
                 >
-                  {isSpotifyFollow ? (
-                    <>
-                      <EyeIcon className="h-3.5 w-3.5" />
-                      <span>A seguir ({activeSpotifyFollow?.upNext.length ?? 0})</span>
-                    </>
-                  ) : (
-                    `📋 Fila (${listedQueue.length})`
-                  )}
+                  <FilmIcon className="h-4 w-4" />
+                  <span>{cinemaMode ? 'Cinema ON' : 'Cinema'}</span>
                 </button>
-              )}
-              <button
-                type="button"
-                aria-pressed={cinemaMode}
-                onClick={() => setCinemaMode((v) => !v)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition sm:text-sm ${
-                  cinemaMode ? 'bg-accent text-white shadow' : 'bg-white/10 hover:bg-white/20'
-                }`}
-                title={cinemaMode ? 'Sair do Modo Cinema (Esc)' : 'Ocultar fila e controles após inatividade'}
-              >
-                {cinemaMode ? '🎬 Cinema ON' : '🎬 Cinema'}
-              </button>
-              <button
-                type="button"
-                aria-pressed={isFullscreen}
-                onClick={() => void toggleFullscreen()}
-                className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium transition hover:bg-white/20 sm:text-sm"
-                title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
-              >
-                {isFullscreen ? '🗗 Sair' : '⛶ Tela cheia'}
-              </button>
+                <button
+                  type="button"
+                  aria-pressed={isFullscreen}
+                  onClick={() => void toggleFullscreen()}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-full bg-white/10 px-3.5 text-xs font-medium transition hover:bg-white/20 sm:text-sm"
+                  title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+                >
+                  {isFullscreen ? <MinimizeIcon className="h-4 w-4" /> : <MaximizeIcon className="h-4 w-4" />}
+                  <span>{isFullscreen ? 'Sair' : 'Tela cheia'}</span>
+                </button>
+              </div>
+
+              <span className="hidden h-6 w-px bg-white/15 sm:block" aria-hidden="true" />
+
               <button
                 type="button"
                 onClick={() => setSettingsOpen((v) => !v)}
-                className="rounded-full bg-white/10 px-3 py-1 text-xs font-medium transition hover:bg-white/20 sm:text-sm"
+                className="inline-flex min-h-11 items-center gap-2 rounded-full bg-white/10 px-3.5 text-xs font-medium transition hover:bg-white/20 sm:text-sm"
+                title="Abrir controles do host"
               >
-                ⚙︎ Host
+                <SettingsIcon className="h-4 w-4" />
+                <span>Host</span>
               </button>
             </div>
           </div>
@@ -2041,9 +2087,9 @@ export function Kiosk() {
                   type="button"
                   onClick={() => setDismissedUpNextId(visualCurrent.id)}
                   aria-label="Dispensar aviso A seguir"
-                  className="rounded px-1 text-xs text-zinc-400 hover:bg-white/10 hover:text-white"
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
                 >
-                  ✕
+                  <CloseIcon className="h-4 w-4" />
                 </button>
               </div>
               <p className="truncate text-sm font-semibold text-white">{nextUp.track.title}</p>
@@ -2309,18 +2355,18 @@ export function Kiosk() {
                       type="button"
                       data-kiosk-default="true"
                       onClick={togglePlay}
-                      className="h-14 w-14 rounded-full bg-white text-2xl text-zinc-900 hover:scale-105"
+                      className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-zinc-900 transition hover:scale-105"
                       aria-label={effectivePlaying ? 'Pausar' : 'Tocar'}
                     >
-                      {effectivePlaying ? '❚❚' : '▶'}
+                      {effectivePlaying ? <PauseIcon className="h-6 w-6" /> : <PlayIcon className="h-6 w-6" />}
                     </button>
                     <button
                       type="button"
                       onClick={() => run(api.skip)}
-                      className="h-12 w-12 rounded-full bg-white/10 text-xl hover:bg-white/20"
+                      className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20"
                       aria-label="Pular"
                     >
-                      ⏭
+                      <SkipIcon className="h-5 w-5" />
                     </button>
                     <div className="flex items-center gap-2">
                       <button
@@ -2331,9 +2377,9 @@ export function Kiosk() {
                             : setVolume((v) => Math.max(0, Math.round((v - 0.1) * 100) / 100))
                         }
                         aria-label="Diminuir volume"
-                        className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-xs font-bold hover:bg-white/20"
+                        className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20"
                       >
-                        🔉-
+                        <VolumeDownIcon className="h-5 w-5" />
                       </button>
                       <input
                         type="range"
@@ -2356,9 +2402,9 @@ export function Kiosk() {
                             : setVolume((v) => Math.min(1, Math.round((v + 0.1) * 100) / 100))
                         }
                         aria-label="Aumentar volume"
-                        className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-xs font-bold hover:bg-white/20"
+                        className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20"
                       >
-                        🔊+
+                        <VolumeUpIcon className="h-5 w-5" />
                       </button>
                     </div>
                   </>
@@ -2391,7 +2437,7 @@ export function Kiosk() {
                   type="button"
                   data-kiosk-default="true"
                   onClick={() => setSettingsOpen(true)}
-                  className="mt-5 inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20 sm:text-base"
+                  className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/20 sm:text-base"
                 >
                   <SlidersIcon className="h-4 w-4" />
                   <span>Trocar modo de saída</span>
@@ -2399,7 +2445,9 @@ export function Kiosk() {
               </>
             ) : (
               <>
-                <p className="text-6xl">🎶</p>
+                <span className="flex h-16 w-16 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-accent-2">
+                  <MusicNoteIcon className="h-9 w-9" />
+                </span>
                 <h1 className="mt-4 text-4xl font-bold">Nada tocando ainda</h1>
                 <p className="mt-2 text-lg text-zinc-400">
                   {listedQueue.length > 0 ? 'Baixando a próxima música…' : 'Escaneie o QR Code ou escolha uma música no acervo local!'}
@@ -2408,9 +2456,10 @@ export function Kiosk() {
                   type="button"
                   data-kiosk-default="true"
                   onClick={() => setCatalogOpen(true)}
-                  className="mt-5 rounded-2xl bg-accent px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-accent/25 transition hover:brightness-110 sm:text-base"
+                  className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-2xl bg-accent px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-accent/25 transition hover:brightness-110 sm:text-base"
                 >
-                  📚 Explorar Acervo Local
+                  <LibraryIcon className="h-4 w-4" />
+                  <span>Explorar Acervo Local</span>
                 </button>
               </>
             )}
@@ -2548,9 +2597,9 @@ export function Kiosk() {
                 data-kiosk-default="true"
                 onClick={() => setQueueDrawerOpen(false)}
                 aria-label="Fechar fila"
-                className="rounded-lg px-2.5 py-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-300 hover:bg-white/10 hover:text-white"
               >
-                ✕
+                <CloseIcon className="h-4 w-4" />
               </button>
             </div>
             {isSpotifyFollow && followSidebarState ? (
@@ -2725,9 +2774,9 @@ export function Kiosk() {
                 type="button"
                 onClick={() => setCatalogOpen(false)}
                 aria-label="Fechar catálogo"
-                className="rounded-lg px-2.5 py-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
               >
-                ✕
+                <CloseIcon className="h-4 w-4" />
               </button>
             </div>
 
@@ -2845,7 +2894,9 @@ export function Kiosk() {
           onClick={unlock}
           className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-ink/90 px-6 text-center backdrop-blur"
         >
-          <span className="text-7xl">🔊</span>
+          <span className="flex h-20 w-20 items-center justify-center rounded-3xl border border-white/15 bg-white/10 text-accent-2">
+            <VolumeIcon className="h-10 w-10" />
+          </span>
           <span className="text-3xl font-bold">Toque para iniciar a Jukebox</span>
           <span className="text-zinc-400">Pressione Enter, Espaço ou toque na tela para liberar o áudio.</span>
         </button>
@@ -2885,7 +2936,7 @@ function CompactTrackHeader({
   );
 }
 
-function StageTabsControls({
+export function StageTabsControls({
   effectiveStageMode,
   hasVideoAvailable,
   videoMode,
@@ -2911,7 +2962,7 @@ function StageTabsControls({
       <div
         role="tablist"
         aria-label="Modo de visualização do palco"
-        className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 p-1 backdrop-blur"
+        className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 p-1 backdrop-blur"
       >
         {STAGE_MODES.map((mode) => {
           const disabled = mode.id === 'video' && !hasVideoAvailable;
@@ -2930,7 +2981,7 @@ function StageTabsControls({
                   : undefined
               }
               onClick={() => !disabled && onSelectStageMode(mode.id)}
-              className={`rounded-full px-4 py-1 text-xs font-semibold transition sm:text-sm ${
+              className={`min-h-11 rounded-full px-4 text-xs font-semibold transition sm:text-sm ${
                 effectiveStageMode === mode.id
                   ? 'bg-white text-zinc-900 shadow'
                   : disabled
@@ -2949,20 +3000,21 @@ function StageTabsControls({
           type="button"
           aria-pressed={videoLyricsOverlay}
           onClick={onToggleVideoLyrics}
-          className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+          className={`inline-flex min-h-11 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition sm:text-sm ${
             videoLyricsOverlay
               ? 'border-accent/60 bg-accent/25 text-white shadow'
               : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white'
           }`}
         >
-          🎤 Legenda {videoLyricsOverlay ? 'ON' : 'OFF'}
+          <MicIcon className="h-4 w-4" />
+          <span>Legenda {videoLyricsOverlay ? 'ON' : 'OFF'}</span>
         </button>
       )}
       {spotifyBadge && (
         <SpotifyOutputBadge
           label={spotifyBadge}
           onClick={onOpenSettings}
-          className="px-3 py-1.5"
+          className="inline-flex min-h-11 items-center px-3.5"
           title="Alterar saída de áudio ou volume no painel do Host"
         />
       )}
@@ -2970,7 +3022,7 @@ function StageTabsControls({
         type="button"
         onClick={onAddPlaylist}
         title="Adicionar faixa tocando agora a uma playlist interna"
-        className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white sm:text-sm"
+        className="inline-flex min-h-11 items-center rounded-full border border-white/10 bg-white/5 px-3.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white sm:text-sm"
       >
         + Playlist
       </button>
@@ -3157,7 +3209,16 @@ function SpotifyOutputBadge({
   );
 }
 
-interface HostPanelProps {
+export type KioskHostTab = 'player' | 'music' | 'spotify' | 'system';
+
+const KIOSK_HOST_TABS: Array<{ id: KioskHostTab; label: string }> = [
+  { id: 'player', label: 'Player & Tela' },
+  { id: 'music', label: 'Música & DJ' },
+  { id: 'spotify', label: 'Spotify' },
+  { id: 'system', label: 'Sistema & Acesso' },
+];
+
+export interface HostPanelProps {
   panelRef: RefObject<HTMLDivElement | null>;
   remoteUrl: string;
   accessTargets: RemoteAccessTargets;
@@ -3194,9 +3255,10 @@ interface HostPanelProps {
   onChanged: () => void;
   onMdnsUpdated: (mdns: MdnsStatus) => void;
   run: RunFn;
+  initialTab?: KioskHostTab;
 }
 
-function HostPanel({
+export function HostPanel({
   panelRef,
   remoteUrl: qrUrl,
   accessTargets,
@@ -3233,7 +3295,9 @@ function HostPanel({
   onChanged,
   onMdnsUpdated,
   run,
+  initialTab = 'player',
 }: HostPanelProps) {
+  const [tab, setTab] = useState<KioskHostTab>(initialTab);
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
   const [pinUnlockTick, setPinUnlockTick] = useState(0);
   const [hostUnlocked, setHostUnlocked] = useState(() => config?.hostPinRequired === false);
@@ -3283,172 +3347,231 @@ function HostPanel({
         role="dialog"
         aria-modal="true"
         aria-label="Controles do host"
-        className="flex h-full w-full max-w-md flex-col gap-5 overflow-y-auto bg-panel p-6"
+        className="flex h-full w-full max-w-md flex-col gap-4 overflow-y-auto bg-panel p-5 sm:p-6"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-xl font-bold">Controles do host</h2>
           <button
             type="button"
             data-kiosk-default="true"
             onClick={onClose}
             aria-label="Fechar controles do host"
-            className="rounded-lg px-2 py-1 hover:bg-white/10"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-300 hover:bg-white/10 hover:text-white"
           >
-            ✕
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
 
-        <QrAccessCard
-          heading="QR Code do Controle Remoto"
-          targets={accessTargets}
-          qrSize={68}
-          variant="host"
-          publicUrlWarning={publicUrlWarning}
-          onSelectMode={onSelectQrMode}
-          onToggleMode={onToggleQrMode}
-        />
-
-        <PwaInstallPanel allowed={hostUnlocked} onToast={onToast} />
-
-        <MdnsHostnamePanel mdns={config?.mdns} onUpdated={onMdnsUpdated} onToast={onToast} />
-
-        <YoutubeMediaPanel onToast={onToast} reloadKey={reloadKey + pinUnlockTick} />
-
-        <SystemUpdatePanel onToast={onToast} reloadKey={reloadKey + pinUnlockTick} />
-
-        <HostPinPanel
-          remoteUrl={qrUrl}
-          onToast={onToast}
-          onChanged={() => {
-            setPinUnlockTick((t) => t + 1);
-            onChanged();
-          }}
-        />
-
-        <GestureControlPanel
-          settings={gestureSettings}
-          status={gestureStatus}
-          fps={gestureFps}
-          delegate={gestureDelegate}
-          onChange={onGestureSettingsChange}
-        />
-
-        <section className="glass flex flex-col gap-3 p-4">
-          <h3 className="font-semibold">Visualização padrão do palco</h3>
-          <div className="grid grid-cols-2 gap-2">
-            {DEFAULT_VIEW_OPTIONS.map((option) => (
+        <div className="grid grid-cols-4 gap-2" role="tablist" aria-label="Seções do Host">
+          {KIOSK_HOST_TABS.map((item) => {
+            const active = tab === item.id;
+            const icon =
+              item.id === 'player' ? (
+                <SlidersIcon className="h-4 w-4" />
+              ) : item.id === 'music' ? (
+                <SparkleIcon className="h-4 w-4" />
+              ) : item.id === 'spotify' ? (
+                <SpeakerIcon className="h-4 w-4" />
+              ) : (
+                <SettingsIcon className="h-4 w-4" />
+              );
+            return (
               <button
-                key={option.id}
+                key={item.id}
                 type="button"
-                aria-pressed={defaultView === option.id}
-                onClick={() => onDefaultViewChange(option.id)}
-                className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${
-                  defaultView === option.id ? 'bg-accent text-white' : 'bg-white/10 text-zinc-200 hover:bg-white/20'
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(item.id)}
+                className={`inline-flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold leading-tight transition ${
+                  active ? 'bg-accent text-white shadow' : 'bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white'
                 }`}
               >
-                {option.label}
+                {icon}
+                <span className="truncate">{item.label}</span>
               </button>
-            ))}
-          </div>
-          {config?.videoMode === 'off' && (
-            <p className="text-xs text-zinc-400">
-              <code>VIDEO_MODE=off</code> no servidor — opções de Clipe usam fallback automático para Capa/Letra.
-            </p>
+            );
+          })}
+        </div>
+
+        <div role="tabpanel" aria-label={KIOSK_HOST_TABS.find((t) => t.id === tab)?.label} className="flex flex-col gap-3">
+          {tab === 'player' && (
+            <>
+              <section className="glass flex flex-col gap-3 p-4">
+                <h3 className="font-semibold">Visualização padrão do palco</h3>
+                <div className="grid grid-cols-2 gap-2">
+                  {DEFAULT_VIEW_OPTIONS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      aria-pressed={defaultView === option.id}
+                      onClick={() => onDefaultViewChange(option.id)}
+                      className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                        defaultView === option.id ? 'bg-accent text-white' : 'bg-white/10 text-zinc-200 hover:bg-white/20'
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                {config?.videoMode === 'off' && (
+                  <p className="text-xs text-zinc-400">
+                    <code>VIDEO_MODE=off</code> no servidor — opções de Clipe usam fallback automático para Capa/Letra.
+                  </p>
+                )}
+              </section>
+
+              <section className="glass flex items-center justify-between gap-3 p-4">
+                <div className="min-w-0">
+                  <h3 className="font-semibold">Reações ao vivo</h3>
+                  <p className="text-xs text-zinc-400">
+                    Exibe emojis enviados pelos convidados pelo celular flutuando na tela.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Mostrar reações ao vivo"
+                  aria-checked={reactionsEnabled}
+                  onClick={onToggleReactions}
+                  className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center"
+                >
+                  <span
+                    className={`relative inline-flex h-7 w-12 items-center rounded-full transition ${
+                      reactionsEnabled ? 'bg-accent' : 'bg-white/20'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                        reactionsEnabled ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </section>
+
+              <GestureControlPanel
+                settings={gestureSettings}
+                status={gestureStatus}
+                fps={gestureFps}
+                delegate={gestureDelegate}
+                onChange={onGestureSettingsChange}
+              />
+
+              <button
+                type="button"
+                onClick={onOpenGuestMode}
+                className="min-h-11 rounded-xl border border-accent-2/35 bg-accent-2/10 px-4 py-2.5 text-left text-sm font-semibold text-accent-2 transition hover:bg-accent-2/20"
+              >
+                Abrir modo convidado nesta tela
+              </button>
+            </>
           )}
-        </section>
 
-        <SmartShuffleToggle
-          enabled={smartShuffleEnabled}
-          isHost
-          busy={smartShuffleBusy}
-          onToggle={onToggleSmartShuffle}
-        />
+          {tab === 'music' && (
+            <>
+              <SmartShuffleToggle
+                enabled={smartShuffleEnabled}
+                isHost
+                busy={smartShuffleBusy}
+                onToggle={onToggleSmartShuffle}
+              />
 
-        <AutoDjPanel
-          config={config}
-          playlists={playlists}
-          reloadKey={reloadKey}
-          onDiscoverQueueVibe={onDiscoverQueueVibe}
-          onToast={onToast}
-          onChanged={onChanged}
-          run={run}
-        />
+              <AutoDjPanel
+                config={config}
+                playlists={playlists}
+                reloadKey={reloadKey}
+                onDiscoverQueueVibe={onDiscoverQueueVibe}
+                onToast={onToast}
+                onChanged={onChanged}
+                run={run}
+              />
 
-        <section className="glass flex items-center justify-between gap-3 p-4">
-          <div className="min-w-0">
-            <h3 className="font-semibold">Reações ao vivo</h3>
-            <p className="text-xs text-zinc-400">
-              Exibe emojis enviados pelos convidados pelo celular flutuando na tela.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-label="Mostrar reações ao vivo"
-            aria-checked={reactionsEnabled}
-            onClick={onToggleReactions}
-            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
-              reactionsEnabled ? 'bg-accent' : 'bg-white/20'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
-                reactionsEnabled ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
-        </section>
+              <LibraryMaintenancePanel
+                onCatalogChanged={onCatalogChanged}
+                onOpenCatalog={onOpenCatalog}
+                onDiscoverQueueVibe={onDiscoverQueueVibe}
+                run={run}
+              >
+                {currentTrack && (
+                  <div className="mt-1 flex flex-col gap-2">
+                    <button
+                      type="button"
+                      onClick={onEditCurrentTrack}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-medium text-zinc-200 hover:bg-white/15"
+                    >
+                      <EditIcon className="h-4 w-4 shrink-0" />
+                      <span>Editar metadados da faixa atual ({currentTrack.title})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onAddCurrentToPlaylist}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-medium text-zinc-200 hover:bg-white/15"
+                    >
+                      <span>+ Playlist na faixa atual ({currentTrack.title})</span>
+                    </button>
+                  </div>
+                )}
+              </LibraryMaintenancePanel>
 
-        <SpotifyConnectSelector
-          config={config}
-          playbackOutput={playbackOutput}
-          volume={spotifyVolume}
-          onVolumeChange={onSpotifyVolumeChange}
-          onToast={onToast}
-        />
+              <PlaylistManagerPanel
+                playlists={playlists}
+                onChanged={() => {
+                  loadPlaylists();
+                  onCatalogChanged();
+                  onChanged();
+                }}
+                onToast={onToast}
+                onOpenPlaylistsTab={onOpenPlaylistsTab}
+              />
+            </>
+          )}
 
-        <SpotifyAccountPanel spotify={config?.spotify} onChanged={onChanged} run={run} />
+          {tab === 'spotify' && (
+            <>
+              <SpotifyConnectSelector
+                config={config}
+                playbackOutput={playbackOutput}
+                volume={spotifyVolume}
+                onVolumeChange={onSpotifyVolumeChange}
+                onToast={onToast}
+              />
 
-        <LibraryMaintenancePanel onCatalogChanged={onCatalogChanged} onOpenCatalog={onOpenCatalog} onDiscoverQueueVibe={onDiscoverQueueVibe} run={run}>
-        {currentTrack && (
-          <div className="mt-1 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={onEditCurrentTrack}
-              className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-medium text-zinc-200 hover:bg-white/15"
-            >
-              ✎ Editar metadados da faixa atual ({currentTrack.title})
-            </button>
-            <button
-              type="button"
-              onClick={onAddCurrentToPlaylist}
-              className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-medium text-zinc-200 hover:bg-white/15"
-            >
-              + Playlist na faixa atual ({currentTrack.title})
-            </button>
-          </div>
-        )}
-        </LibraryMaintenancePanel>
+              <SpotifyAccountPanel spotify={config?.spotify} onChanged={onChanged} run={run} />
+            </>
+          )}
 
-        <PlaylistManagerPanel
-          playlists={playlists}
-          onChanged={() => {
-            loadPlaylists();
-            onCatalogChanged();
-            onChanged();
-          }}
-          onToast={onToast}
-          onOpenPlaylistsTab={onOpenPlaylistsTab}
-        />
+          {tab === 'system' && (
+            <>
+              <QrAccessCard
+                heading="QR Code do Controle Remoto"
+                targets={accessTargets}
+                qrSize={68}
+                variant="host"
+                publicUrlWarning={publicUrlWarning}
+                onSelectMode={onSelectQrMode}
+                onToggleMode={onToggleQrMode}
+              />
 
-        <button
-          type="button"
-          onClick={onOpenGuestMode}
-          className="rounded-xl border border-accent-2/35 bg-accent-2/10 px-4 py-2.5 text-left text-sm font-semibold text-accent-2 transition hover:bg-accent-2/20"
-        >
-          Abrir modo convidado nesta tela
-        </button>
+              <HostPinPanel
+                remoteUrl={qrUrl}
+                onToast={onToast}
+                onChanged={() => {
+                  setPinUnlockTick((t) => t + 1);
+                  onChanged();
+                }}
+              />
+
+              <MdnsHostnamePanel mdns={config?.mdns} onUpdated={onMdnsUpdated} onToast={onToast} />
+
+              <YoutubeMediaPanel onToast={onToast} reloadKey={reloadKey + pinUnlockTick} />
+
+              <PwaInstallPanel allowed={hostUnlocked} onToast={onToast} />
+
+              <SystemUpdatePanel onToast={onToast} reloadKey={reloadKey + pinUnlockTick} />
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

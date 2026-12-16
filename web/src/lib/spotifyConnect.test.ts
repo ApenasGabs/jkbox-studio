@@ -11,11 +11,11 @@ import {
 
 describe('spotifyConnect helpers', () => {
   it('maps Spotify device types to icons and Portuguese labels', () => {
-    expect(spotifyDeviceIcon('Speaker')).toBe('🔊');
-    expect(spotifyDeviceIcon('TV')).toBe('📺');
-    expect(spotifyDeviceIcon('Computer')).toBe('💻');
-    expect(spotifyDeviceIcon('Smartphone')).toBe('📱');
-    expect(spotifyDeviceIcon('Unknown')).toBe('🎵');
+    expect(spotifyDeviceIcon('Speaker')).toBe('speaker');
+    expect(spotifyDeviceIcon('TV')).toBe('tv');
+    expect(spotifyDeviceIcon('Computer')).toBe('laptop');
+    expect(spotifyDeviceIcon('Smartphone')).toBe('smartphone');
+    expect(spotifyDeviceIcon('Unknown')).toBe('music');
 
     expect(spotifyDeviceLabel('Speaker')).toBe('Caixa Wi-Fi');
     expect(spotifyDeviceLabel('TV')).toBe('TV');
@@ -26,7 +26,7 @@ describe('spotifyConnect helpers', () => {
     expect(formatSpotifyOutputBadge({ type: 'local' })).toBeNull();
     expect(
       formatSpotifyOutputBadge({ type: 'spotify', deviceId: 'dev-1', deviceName: 'Sala' }),
-    ).toBe('🔊 Sala · Spotify Connect');
+    ).toBe('Sala · Spotify Connect');
     expect(
       formatSpotifyOutputBadge({ type: 'spotify_follow', deviceName: 'Echo da Sala' }),
     ).toBe('Acompanhando Spotify · Echo da Sala');
@@ -36,7 +36,7 @@ describe('spotifyConnect helpers', () => {
     expect(formatSpotifyVideoSyncBadge({ type: 'local' })).toBeNull();
     expect(
       formatSpotifyVideoSyncBadge({ type: 'spotify', deviceId: 'dev-2', deviceName: 'Home Theater 2' }),
-    ).toBe('🔊 Home Theater 2 · Vídeo sincronizado');
+    ).toBe('Home Theater 2 · Vídeo sincronizado');
     expect(
       formatSpotifyVideoSyncBadge({ type: 'spotify_follow', deviceName: 'Echo da Sala' }),
     ).toBe('Echo da Sala · Vídeo sincronizado');

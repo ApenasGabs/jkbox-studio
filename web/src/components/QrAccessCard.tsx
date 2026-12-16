@@ -69,7 +69,7 @@ export const QrAccessCard = ({
               <div
                 role="group"
                 aria-label="Modo de endereço do QR Code"
-                className="inline-flex items-center gap-0.5 rounded-lg border border-white/10 bg-white/5 p-0.5 text-[11px]"
+                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-[11px]"
               >
                 <button
                   type="button"

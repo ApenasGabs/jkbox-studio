@@ -4,7 +4,7 @@ import { formatTrackCount, type PlaylistPickerTrack } from '../lib/catalog';
 import type { PlaylistSummary } from '../lib/types';
 import { useModalDialog } from '../lib/useModalDialog';
 import { Cover } from './Cover';
-import { CloseIcon } from './Icons';
+import { CheckIcon, CloseIcon } from './Icons';
 
 interface Props {
   track: PlaylistPickerTrack | null;
@@ -195,11 +195,20 @@ export function AddToPlaylistModal({ track, onClose, onChanged, onToast }: Props
                       <p className="truncate text-[11px] text-zinc-400">{formatTrackCount(pl.trackCount)}</p>
                     </div>
                     <span
-                      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${
                         inPlaylist ? 'bg-accent text-white' : 'bg-white/10 text-zinc-200'
                       }`}
                     >
-                      {busy ? '…' : inPlaylist ? '✓ Na playlist' : '+ Adicionar'}
+                      {busy ? (
+                        '…'
+                      ) : inPlaylist ? (
+                        <>
+                          <CheckIcon className="h-3.5 w-3.5" />
+                          <span>Na playlist</span>
+                        </>
+                      ) : (
+                        '+ Adicionar'
+                      )}
                     </span>
                   </button>
                 </li>

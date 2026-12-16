@@ -35,7 +35,7 @@ export const youtubeHealthLabel = (status: MediaStatus | null): string =>
 export const formatYoutubeAccountLabel = (status: MediaStatus | null): string => {
   const login = status?.kioskLogin;
   if (login?.connected) {
-    return login.account ? `Conectado ao YouTube ✓ (conta ${login.account})` : 'Conectado ao YouTube ✓ (na TV)';
+    return login.account ? `Conectado ao YouTube (conta ${login.account})` : 'Conectado ao YouTube (na TV)';
   }
   if (status?.cookies.present) {
     return 'Configurados via cookies.txt';
@@ -116,7 +116,7 @@ export function YoutubeMediaPanel({
     try {
       const next = await runCheck();
       setStatus(next);
-      onToast(next.youtube?.status === 'ok' ? 'YouTube funcionando ✓' : youtubeHealthLabel(next), next.youtube?.status !== 'ok');
+      onToast(next.youtube?.status === 'ok' ? 'YouTube funcionando' : youtubeHealthLabel(next), next.youtube?.status !== 'ok');
     } catch (err) {
       handleError(err, 'Falha ao testar o YouTube');
     } finally {
@@ -147,7 +147,7 @@ export function YoutubeMediaPanel({
       const next = await finishTvLogin();
       setStatus(next);
       if (next.youtube?.status === 'ok') {
-        onToast('Login concluído — YouTube liberado ✓');
+        onToast('Login concluído — YouTube liberado');
       } else if (next.kioskLogin?.connected) {
         onToast(`Conta conectada, mas o YouTube respondeu: ${youtubeHealthLabel(next)}`, true);
       } else {
@@ -184,7 +184,7 @@ export function YoutubeMediaPanel({
       setStatus(next);
       onToast(
         next.youtube?.status === 'ok'
-          ? 'Cookies salvos — YouTube liberado ✓'
+          ? 'Cookies salvos — YouTube liberado'
           : `Cookies salvos, mas o YouTube ainda responde: ${youtubeHealthLabel(next)}`,
         next.youtube?.status !== 'ok',
       );

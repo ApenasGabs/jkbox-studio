@@ -2,7 +2,7 @@ import { type FormEvent, type MouseEvent, useCallback, useEffect, useRef, useSta
 import { getHostPin } from '../lib/api';
 import type { MediaStatus } from '../lib/types';
 import { useModalDialog } from '../lib/useModalDialog';
-import { CloseIcon } from './Icons';
+import { BackspaceIcon, CloseIcon } from './Icons';
 
 export interface YoutubeRemoteLoginModalProps {
   open: boolean;
@@ -316,7 +316,7 @@ export function YoutubeRemoteLoginModal({ open, onClose, onCompleted, onToast }:
                 onClick={() => send({ type: 'key', key: 'Backspace' })}
                 className={KEY_BUTTON}
               >
-                ⌫
+                <BackspaceIcon className="h-4 w-4" />
               </button>
               <button
                 type="button"

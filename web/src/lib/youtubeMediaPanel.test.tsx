@@ -58,7 +58,7 @@ describe('YoutubeMediaPanel (#92, #105)', () => {
       />,
     );
     expect(html).toContain('Token automático: inativo');
-    expect(html).toContain('Conectado ao YouTube ✓ (conta festa@secondary.test)');
+    expect(html).toContain('Conectado ao YouTube (conta festa@secondary.test)');
     expect(html).toContain('Concluir login na TV');
     expect(html).toContain('>Sair<');
   });
@@ -114,7 +114,7 @@ describe('YoutubeMediaPanel (#92, #105)', () => {
           kioskLogin: { connected: true, account: 'x@gmail.com', updatedAt: 1, loginOpen: false, supported: true },
         }),
       ),
-    ).toBe('Conectado ao YouTube ✓ (conta x@gmail.com)');
+    ).toBe('Conectado ao YouTube (conta x@gmail.com)');
   });
 
   it('uses phone-first button label on /remote and renders interactive login modal + QR helpers (#125)', () => {

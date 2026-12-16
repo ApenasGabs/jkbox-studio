@@ -164,7 +164,7 @@ describe('queueReorder helpers & Pointer Events drag controller (#76)', () => {
     // Play Next action
     expect(await controller.playNextEntry(queue[1])).toBe(true);
     expect(playNext).toHaveBeenCalledWith(20);
-    expect(toasts).toContainEqual({ message: '"Vinte" vai tocar a seguir 👑', error: undefined });
+    expect(toasts).toContainEqual({ message: '"Vinte" vai tocar a seguir', error: undefined });
   });
 });
 

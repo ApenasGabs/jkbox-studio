@@ -11,7 +11,7 @@ import type {
 } from '../lib/types';
 import { Cover } from './Cover';
 import { GenreBadges } from './GenreBadges';
-import { CloseIcon, MusicNoteIcon, SparkleIcon } from './Icons';
+import { CheckIcon, CloseIcon, MusicNoteIcon, SparkleIcon } from './Icons';
 import { SourceBadge } from './SourceBadge';
 
 export type { DiscoveryRequestContext };
@@ -191,7 +191,7 @@ function DiscoveryModalContent({
           : '';
       onToast(
         res.added > 0
-          ? `${res.added} música${plural} ${verb}${plural}${downloadNote} ✨`
+          ? `${res.added} música${plural} ${verb}${plural}${downloadNote}`
           : 'Todas as faixas selecionadas já estavam presentes.',
       );
       onPopulated(res);
@@ -356,7 +356,7 @@ function DiscoveryModalContent({
                           checked ? 'border-accent bg-accent text-white' : 'border-white/25 bg-black/30 text-transparent'
                         }`}
                       >
-                        ✓
+                        <CheckIcon className="h-3.5 w-3.5" />
                       </span>
                       <Cover src={item.thumbnail} alt={item.title} className="h-11 w-11 shrink-0 rounded-lg" />
                       <div className="min-w-0 flex-1">
