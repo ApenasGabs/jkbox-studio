@@ -14,19 +14,21 @@ export function spotifyDeviceDisambiguator(device: SpotifyDevice, devices: Spoti
   return `#${idx >= 0 ? idx + 1 : 1}`;
 }
 
-const DEVICE_ICONS: Record<string, string> = {
-  Speaker: '🔊',
-  CastAudio: '🔊',
-  AVR: '🔊',
-  AudioDongle: '🔊',
-  TV: '📺',
-  CastVideo: '📺',
-  STB: '📺',
-  Smartphone: '📱',
-  Tablet: '📱',
-  Computer: '💻',
-  GameConsole: '🎮',
-  Automobile: '🚗',
+export type SpotifyDeviceIconKind = 'speaker' | 'tv' | 'smartphone' | 'laptop' | 'music';
+
+const DEVICE_ICON_KINDS: Record<string, SpotifyDeviceIconKind> = {
+  Speaker: 'speaker',
+  CastAudio: 'speaker',
+  AVR: 'speaker',
+  AudioDongle: 'speaker',
+  TV: 'tv',
+  CastVideo: 'tv',
+  STB: 'tv',
+  Smartphone: 'smartphone',
+  Tablet: 'smartphone',
+  Computer: 'laptop',
+  GameConsole: 'music',
+  Automobile: 'music',
 };
 
 const DEVICE_LABELS: Record<string, string> = {
@@ -44,9 +46,9 @@ const DEVICE_LABELS: Record<string, string> = {
   Automobile: 'Automóvel',
 };
 
-/** Returns an emoji icon matching a Spotify Connect device type. */
-export function spotifyDeviceIcon(type: string): string {
-  return DEVICE_ICONS[type] ?? '🎵';
+/** Returns a semantic SVG icon kind matching a Spotify Connect device type. */
+export function spotifyDeviceIcon(type: string): SpotifyDeviceIconKind {
+  return DEVICE_ICON_KINDS[type] ?? 'music';
 }
 
 /** Returns a human-readable Portuguese label for a Spotify Connect device type. */
@@ -57,7 +59,7 @@ export function spotifyDeviceLabel(type: string): string {
 /** Formats the active output badge when playing via Spotify Connect or Follow mode, or null for local playback. */
 export function formatSpotifyOutputBadge(output: PlaybackOutput): string | null {
   if (output.type === 'spotify') {
-    return `🔊 ${output.deviceName} · Spotify Connect`;
+    return `${output.deviceName} · Spotify Connect`;
   }
   if (output.type === 'spotify_follow') {
     return output.deviceName ? `Acompanhando Spotify · ${output.deviceName}` : 'Acompanhando Spotify';
@@ -68,7 +70,7 @@ export function formatSpotifyOutputBadge(output: PlaybackOutput): string | null 
 /** Formats a discrete stage badge indicating muted video is synced with Spotify audio. */
 export function formatSpotifyVideoSyncBadge(output: PlaybackOutput): string | null {
   if (output.type === 'spotify') {
-    return `🔊 ${output.deviceName} · Vídeo sincronizado`;
+    return `${output.deviceName} · Vídeo sincronizado`;
   }
   if (output.type === 'spotify_follow') {
     return output.deviceName ? `${output.deviceName} · Vídeo sincronizado` : 'Spotify · Vídeo sincronizado';

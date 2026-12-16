@@ -77,7 +77,7 @@ export function createQueueRetryController({
     onRetryingChange?.(entry.trackId, true);
     try {
       const { cached } = await apiClient.retry(entry.trackId);
-      onToast(cached ? 'Faixa já está pronta no acervo ⚡' : 'Tentando baixar novamente…');
+      onToast(cached ? 'Faixa já está pronta no acervo' : 'Tentando baixar novamente…');
       return true;
     } catch (err) {
       onToast((err as Error).message, true);
@@ -97,7 +97,7 @@ export function createQueueRetryController({
       if (retried === 0) {
         onToast('Nenhuma faixa com falha na fila');
       } else if (cached === retried) {
-        onToast(`${retried} faixa${retried === 1 ? '' : 's'} pronta${retried === 1 ? '' : 's'} no acervo ⚡`);
+        onToast(`${retried} faixa${retried === 1 ? '' : 's'} pronta${retried === 1 ? '' : 's'} no acervo`);
       } else {
         onToast(`Tentando baixar novamente ${retried} faixa${retried === 1 ? '' : 's'} com falha…`);
       }

@@ -164,7 +164,7 @@ export function LyricsView({
           >
             {activeIndex === -1 && (
               <p
-                className={`mb-5 font-semibold tracking-[0.25em] text-accent-2/80 ${
+                className={`mb-5 inline-flex items-center gap-2 font-semibold tracking-[0.25em] text-accent-2/80 ${
                   isImmersiveKiosk
                     ? 'mx-auto w-full max-w-5xl text-xl sm:text-2xl lg:text-3xl'
                     : isKiosk
@@ -172,7 +172,8 @@ export function LyricsView({
                       : 'text-sm'
                 }`}
               >
-                ♪ •••
+                <MusicNoteIcon className="h-5 w-5" />
+                <span>•••</span>
               </p>
             )}
             <div

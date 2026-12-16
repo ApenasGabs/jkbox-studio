@@ -246,7 +246,7 @@ describe('Botão Instalar nas Configurações (/remote e PwaInstallPanel)', () =
         }}
       />,
     );
-    expect(installedHtml).toContain('✓ Instalado');
+    expect(installedHtml).toContain('Instalado');
     expect(installedHtml).not.toContain('data-pwa-install-btn="true"');
     expect(installedHtml).toContain('Atualizar app');
   });

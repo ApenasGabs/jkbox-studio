@@ -8,7 +8,7 @@ import {
 import type { AppConfig, PlaybackOutput, SpotifyDevice } from '../lib/types';
 import { formatRateLimitDuration, useSpotifyRateLimitCountdown } from '../lib/useSpotifyRateLimit';
 import { useSpotifyVolumeControl } from '../lib/useSpotifyVolume';
-import { EyeIcon, MonitorIcon, RefreshIcon, SpeakerIcon, VolumeDownIcon, VolumeUpIcon } from './Icons';
+import { EyeIcon, MonitorIcon, RefreshIcon, SpeakerIcon, SpotifyDeviceIcon, VolumeDownIcon, VolumeUpIcon } from './Icons';
 
 interface SpotifyConnectSelectorProps {
   config: AppConfig | null;
@@ -341,7 +341,7 @@ export function SpotifyConnectSelector({
                 } disabled:cursor-not-allowed disabled:opacity-50`}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <SpeakerIcon className="h-5 w-5 text-green-300" />
+                  <SpotifyDeviceIcon deviceType={device.type} className="h-5 w-5 text-green-300" />
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold">{displayName}</p>
                     <p className="truncate text-[11px] text-zinc-400">

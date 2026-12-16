@@ -243,8 +243,8 @@ describe('Host vs Convidado no /remote', () => {
     const kioskSpy = vi.fn().mockResolvedValue({ ok: true });
 
     const spotifyOutput = { type: 'spotify' as const, deviceId: 'dev-1', deviceName: 'Home Theater 2' };
-    expect(formatPlaybackToggleLabel(spotifyOutput, false)).toBe('❚❚ Pausar (Spotify · Home Theater 2)');
-    expect(formatPlaybackToggleLabel({ type: 'local' }, true)).toBe('▶ Tocar (TV · Player local)');
+    expect(formatPlaybackToggleLabel(spotifyOutput, false)).toBe('Pausar (Spotify · Home Theater 2)');
+    expect(formatPlaybackToggleLabel({ type: 'local' }, true)).toBe('Tocar (TV · Player local)');
 
     await toggleActivePlayback(spotifyOutput, false, kioskSpy);
     expect(pauseSpy).toHaveBeenCalledTimes(1);

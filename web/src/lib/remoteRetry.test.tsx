@@ -318,7 +318,7 @@ describe('/remote QueueList — tentar de novo e ações em lote (Host e Convida
     await controller.clearFailed();
 
     expect(toasts).toEqual([
-      { message: 'Faixa já está pronta no acervo ⚡', error: undefined },
+      { message: 'Faixa já está pronta no acervo', error: undefined },
       { message: 'PIN inválido', error: true },
       { message: 'Nenhuma falha para remover da fila', error: undefined },
     ]);

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { findActiveLineIndex, parseLrc } from '../lib/lrc';
 import type { TrackLyrics } from '../lib/types';
+import { MusicNoteIcon } from './Icons';
 
 interface VideoLyricsOverlayProps {
   lyrics: TrackLyrics | null;
@@ -71,7 +72,10 @@ export function VideoLyricsOverlay({
               )}
             </>
           ) : (
-            <p className="text-sm font-semibold tracking-[0.2em] text-accent-2">♪ •••</p>
+            <p className="inline-flex items-center gap-1.5 text-sm font-semibold tracking-[0.2em] text-accent-2">
+              <MusicNoteIcon className="h-4 w-4" />
+              <span>•••</span>
+            </p>
           )}
         </div>
       </div>
@@ -79,15 +83,16 @@ export function VideoLyricsOverlay({
   }
 
   const fallbackText = lyrics.instrumental
-    ? '🎼 Faixa instrumental'
+    ? 'Faixa instrumental'
     : lyrics.plainLyrics
       ? 'Letra sem sincronização (use a aba Letra)'
       : 'Letra indisponível';
 
   return (
     <div className={`pointer-events-none absolute z-10 flex justify-center transition-all duration-300 ${anchorClass}`}>
-      <div className="rounded-2xl border border-white/15 bg-black/70 px-3.5 py-1.5 text-center text-xs font-medium text-zinc-300 shadow-xl backdrop-blur-md">
-        {fallbackText}
+      <div className="inline-flex items-center gap-1.5 rounded-2xl border border-white/15 bg-black/70 px-3.5 py-1.5 text-center text-xs font-medium text-zinc-300 shadow-xl backdrop-blur-md">
+        {lyrics.instrumental && <MusicNoteIcon className="h-3.5 w-3.5 text-accent-2" />}
+        <span>{fallbackText}</span>
       </div>
     </div>
   );

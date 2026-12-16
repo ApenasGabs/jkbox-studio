@@ -8,6 +8,7 @@ import {
   LONG_RANGE_DIGITAL_ZOOM,
 } from '../lib/gestureEngine';
 import type { WebcamGestureStatus } from '../lib/useWebcamKioskInput';
+import { AlertIcon, HandIcon, SkipIcon } from './Icons';
 
 export interface GestureHudOverlayProps {
   enabled: boolean;
@@ -104,24 +105,31 @@ export const GestureHudOverlay = ({
 
       <div className="flex flex-col gap-1 rounded-2xl border border-white/15 bg-zinc-950/85 px-3 py-2 text-xs text-zinc-100 shadow-xl backdrop-blur-md">
         {status === 'loading' && (
-          <span className="text-[11px] text-zinc-300">🖐️ Iniciando sensor offline…</span>
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-300">
+            <HandIcon className="h-3.5 w-3.5 text-zinc-300" />
+            <span>Iniciando sensor offline…</span>
+          </span>
         )}
 
         {status === 'error' && (
-          <span className="text-[11px] text-amber-300" role="status">
-            ⚠️ Câmera indisponível{error ? `: ${error}` : ''}
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-amber-300" role="status">
+            <AlertIcon className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span>Câmera indisponível{error ? `: ${error}` : ''}</span>
           </span>
         )}
 
         {status === 'ready' && powerMode === 'standby' && (
           <>
             <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-medium text-zinc-300">
-                {tooFar
-                  ? '🖐️ Aproxime a mão da tela'
-                  : wakeProgress > 0
-                    ? '🖐️ Despertando gestos…'
-                    : '🖐️ Gestos em espera (4 fps)'}
+              <span className="inline-flex items-center gap-1.5 font-medium text-zinc-300">
+                <HandIcon className="h-3.5 w-3.5 text-zinc-300" />
+                <span>
+                  {tooFar
+                    ? 'Aproxime a mão da tela'
+                    : wakeProgress > 0
+                      ? 'Despertando gestos…'
+                      : 'Gestos em espera (4 fps)'}
+                </span>
               </span>
               {wakeProgress > 0 && <span className="font-mono text-accent-2">{wakeProgress}%</span>}
             </div>
@@ -135,8 +143,8 @@ export const GestureHudOverlay = ({
             ) : (
               <span className="text-[10px] text-zinc-400">
                 {longRange
-                  ? 'Longa distância (~2m) · Segure ✋ ou 🤟 p/ ativar'
-                  : 'Segure ✋ ou 🤟 perto da tela p/ ativar'}
+                  ? 'Longa distância (~2m) · Segure palma aberta p/ ativar'
+                  : 'Segure palma aberta perto da tela p/ ativar'}
               </span>
             )}
           </>
@@ -145,14 +153,27 @@ export const GestureHudOverlay = ({
         {status === 'ready' && powerMode === 'active' && (
           <>
             <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className={`font-semibold ${isSkipWarning ? 'text-amber-300' : 'text-emerald-300'}`}>
-                {tooFar
-                  ? 'Aproxime a mão (anti-festa)'
-                  : pendingAction
-                    ? isSkipWarning
-                      ? '✌️ Segure p/ Pular…'
-                      : `🖐️ ${formatGestureActionLabel(pendingAction)}`
-                    : '🟢 Gestos ativos'}
+              <span className={`inline-flex items-center gap-1.5 font-semibold ${isSkipWarning ? 'text-amber-300' : 'text-emerald-300'}`}>
+                {tooFar ? (
+                  'Aproxime a mão (anti-festa)'
+                ) : pendingAction ? (
+                  isSkipWarning ? (
+                    <>
+                      <SkipIcon className="h-3.5 w-3.5" />
+                      <span>Segure p/ Pular…</span>
+                    </>
+                  ) : (
+                    <>
+                      <HandIcon className="h-3.5 w-3.5" />
+                      <span>{formatGestureActionLabel(pendingAction)}</span>
+                    </>
+                  )
+                ) : (
+                  <>
+                    <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
+                    <span>Gestos ativos</span>
+                  </>
+                )}
               </span>
               {pendingAction && !tooFar && (
                 <span className="font-mono text-[10px] text-zinc-300">{dwellProgress}%</span>
