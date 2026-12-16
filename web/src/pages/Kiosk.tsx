@@ -568,6 +568,9 @@ export function Kiosk() {
     el.load();
   }, []);
 
+  const isSpotifyOutputRef = useRef(isSpotifyOutput);
+  isSpotifyOutputRef.current = isSpotifyOutput;
+
   const clearPassiveAudioUnlock = useCallback(() => {
     if (passiveAudioUnlockCleanupRef.current) {
       passiveAudioUnlockCleanupRef.current();
@@ -587,9 +590,15 @@ export function Kiosk() {
         })
         .catch((err: unknown) => {
           if (media.paused) setPlaying(false);
-          if (isAutoplayBlockedError(err) && !passiveAudioUnlockCleanupRef.current) {
+          if (
+            isAutoplayBlockedError(err) &&
+            !passiveAudioUnlockCleanupRef.current &&
+            !isSpotifyOutputRef.current &&
+            Boolean(media.getAttribute('src'))
+          ) {
             passiveAudioUnlockCleanupRef.current = registerPassiveAudioUnlock(() => {
               passiveAudioUnlockCleanupRef.current = null;
+              if (isSpotifyOutputRef.current) return;
               const activeAudio = audioRef.current;
               if (activeAudio && activeAudio.getAttribute('src') && activeAudio.paused) {
                 playLocalAudio(activeAudio);
@@ -621,6 +630,7 @@ export function Kiosk() {
     audio.muted = localRadioActive;
 
     if (mediaTargets.audioQueueId === null || !mediaTargets.audioTrackId) {
+      clearPassiveAudioUnlock();
       if (loadedAudioIdRef.current !== null || audio.getAttribute('src')) {
         clearMediaElement(audio);
         loadedAudioIdRef.current = null;
@@ -989,7 +999,10 @@ export function Kiosk() {
     const media = getActiveMedia();
     if (!media) return;
     if (media.paused) playLocalAudio(media);
-    else media.pause();
+    else {
+      clearPassiveAudioUnlock();
+      media.pause();
+    }
   };
   const togglePlayRef = useRef(togglePlay);
   togglePlayRef.current = togglePlay;
@@ -1028,7 +1041,10 @@ export function Kiosk() {
         const media = getActiveMedia();
         if (!media) return;
         if (wantPlay) playLocalAudio(media);
-        else media.pause();
+        else {
+          clearPassiveAudioUnlock();
+          media.pause();
+        }
         return;
       }
       case 'volume':
