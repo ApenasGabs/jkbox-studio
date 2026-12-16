@@ -4,10 +4,10 @@ import {
   CloseIcon,
   DownloadIcon,
   EditIcon,
-  LibraryIcon,
   LockIcon,
   MenuIcon,
-  MonitorIcon,
+  SettingsIcon,
+  SlidersIcon,
   SpeakerIcon,
   SparkleIcon,
   UnlockIcon,
@@ -255,7 +255,7 @@ export function RemoteSettingsMenu({
         aria-controls={open ? REMOTE_MENU_PANEL_ID : undefined}
         title={
           isHost
-            ? 'Menu e configurações do Host: perfil, Player & TV, Auto-DJ, Spotify e Acervo'
+            ? 'Menu e configurações do Host: perfil, Player & Tela, Música & DJ, Spotify e Sistema & Acesso'
             : 'Menu e configurações: editar seu nome e opções'
         }
         onClick={() => (open ? closeMenu(true) : openMenu())}
@@ -320,7 +320,7 @@ export function RemoteSettingsMenu({
           {!editingName ? (
             <div
               data-testid="remote-menu-profile-readonly"
-              className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2"
+              className="flex items-center justify-between gap-2 border-t border-white/10 pt-3"
             >
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
@@ -334,7 +334,7 @@ export function RemoteSettingsMenu({
                 data-testid="remote-menu-edit-name-btn"
                 aria-label="Editar nome"
                 onClick={startEditingName}
-                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <EditIcon className="h-3.5 w-3.5 text-purple-300" aria-hidden="true" />
                 <span>Editar</span>
@@ -392,10 +392,10 @@ export function RemoteSettingsMenu({
           {isHost && onOpenHostTab && (
             <div
               data-testid="remote-menu-host-section"
-              className="flex flex-col gap-1.5 border-t border-white/10 pt-3"
+              className="flex flex-col gap-2 border-t border-white/10 pt-3"
             >
               <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-                Configurações e manejo
+                Administração · Host
               </p>
 
               <button
@@ -406,11 +406,11 @@ export function RemoteSettingsMenu({
                   closeMenu(false);
                   onOpenHostTab('player', triggerRef.current);
                 }}
-                className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <span className="inline-flex min-w-0 items-center gap-2">
-                  <MonitorIcon className="h-4 w-4 text-purple-300" />
-                  <span className="truncate">Player &amp; TV</span>
+                  <SlidersIcon className="h-4 w-4 text-purple-300" />
+                  <span className="truncate">Player &amp; Tela</span>
                 </span>
                 <span className="shrink-0 text-[11px] font-normal text-zinc-400">{playerHint}</span>
               </button>
@@ -422,10 +422,10 @@ export function RemoteSettingsMenu({
                   closeMenu(false);
                   onOpenHostTab('autodj', triggerRef.current);
                 }}
-                className="inline-flex min-h-11 w-full items-center justify-start gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex min-h-11 w-full items-center justify-start gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <SparkleIcon className="h-4 w-4 text-purple-300" />
-                <span>Auto-DJ</span>
+                <span>Música &amp; DJ</span>
               </button>
 
               <button
@@ -435,10 +435,10 @@ export function RemoteSettingsMenu({
                   closeMenu(false);
                   onOpenHostTab('spotify', triggerRef.current);
                 }}
-                className={`inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                className={`inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   spotifyBadge
-                    ? 'border-green-400/40 bg-green-500/15 text-green-100 hover:bg-green-500/25'
-                    : 'border-white/10 bg-white/5 text-zinc-100 hover:bg-white/15'
+                    ? 'bg-green-500/15 text-green-100 hover:bg-green-500/25'
+                    : 'bg-white/[0.04] text-zinc-100 hover:bg-white/10'
                 }`}
               >
                 <span className="inline-flex min-w-0 items-center gap-2">
@@ -459,16 +459,16 @@ export function RemoteSettingsMenu({
                   closeMenu(false);
                   onOpenHostTab('library', triggerRef.current);
                 }}
-                className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <span className="inline-flex min-w-0 items-center gap-2">
-                  <LibraryIcon className="h-4 w-4 text-cyan-300" />
-                  <span>Acervo &amp; Downloads</span>
+                  <SettingsIcon className="h-4 w-4 text-cyan-300" />
+                  <span>Sistema &amp; Acesso</span>
                 </span>
                 {downloadsActive > 0 && (
                   <span
                     data-testid="remote-downloads-badge"
-                    className="inline-flex items-center gap-1 rounded-full border border-accent-2/40 bg-accent-2/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-cyan-100"
+                    className="inline-flex items-center gap-1 rounded-full bg-accent-2/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-cyan-100"
                   >
                     <DownloadIcon className="h-3 w-3" />
                     {downloadsActive}
@@ -484,7 +484,7 @@ export function RemoteSettingsMenu({
                     closeMenu(false);
                     onInstallPwa(triggerRef.current);
                   }}
-                  className="inline-flex min-h-11 w-full items-center justify-start gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  className="inline-flex min-h-11 w-full items-center justify-start gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <DownloadIcon className="h-4 w-4 text-zinc-300" />
                   <span>Instalar app</span>
@@ -496,7 +496,7 @@ export function RemoteSettingsMenu({
           <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
             <div
               data-testid="remote-menu-connection"
-              className="flex items-center justify-between gap-2 rounded-xl bg-white/5 px-3 py-2 text-xs"
+              className="flex items-center justify-between gap-2 px-1 py-1 text-xs"
             >
               <span className="text-zinc-400">Conexão</span>
               <span className={`inline-flex items-center gap-1.5 font-semibold ${connected ? 'text-emerald-400' : 'text-red-400'}`}>

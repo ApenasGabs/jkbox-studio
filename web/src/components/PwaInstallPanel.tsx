@@ -75,7 +75,7 @@ export function PwaInstallPanel({
 
   return (
     <section
-      className={`glass flex flex-col gap-2.5 ${compact ? 'p-3' : 'p-4'}`}
+      className={`flex flex-col gap-2.5 rounded-2xl bg-white/[0.04] ${compact ? 'p-3' : 'p-4'}`}
       data-pwa-install-panel="true"
       aria-label="Instalação do aplicativo"
     >
@@ -134,7 +134,7 @@ export function PwaInstallPanel({
       </div>
 
       {snapshot.swUpdateAvailable && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-accent-2/35 bg-accent-2/10 px-3 py-2 text-xs text-cyan-100">
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-accent-2/10 px-3 py-2 text-xs text-cyan-100">
           <span>Nova versão do aplicativo pronta para aplicar.</span>
           <button
             type="button"
@@ -152,7 +152,7 @@ export function PwaInstallPanel({
         <div
           role="region"
           aria-label="Como instalar o aplicativo"
-          className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/35 p-3 text-xs text-zinc-200"
+          className="flex flex-col gap-2 rounded-xl bg-black/35 p-3 text-xs text-zinc-200"
         >
           {snapshot.isIos ? (
             <>

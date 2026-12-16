@@ -188,14 +188,14 @@ describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () 
     // Host management shortcuts
     expect(hostHtml).toContain('data-testid="remote-menu-host-section"');
     expect(hostHtml).toContain('data-testid="remote-menu-tab-player"');
-    expect(hostHtml).toContain('Player &amp; TV');
+    expect(hostHtml).toContain('Player &amp; Tela');
     expect(hostHtml).toContain('Standby, Rádio local');
     expect(hostHtml).toContain('data-testid="remote-menu-tab-autodj"');
-    expect(hostHtml).toContain('Auto-DJ');
+    expect(hostHtml).toContain('Música &amp; DJ');
     expect(hostHtml).toContain('data-testid="remote-menu-tab-spotify"');
     expect(hostHtml).toContain('Sala TV');
     expect(hostHtml).toContain('data-testid="remote-menu-tab-library"');
-    expect(hostHtml).toContain('Acervo &amp; Downloads');
+    expect(hostHtml).toContain('Sistema &amp; Acesso');
     expect(hostHtml).toContain('data-testid="remote-downloads-badge"');
     expect(hostHtml).toContain('data-testid="remote-menu-install-btn"');
     expect(hostHtml).toContain('Instalar app');

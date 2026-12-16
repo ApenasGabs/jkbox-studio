@@ -183,7 +183,7 @@ describe('Remote Fase 3 — Visão de convidado limpa e melhorias do Host (#144)
         onDiscoverVibe={() => {}}
         onAddCurrentToPlaylist={() => {}}
         onClose={() => {}}
-        initialTab="library"
+        initialTab="autodj"
       />,
     );
     expect(libraryHtml).toContain('Manutenção');

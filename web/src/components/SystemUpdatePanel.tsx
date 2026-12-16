@@ -211,7 +211,7 @@ export function SystemUpdatePanel({
   const publishedDate = formatPublishedDate(status?.publishedAt ?? null);
 
   return (
-    <section className="glass flex flex-col gap-3 p-4" data-system-update-panel="true">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4" data-system-update-panel="true">
       <div className="flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-1.5 font-semibold">
           <svg
@@ -265,7 +265,7 @@ export function SystemUpdatePanel({
             <div
               role="status"
               aria-live="polite"
-              className="rounded-xl border border-amber-400/40 bg-amber-500/15 p-3 text-xs text-amber-100"
+              className="rounded-xl bg-amber-500/15 p-3 text-xs text-amber-100"
             >
               <p className="font-semibold">Baixando e aplicando atualização… aguarde a reconexão automática</p>
               <p className="mt-1 text-[11px] text-amber-200/80">
@@ -275,7 +275,7 @@ export function SystemUpdatePanel({
           )}
 
           {!updating && status?.updateAvailable && status.latestVersion && (
-            <div className="flex flex-col gap-2.5 rounded-xl border border-accent/40 bg-accent/15 p-3">
+            <div className="flex flex-col gap-2.5 rounded-xl bg-accent/15 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-purple-100">
                   Nova versão disponível: <code className="font-mono">{status.latestVersion}</code>

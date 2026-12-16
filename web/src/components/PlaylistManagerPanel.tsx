@@ -135,7 +135,7 @@ export function PlaylistManagerPanel({
   };
 
   return (
-    <section className="glass flex flex-col gap-3 p-4">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h3 className="font-semibold">Playlists internas</h3>
@@ -210,7 +210,7 @@ export function PlaylistManagerPanel({
 
             if (isEditing) {
               return (
-                <li key={pl.id} className="rounded-xl border border-accent/40 bg-black/30 p-2.5">
+                <li key={pl.id} className="rounded-xl bg-black/30 p-2.5">
                   <form onSubmit={(e) => void handleSaveEdit(e, pl.id)} className="flex flex-col gap-2">
                     <input
                       value={editName}
@@ -251,7 +251,7 @@ export function PlaylistManagerPanel({
             }
 
             return (
-              <li key={pl.id} className="flex flex-col gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2">
+              <li key={pl.id} className="flex flex-col gap-2 rounded-xl bg-white/[0.04] px-3 py-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
