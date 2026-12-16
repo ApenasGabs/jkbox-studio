@@ -74,7 +74,7 @@ export const MdnsHostnamePanel = ({ mdns, onUpdated, onToast }: MdnsHostnamePane
           : { text: 'Indisponível', cls: 'bg-red-500/20 text-red-300' };
 
   return (
-    <section className="glass flex flex-col gap-3 p-4">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">Endereço na Rede (.local)</h3>
         <span className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.cls}`}>{badge.text}</span>

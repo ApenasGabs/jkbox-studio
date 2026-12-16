@@ -135,7 +135,7 @@ export function SpotifyConnectSelector({
     playbackOutput.type === 'spotify' ? devices.find((d) => d.id === playbackOutput.deviceId) : undefined;
 
   return (
-    <section className="glass flex flex-col gap-3 p-4" aria-label="Onde tocar">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4" aria-label="Onde tocar">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="font-semibold">Onde tocar</h3>
@@ -158,14 +158,14 @@ export function SpotifyConnectSelector({
         <div
           role="status"
           data-testid="spotify-connect-rate-limit-banner"
-          className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200"
+          className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-200"
         >
           Spotify em cooldown (429): aguardando {formatRateLimitDuration(rateLimitRemainingSec)} para retomar consultas. YouTube e Acervo Local seguem normais.
         </div>
       )}
 
       {spotify?.configured && !spotify.connected && (
-        <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-zinc-300">
+        <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3 text-xs text-zinc-300">
           <p>Conecte uma conta Spotify Premium para enviar o áudio para caixas Wi-Fi ou TVs.</p>
           <a
             href={api.spotifyAuthUrl()}
@@ -177,7 +177,7 @@ export function SpotifyConnectSelector({
       )}
 
       {spotify?.configured && spotify.connected && !spotify.playbackAuthorized && (
-        <div className="flex flex-col gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-xs text-amber-100">
+        <div className="flex flex-col gap-2 rounded-xl bg-amber-500/10 p-3 text-xs text-amber-100">
           <p>
             Sua conexão Spotify ainda não possui permissão de playback para controlar caixas Spotify Connect.
           </p>
@@ -211,7 +211,7 @@ export function SpotifyConnectSelector({
         </div>
       )}
 
-      <div className="rounded-xl border border-white/15 bg-black/25 p-3" data-testid="spotify-active-output">
+      <div className="rounded-xl bg-black/25 p-3" data-testid="spotify-active-output">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             {playbackOutput.type === 'local' ? (
@@ -259,7 +259,7 @@ export function SpotifyConnectSelector({
         </div>
       </div>
 
-      <details className="rounded-xl border border-white/10 bg-black/20">
+      <details className="rounded-xl bg-black/20">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-zinc-200 hover:text-white">
           <span>Trocar saída</span>
           <span className="text-[11px] font-normal text-zinc-400">
@@ -366,7 +366,7 @@ export function SpotifyConnectSelector({
           })}
 
         {canQueryDevices && !loading && devices.length === 0 && !errorInfo && (
-          <p className="rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-xs text-zinc-400">
+          <p className="rounded-xl bg-white/[0.04] px-3 py-2.5 text-xs text-zinc-400">
             Nenhuma caixa Spotify Connect disponível agora. Abra o app do Spotify no alto-falante ou TV e clique em Atualizar.
           </p>
         )}
@@ -374,7 +374,7 @@ export function SpotifyConnectSelector({
       </details>
 
       {playbackOutput.type === 'spotify' && (
-        <div className="flex flex-col gap-2 rounded-xl border border-green-400/25 bg-green-500/10 p-3">
+        <div className="flex flex-col gap-2 rounded-xl bg-green-500/10 p-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-green-200">Volume · {playbackOutput.deviceName}</span>
             <span className="tabular-nums text-zinc-300">{volume}%</span>

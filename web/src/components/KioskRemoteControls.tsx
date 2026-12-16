@@ -166,7 +166,7 @@ export function KioskRemoteControls({
   };
 
   return (
-    <section className="glass flex flex-col gap-3 p-3" aria-label="Player e TV">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-3" aria-label="Player e TV">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">Player &amp; TV</h3>
@@ -183,7 +183,7 @@ export function KioskRemoteControls({
         )}
       </div>
 
-      <div className="flex flex-col gap-1.5 rounded-xl border border-white/10 bg-white/5 p-2.5">
+      <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-2.5">
         <button
           type="button"
           data-testid="kiosk-standby-toggle"
@@ -288,7 +288,7 @@ export function KioskRemoteControls({
         )}
       </div>
 
-      <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-white/5 p-2.5">
+      <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-2.5">
         <button
           type="button"
           role="switch"

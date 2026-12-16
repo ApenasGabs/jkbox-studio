@@ -218,7 +218,7 @@ export function YoutubeMediaPanel({
   const checkedAt = formatDateTime(status?.youtube?.checkedAt ?? null);
 
   return (
-    <section className="glass flex flex-col gap-3 p-4" aria-labelledby="youtube-media-title" data-youtube-media-panel="true">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4" aria-labelledby="youtube-media-title" data-youtube-media-panel="true">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id="youtube-media-title" className="font-semibold">
           YouTube (downloads)
@@ -328,7 +328,7 @@ export function YoutubeMediaPanel({
             )}
           </div>
 
-          <details className="rounded-xl border border-white/10 bg-black/20 px-3 py-1 text-xs text-zinc-300">
+          <details className="rounded-xl bg-black/20 px-3 py-1 text-xs text-zinc-300">
             <summary className="min-h-11 cursor-pointer py-3 leading-5 font-semibold text-zinc-200">
               Avançado (enviar cookies.txt manual)
             </summary>

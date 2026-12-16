@@ -124,6 +124,11 @@ describe('Host vs Convidado no /remote', () => {
     expect(autodj).toContain('aria-label="Ativar Auto-DJ"');
     expect(autodj).toContain('Completar fila na vibe atual');
     expect(autodj).not.toContain('Mistura IA');
+    expect(autodj).toContain('Reescanear acervo');
+    expect(autodj).toContain('Auto-categorizar acervo');
+    expect(autodj).toContain('Forçar recategorização');
+    expect(autodj).not.toContain('Popular semelhantes');
+    expect(autodj).not.toContain('Explorar catálogo');
 
     const spotify = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="spotify" />);
     expect(spotify).toContain('Vincular');
@@ -132,16 +137,13 @@ describe('Host vs Convidado no /remote', () => {
     expect(spotify).toContain('Desconectar');
 
     const library = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="library" />);
-    expect(library).toContain('Reescanear acervo');
-    expect(library).toContain('Auto-categorizar acervo');
-    expect(library).toContain('Forçar recategorização');
-    expect(library).not.toContain('Popular semelhantes');
     expect(library).toContain('Atualização do Sistema');
     expect(library).toContain('Procurar atualizações');
     expect(library).toContain('QR Code do Controle Remoto (TV)');
     expect(library).toContain('Servidor Host');
     expect(library).toContain('Formato de áudio');
     expect(library).toContain('Modo de clipe');
+    expect(library).toContain('data-pwa-install-panel="true"');
   });
 
   it('expõe visualização padrão do palco, legenda no clipe, gestos da TV e edição da faixa atual na aba Player & TV', () => {
@@ -396,22 +398,20 @@ describe('Host vs Convidado no /remote', () => {
     expect(playerHtml).toContain('aria-expanded="false"');
     expect(playerHtml).not.toContain('Modo Longa Distância (~2m+)');
 
-    // Instalar rebaixado após Player & TV e Gestos
-    const controlsIdx = playerHtml.indexOf('Player &amp; TV');
-    const gesturesIdx = playerHtml.indexOf('Controle por Gestos (Webcam)');
-    const installIdx = playerHtml.indexOf('data-pwa-install-panel="true"');
-    expect(controlsIdx).toBeGreaterThan(-1);
-    expect(gesturesIdx).toBeGreaterThan(controlsIdx);
-    expect(installIdx).toBeGreaterThan(gesturesIdx);
+    // Boxless First: zero cards .glass aninhados dentro do diálogo Host
+    expect(playerHtml).not.toContain('class="glass');
 
-    // Onde tocar consolidado na aba Spotify (não duplicado em Player & TV)
+    // Onde tocar consolidado na aba Spotify (não duplicado em Player & Tela)
     expect(playerHtml).not.toContain('aria-label="Onde tocar"');
     const spotifyHtml = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="spotify" />);
     expect(spotifyHtml).toContain('aria-label="Onde tocar"');
+    expect(spotifyHtml).not.toContain('class="glass');
 
-    // 4ª aba sem truncamento em 375px e sem Explorar catálogo duplicado
-    expect(REMOTE_HOST_TABS.find((t) => t.id === 'library')?.label).toBe('Acervo');
+    // 4ª aba (Sistema & Acesso) com PWA e sem cards .glass aninhados
+    expect(REMOTE_HOST_TABS.find((t) => t.id === 'library')?.label).toBe('Sistema & Acesso');
     const libraryHtml = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="library" />);
+    expect(libraryHtml).toContain('data-pwa-install-panel="true"');
+    expect(libraryHtml).not.toContain('class="glass');
     expect(libraryHtml).not.toContain('Explorar catálogo');
 
     // Microcopy limpa (sem jargões técnicos nem emoji ↗)

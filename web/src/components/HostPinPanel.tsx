@@ -70,7 +70,7 @@ export function HostPinPanel({ remoteUrl, onToast, onChanged }: HostPinPanelProp
 
   if (locked) {
     return (
-      <section className="glass flex flex-col gap-2 p-4" aria-label="PIN do Host">
+      <section className="flex flex-col gap-2 rounded-2xl bg-white/[0.04] p-4" aria-label="PIN do Host">
         <h3 className="font-semibold">PIN do Host</h3>
         <p className="text-xs text-zinc-400">Digite o PIN do Host (exibido no log do servidor ou no .env) para liberar os controles.</p>
         <form onSubmit={unlock} className="flex gap-2">
@@ -96,7 +96,7 @@ export function HostPinPanel({ remoteUrl, onToast, onChanged }: HostPinPanelProp
   const hostUrl = status.pin ? buildHostControllerUrl(remoteUrl, status.pin) : '';
 
   return (
-    <section className="glass flex flex-col gap-3 p-4" aria-label="QR Code do Host">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4" aria-label="QR Code do Host">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="font-semibold">QR Code do Host</h3>

@@ -102,7 +102,7 @@ export function DebugPanel({
   const recentErrors = (summary?.recentErrors ?? []).slice(0, 6);
 
   return (
-    <section className="glass flex flex-col gap-3 p-4" aria-label="Modo Debug e Telemetria">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4" aria-label="Modo Debug e Telemetria">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">

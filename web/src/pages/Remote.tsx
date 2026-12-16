@@ -1307,7 +1307,7 @@ export const Remote = ({
                 </span>
               </p>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 data-testid="remote-local-radio-delay-dec"
@@ -1443,7 +1443,7 @@ export const Remote = ({
                 <div className="flex min-w-0 items-center justify-between gap-2 sm:flex-1 sm:justify-end">
                   {!isSpotifyFollow && (
                     <div
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-1.5 sm:gap-2"
+                      className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-1.5"
                       role="group"
                       aria-label={isSpotifyOutput ? 'Volume da saída Spotify Connect' : 'Volume da saída local da TV'}
                     >
@@ -1554,7 +1554,7 @@ export const Remote = ({
         className="fixed inset-x-0 bottom-0 z-20 border-t border-white/10 bg-ink/95 px-3 py-2 backdrop-blur sm:static sm:z-auto sm:border-t-0 sm:bg-transparent sm:px-4 sm:pb-3 sm:pt-0 sm:backdrop-blur-none"
       >
         <div
-          className="mx-auto grid max-w-3xl grid-cols-4 gap-2 rounded-xl bg-white/5 p-1 text-[11px] sm:text-sm lg:max-w-4xl"
+          className="mx-auto grid max-w-3xl grid-cols-4 gap-2.5 rounded-xl bg-white/5 p-1 text-[11px] sm:text-sm lg:max-w-4xl"
           role="tablist"
           aria-label="Abas do controle remoto"
         >
@@ -1643,7 +1643,7 @@ export const Remote = ({
               }
               aria-label={source === 'local' ? 'Filtrar no acervo' : 'Buscar música, artista ou link'}
               enterKeyHint="search"
-              className="min-h-11 min-w-0 flex-1 rounded-xl bg-white/10 px-4 py-2.5 text-base placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent sm:text-sm"
+              className="min-h-11 min-w-0 flex-1 rounded-xl bg-white/10 px-4 py-2.5 text-base placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent lg:text-sm"
             />
             <button
               type="submit"
@@ -2066,7 +2066,7 @@ export const Remote = ({
                               {waitText && <span className="text-purple-200">{waitText}</span>}
                             </div>
                           </div>
-                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <div className="flex shrink-0 flex-wrap items-center gap-2">
                             {order.hasDownloadError && canEditMetadata && (
                               <>
                                 <button
@@ -2215,7 +2215,7 @@ export const Remote = ({
                       {((lyrics?.offsetMs ?? 0) / 1000).toFixed(1)}s
                     </code>
                   </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       disabled={lyricsSyncBusy}

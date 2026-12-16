@@ -134,7 +134,7 @@ export function DownloadQueuePanel({
   };
 
   return (
-    <section ref={sectionRef} id="download-queue" className="glass flex flex-col gap-3 p-4" aria-labelledby="download-queue-title">
+    <section ref={sectionRef} id="download-queue" className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4" aria-labelledby="download-queue-title">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 id="download-queue-title" tabIndex={-1} className="font-semibold outline-none">
@@ -217,7 +217,7 @@ export function DownloadQueuePanel({
             const isFailed = entry.queuePosition === null || status === 'error';
             const busy = busyId === entry.trackId;
             return (
-              <li key={entry.trackId} className="flex flex-col gap-2 rounded-xl border border-white/10 bg-white/5 p-2.5">
+              <li key={entry.trackId} className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-2.5">
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <Cover src={entry.thumbnail} alt="" className="h-10 w-10 shrink-0 rounded-lg" />
                   <div className="min-w-0 flex-1">

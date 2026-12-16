@@ -115,7 +115,7 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
   }, [reloadKey]);
 
   return (
-    <section className="glass flex flex-col gap-3 p-4">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="font-semibold">Auto-DJ</h3>
@@ -229,7 +229,7 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
       </div>
 
       {showPlaylistPicker && (
-        <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/25 p-3">
+        <div className="flex flex-col gap-2 rounded-xl bg-black/20 p-3">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
             Playlist interna travada
           </span>
@@ -272,7 +272,7 @@ export function AutoDjPanel({ config, playlists, reloadKey, onDiscoverQueueVibe,
       )}
 
       {showCategoryPicker && (
-        <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/25 p-3">
+        <div className="flex flex-col gap-2 rounded-xl bg-black/20 p-3">
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
               Categoria travada
@@ -399,13 +399,13 @@ export function SpotifyAccountPanel({ spotify, onChanged, run }: SpotifyAccountP
   const [playlist, setPlaylist] = useState('');
   const rateLimitRemainingSec = useSpotifyRateLimitCountdown(spotify);
   return (
-    <section className="glass flex flex-col gap-3 p-4">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4">
       <h3 className="font-semibold">Spotify</h3>
       {spotify?.configured && rateLimitRemainingSec > 0 && (
         <div
           role="status"
           data-testid="spotify-rate-limit-banner"
-          className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-200"
+          className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-200"
         >
           Spotify limitou temporariamente as requisições (429). Aguardando {formatRateLimitDuration(rateLimitRemainingSec)} para retomar chamadas automaticamente. YouTube e Acervo Local continuam funcionando normalmente.
         </div>
@@ -618,7 +618,7 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
     ).finally(() => setReviewingCovers(false));
   };
   return (
-    <section className="glass flex flex-col gap-2 p-4">
+    <section className="flex flex-col gap-2 rounded-2xl bg-white/[0.04] p-4">
       <h3 className="font-semibold">Acervo local &amp; catálogo</h3>
       <p className="text-sm text-zinc-400">
         Adicione músicas na pasta configurada do servidor (ex.: <code>Categoria/Artista/Álbum/01 - Título.mp3</code>) ou organize categorias e álbuns pela interface.
@@ -647,13 +647,13 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
           Reescanear acervo
         </button>
       </div>
-      <details className="rounded-xl border border-white/10 bg-black/20">
+      <details className="rounded-xl bg-black/20">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold text-zinc-200 hover:text-white">
           <span>Manutenção</span>
           <span className="text-xs font-normal text-zinc-400">Categorias, letras e capas</span>
         </summary>
-        <div className="flex flex-col gap-2.5 border-t border-white/10 p-3">
-          <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+        <div className="flex flex-col gap-3 border-t border-white/10 p-3">
+          <div className="flex flex-col gap-2">
             <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-zinc-300">
               <input
                 type="checkbox"
@@ -683,7 +683,7 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
             <MicIcon className="h-4 w-4" />
             <span>{prefetchingLyrics ? 'Baixando letras…' : 'Baixar letras faltantes do acervo'}</span>
           </button>
-          <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/20 p-3">
+          <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
           <ImageIcon className="h-4 w-4 text-accent-2" />
           <span>Revisar e baixar capas oficiais (offline)</span>
@@ -840,7 +840,7 @@ export const GestureControlPanel = ({
   const responseSeconds = (settings.dwellMs / 1000).toFixed(2).replace('.', ',');
 
   return (
-    <section className="glass flex flex-col gap-3 p-4" data-kiosk-gesture-panel="true">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4" data-kiosk-gesture-panel="true">
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
@@ -910,7 +910,7 @@ export const GestureControlPanel = ({
 
       {expanded && settings.enabled && (
         <div className="flex flex-col gap-3 border-t border-white/10 pt-3">
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.04] px-3 py-2.5">
             <div className="min-w-0">
               <p className="text-xs font-semibold text-white">Modo Longa Distância (~2m+)</p>
               <p className="text-[11px] text-zinc-400">
@@ -1035,7 +1035,7 @@ export const GestureControlPanel = ({
             </label>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-black/25 p-2.5 text-[11px] text-zinc-300">
+          <div className="rounded-xl bg-black/25 p-2.5 text-[11px] text-zinc-300">
             <p className="font-semibold text-zinc-200">Mapa rápido (acorde segurando palma aberta):</p>
             <p className="mt-1 text-zinc-400">
               <strong>Palco:</strong> Polegar (Volume) · Punho (Play/Pause) · V (1,2s Pular) · Palma (Catálogo) · Indicador (Capa/Letra/Clipe)
@@ -1094,7 +1094,7 @@ export function GuestLimitsPanel({
   };
 
   return (
-    <section className="glass flex flex-col gap-3 p-4" data-testid="guest-limits-panel">
+    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4" data-testid="guest-limits-panel">
       <div>
         <h3 className="font-semibold">Limites para convidados</h3>
         <p className="text-xs text-zinc-400">
@@ -1104,7 +1104,7 @@ export function GuestLimitsPanel({
 
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-medium text-zinc-300">Duração máxima por faixa</span>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Duração máxima por faixa para convidados">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Duração máxima por faixa para convidados">
           {DURATION_OPTIONS.map((opt) => {
             const active = limits.maxDurationSec === opt.value;
             return (
@@ -1129,7 +1129,7 @@ export function GuestLimitsPanel({
 
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-medium text-zinc-300">Máximo de pedidos ativos por convidado</span>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Máximo de pedidos ativos por convidado">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Máximo de pedidos ativos por convidado">
           {ACTIVE_OPTIONS.map((opt) => {
             const active = limits.maxActivePerGuest === opt.value;
             return (
@@ -1154,7 +1154,7 @@ export function GuestLimitsPanel({
 
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-medium text-zinc-300">Bloquear música repetida nos últimos</span>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tempo de bloqueio para música repetida">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Tempo de bloqueio para música repetida">
           {REPEAT_OPTIONS.map((opt) => {
             const active = limits.repeatCooldownMin === opt.value;
             return (

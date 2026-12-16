@@ -30,7 +30,7 @@ import {
   SpotifyAccountPanel,
 } from './HostControls';
 import { HostPinPanel } from './HostPinPanel';
-import { CloseIcon, EditIcon, EyeIcon, LibraryIcon, SlidersIcon, SpeakerIcon, SparkleIcon } from './Icons';
+import { CloseIcon, EditIcon, EyeIcon, SettingsIcon, SlidersIcon, SpeakerIcon, SparkleIcon } from './Icons';
 import { KioskRemoteControls } from './KioskRemoteControls';
 import { MdnsHostnamePanel } from './MdnsHostnamePanel';
 import { DownloadQueuePanel } from './DownloadQueuePanel';
@@ -283,7 +283,7 @@ export function RemoteHostPanel({
                   ? SparkleIcon
                   : item.id === 'spotify'
                     ? SpeakerIcon
-                    : LibraryIcon;
+                    : SettingsIcon;
             return (
               <button
                 key={item.id}
@@ -291,7 +291,7 @@ export function RemoteHostPanel({
                 role="tab"
                 aria-selected={tab === item.id}
                 onClick={() => setTab(item.id)}
-                className={`inline-flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold leading-tight transition sm:flex-row sm:gap-1.5 sm:text-xs ${
+                className={`inline-flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-semibold leading-tight transition sm:flex-row sm:gap-1.5 sm:text-xs ${
                   tab === item.id ? 'bg-white text-zinc-900' : 'bg-white/5 text-zinc-300 hover:text-white'
                 }`}
               >
@@ -307,7 +307,7 @@ export function RemoteHostPanel({
             <section
               data-testid="host-health-card"
               role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-100"
             >
               <div className="min-w-0 flex-1">
                 <p className="font-semibold">
@@ -352,7 +352,7 @@ export function RemoteHostPanel({
           {tab === 'player' && (
             <>
               {currentTitle && (playbackOutput.type === 'spotify_follow' || onEditCurrentTrack) && (
-                <section className="glass flex flex-col gap-2 p-3">
+                <section className="flex flex-col gap-2 rounded-2xl bg-white/[0.04] p-3">
                   <p className="truncate text-xs text-zinc-400">
                     {playbackOutput.type === 'spotify_follow' ? 'Acompanhando agora: ' : 'Tocando agora: '}
                     <span className="font-semibold text-white">{currentTitle}</span>
@@ -360,7 +360,7 @@ export function RemoteHostPanel({
                   {playbackOutput.type === 'spotify_follow' && (
                     <p
                       data-testid="host-panel-follow-readonly"
-                      className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
+                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
                     >
                       <EyeIcon className="h-3.5 w-3.5 shrink-0" />
                       <span>Modo Espelho ativo — controle a reprodução diretamente no app do Spotify.</span>
@@ -407,20 +407,43 @@ export function RemoteHostPanel({
                 onChange={handleGestureChange}
                 defaultExpanded={false}
               />
-              <PwaInstallPanel compact secondary onToast={onToast} />
             </>
           )}
 
           {tab === 'autodj' && (
-            <AutoDjPanel
-              config={config}
-              playlists={playlists}
-              reloadKey={reloadKey}
-              onDiscoverQueueVibe={onDiscoverVibe}
-              onToast={onToast}
-              onChanged={onConfigChanged}
-              run={run}
-            />
+            <>
+              <AutoDjPanel
+                config={config}
+                playlists={playlists}
+                reloadKey={reloadKey}
+                onDiscoverQueueVibe={onDiscoverVibe}
+                onToast={onToast}
+                onChanged={onConfigChanged}
+                run={run}
+              />
+              <LibraryMaintenancePanel
+                onCatalogChanged={onCatalogChanged}
+                run={run}
+              />
+              <DownloadQueuePanel
+                autoFocus={initialTab === 'autodj'}
+                version={downloadQueueVersion}
+                liveDownloads={liveDownloads}
+                onToast={onToast}
+                onChanged={onRefreshPlaylists ?? onPlaylistsChanged}
+                onChooseAlternative={onChooseAlternativeDownload}
+                onDeleteTrack={onDeleteFailedDownload}
+              />
+              <PlaylistManagerPanel
+                playlists={playlists}
+                onChanged={onPlaylistsChanged}
+                onToast={onToast}
+                onOpenPlaylistsTab={onOpenPlaylistsTab}
+                onImportPlaylist={onImportPlaylist}
+                downloadQueueVersion={downloadQueueVersion}
+                onRefresh={onRefreshPlaylists}
+              />
+            </>
           )}
 
           {tab === 'spotify' && (
@@ -438,28 +461,6 @@ export function RemoteHostPanel({
 
           {tab === 'library' && (
             <>
-              <LibraryMaintenancePanel
-                onCatalogChanged={onCatalogChanged}
-                run={run}
-              />
-              <DownloadQueuePanel
-                autoFocus={initialTab === 'library'}
-                version={downloadQueueVersion}
-                liveDownloads={liveDownloads}
-                onToast={onToast}
-                onChanged={onRefreshPlaylists ?? onPlaylistsChanged}
-                onChooseAlternative={onChooseAlternativeDownload}
-                onDeleteTrack={onDeleteFailedDownload}
-              />
-              <PlaylistManagerPanel
-                playlists={playlists}
-                onChanged={onPlaylistsChanged}
-                onToast={onToast}
-                onOpenPlaylistsTab={onOpenPlaylistsTab}
-                onImportPlaylist={onImportPlaylist}
-                downloadQueueVersion={downloadQueueVersion}
-                onRefresh={onRefreshPlaylists}
-              />
               <QrAccessCard
                 heading="QR Code do Controle Remoto (TV)"
                 targets={accessTargets}
@@ -478,7 +479,7 @@ export function RemoteHostPanel({
                 />
               </div>
               <MdnsHostnamePanel mdns={liveMdns} onUpdated={onMdnsUpdated} onToast={onToast} />
-              <section className="glass flex flex-col gap-2 p-4" aria-label="Status do servidor Host">
+              <section className="flex flex-col gap-2 rounded-2xl bg-white/[0.04] p-4" aria-label="Status do servidor Host">
                 <h3 className="font-semibold">Servidor Host</h3>
                 <dl className="grid grid-cols-2 gap-2 text-xs">
                   <div className="rounded-lg bg-black/25 px-3 py-2">

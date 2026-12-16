@@ -34,7 +34,7 @@ export const QrAccessCard = ({
 
   return (
     <div
-      className={`glass flex flex-col gap-2.5 ${isHost ? 'p-3.5' : 'p-4'}`}
+      className={`flex flex-col gap-2.5 ${isHost ? 'rounded-2xl bg-white/[0.04] p-3.5' : 'glass p-4'}`}
       data-testid={`qr-access-card-${variant}`}
     >
       <div className="flex items-center gap-3.5">
@@ -57,8 +57,8 @@ export const QrAccessCard = ({
           </div>
         )}
 
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {isHost ? (
               <h3 className="text-sm font-semibold">{heading}</h3>
             ) : (
@@ -69,7 +69,7 @@ export const QrAccessCard = ({
               <div
                 role="group"
                 aria-label="Modo de endereço do QR Code"
-                className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-[11px]"
+                className="inline-flex items-center gap-2 rounded-lg bg-black/25 p-1 text-[11px]"
               >
                 <button
                   type="button"
