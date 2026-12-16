@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { QrAccessCard } from '../components/QrAccessCard';
-import { HostPanel, StageTabsControls, type HostPanelProps } from '../pages/Kiosk';
+import { HostPanel, Kiosk, StageTabsControls, type HostPanelProps } from '../pages/Kiosk';
 import type { AppConfig, Track } from './types';
 
 const sampleConfig = {
@@ -135,5 +135,28 @@ describe('Kiosk layout & HostPanel (Story 2)', () => {
 
     expect(html).toContain('gap-2 rounded-lg');
     expect(html).toContain('min-h-11');
+  });
+
+  it('renders Kiosk directly without any blocking "Toque para iniciar a Jukebox" overlay', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    });
+    vi.stubGlobal('window', {
+      location: { origin: 'http://jkbox.local', search: '' },
+      matchMedia: () => ({
+        matches: false,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }),
+    });
+    try {
+      const html = renderToStaticMarkup(<Kiosk />);
+      expect(html).not.toContain('Toque para iniciar a Jukebox');
+      expect(html).not.toContain('Pressione Enter, Espaço ou toque na tela');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

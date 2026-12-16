@@ -24,7 +24,6 @@ import {
   SparkleIcon,
   SpeakerIcon,
   VolumeDownIcon,
-  VolumeIcon,
   VolumeUpIcon,
 } from '../components/Icons';
 import { GenreBadges } from '../components/GenreBadges';
@@ -135,9 +134,8 @@ import { resolveVisibleQueue, useQueueRetryActions } from '../lib/queueRetry';
 import { useClearQueueAction } from '../lib/useClearQueue';
 import { resolveGuestModeAfterCommand } from '../lib/kioskGuestMode';
 import {
-  detectInitialKioskAutoUnlock,
   isAutoplayBlockedError,
-  shouldAutoUnlockForSpotifyOutput,
+  registerPassiveAudioUnlock,
 } from '../lib/kioskAutoUnlock';
 import { Remote } from './Remote';
 
@@ -246,7 +244,6 @@ export function Kiosk() {
     };
   }, []);
   const [qrModeOverride, setQrModeOverride] = useState<QrAddressMode | null>(null);
-  const [unlocked, setUnlocked] = useState<boolean>(() => detectInitialKioskAutoUnlock());
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState({ current: 0, duration: 0 });
   const [volume, setVolume] = useState(() => Number(localStorage.getItem('jkbox.volume') ?? 1));
@@ -296,7 +293,7 @@ export function Kiosk() {
   const hostDialogRef = useRef<HTMLDivElement>(null);
   const catalogDialogRef = useRef<HTMLDivElement>(null);
   const guestRemoteDialogRef = useRef<HTMLDivElement>(null);
-  const unlockBtnRef = useRef<HTMLButtonElement>(null);
+  const passiveAudioUnlockCleanupRef = useRef<(() => void) | null>(null);
   const focusedElRef = useRef<HTMLElement | null>(null);
   const dpadActiveRef = useRef(false);
   const wakeCinemaRef = useRef<(() => void) | null>(null);
@@ -571,26 +568,46 @@ export function Kiosk() {
     el.load();
   }, []);
 
+  const isSpotifyOutputRef = useRef(isSpotifyOutput);
+  isSpotifyOutputRef.current = isSpotifyOutput;
+
+  const clearPassiveAudioUnlock = useCallback(() => {
+    if (passiveAudioUnlockCleanupRef.current) {
+      passiveAudioUnlockCleanupRef.current();
+      passiveAudioUnlockCleanupRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearPassiveAudioUnlock, [clearPassiveAudioUnlock]);
+
   const playLocalAudio = useCallback((media: HTMLMediaElement | null) => {
     if (!media) return;
     const playPromise = media.play();
     if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch((err: unknown) => {
-        if (media.paused) setPlaying(false);
-        if (isAutoplayBlockedError(err)) {
-          setUnlocked(false);
-        }
-      });
+      playPromise
+        .then(() => {
+          clearPassiveAudioUnlock();
+        })
+        .catch((err: unknown) => {
+          if (media.paused) setPlaying(false);
+          if (
+            isAutoplayBlockedError(err) &&
+            !passiveAudioUnlockCleanupRef.current &&
+            !isSpotifyOutputRef.current &&
+            Boolean(media.getAttribute('src'))
+          ) {
+            passiveAudioUnlockCleanupRef.current = registerPassiveAudioUnlock(() => {
+              passiveAudioUnlockCleanupRef.current = null;
+              if (isSpotifyOutputRef.current) return;
+              const activeAudio = audioRef.current;
+              if (activeAudio && activeAudio.getAttribute('src') && activeAudio.paused) {
+                playLocalAudio(activeAudio);
+              }
+            });
+          }
+        });
     }
-  }, []);
-
-  // Spotify Connect plays audio on the remote device and local <video> stays muted,
-  // so the Kiosk screen never needs to block waiting for a local browser audio gesture.
-  useEffect(() => {
-    if (shouldAutoUnlockForSpotifyOutput(isSpotifyOutput, unlocked)) {
-      setUnlocked(true);
-    }
-  }, [isSpotifyOutput, unlocked]);
+  }, [clearPassiveAudioUnlock]);
 
   // Authoritative local sound master: `<audio>` (`/api/tracks/:id/stream`) ALWAYS drives audio,
   // timeline, and `ended` events in local output mode, completely unaffected by `videoPath`
@@ -600,6 +617,7 @@ export function Kiosk() {
     if (!audio) return;
 
     if (isSpotifyOutput) {
+      clearPassiveAudioUnlock();
       wasSpotifyOutputRef.current = true;
       audio.muted = true;
       clearMediaElement(audio);
@@ -612,6 +630,7 @@ export function Kiosk() {
     audio.muted = localRadioActive;
 
     if (mediaTargets.audioQueueId === null || !mediaTargets.audioTrackId) {
+      clearPassiveAudioUnlock();
       if (loadedAudioIdRef.current !== null || audio.getAttribute('src')) {
         clearMediaElement(audio);
         loadedAudioIdRef.current = null;
@@ -628,7 +647,7 @@ export function Kiosk() {
     if (loadedAudioIdRef.current === mediaTargets.audioQueueId) {
       if (prevWasSpotify) {
         audio.volume = volume;
-        if (unlocked && audio.paused) {
+        if (audio.paused) {
           playLocalAudio(audio);
         }
       }
@@ -645,11 +664,9 @@ export function Kiosk() {
     loadedAudioIdRef.current = mediaTargets.audioQueueId;
     audio.volume = volume;
     audio.src = api.streamUrl(mediaTargets.audioTrackId);
-    if (unlocked) {
-      playLocalAudio(audio);
-    }
+    playLocalAudio(audio);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mediaTargets.audioQueueId, mediaTargets.audioTrackId, isSpotifyOutput, unlocked, !current, clearMediaElement, playLocalAudio]);
+  }, [mediaTargets.audioQueueId, mediaTargets.audioTrackId, isSpotifyOutput, !current, clearMediaElement, clearPassiveAudioUnlock, playLocalAudio]);
 
   useEffect(() => {
     if (audioRef.current && !isSpotifyOutput) {
@@ -973,11 +990,6 @@ export function Kiosk() {
     send({ type: 'progress', queueId: current.id, positionSec: media.currentTime, paused: media.paused });
   };
 
-  const unlock = () => {
-    setUnlocked(true);
-    if (!isSpotifyOutput) playLocalAudio(getActiveMedia());
-  };
-
   const togglePlay = () => {
     if (!current || isSpotifyFollow) return;
     if (isSpotifyConnect) {
@@ -987,7 +999,10 @@ export function Kiosk() {
     const media = getActiveMedia();
     if (!media) return;
     if (media.paused) playLocalAudio(media);
-    else media.pause();
+    else {
+      clearPassiveAudioUnlock();
+      media.pause();
+    }
   };
   const togglePlayRef = useRef(togglePlay);
   togglePlayRef.current = togglePlay;
@@ -1026,7 +1041,10 @@ export function Kiosk() {
         const media = getActiveMedia();
         if (!media) return;
         if (wantPlay) playLocalAudio(media);
-        else media.pause();
+        else {
+          clearPassiveAudioUnlock();
+          media.pause();
+        }
         return;
       }
       case 'volume':
@@ -1246,7 +1264,7 @@ export function Kiosk() {
     hasModalOpen: Boolean(
       settingsOpen || catalogOpen || guestModeOpen || queueDrawerOpen || editingTrack || playlistPickerTrack || discoveryContext,
     ),
-    unlocked,
+    unlocked: true,
     idle: cinemaIdle,
   });
   const backdrop = cssImageUrl(visualCurrent?.track.thumbnail);
@@ -1327,28 +1345,23 @@ export function Kiosk() {
     setDiscoveryContext(buildDiscoveryContext(req));
   }, []);
 
-  const activeScope = !unlocked
-    ? 'unlock'
-    : discoveryContext
-      ? 'discovery'
-      : playlistPickerTrack
-        ? 'playlist-picker'
-        : editingTrack
-          ? 'metadata'
-          : guestModeOpen
-            ? 'guest-remote'
-            : catalogOpen
-              ? 'catalog'
-              : settingsOpen
-                ? 'host'
-                : queueDrawerOpen
-                  ? 'queue-drawer'
-                  : 'main';
+  const activeScope = discoveryContext
+    ? 'discovery'
+    : playlistPickerTrack
+      ? 'playlist-picker'
+      : editingTrack
+        ? 'metadata'
+        : guestModeOpen
+          ? 'guest-remote'
+          : catalogOpen
+            ? 'catalog'
+            : settingsOpen
+              ? 'host'
+              : queueDrawerOpen
+                ? 'queue-drawer'
+                : 'main';
 
   const getActiveScopeElements = useCallback((): HTMLElement[] => {
-    if (activeScope === 'unlock') {
-      return unlockBtnRef.current ? [unlockBtnRef.current] : [];
-    }
     if (activeScope === 'discovery') {
       return getFocusableElements(document.querySelector('[data-kiosk-scope="discovery"]'));
     }
@@ -1544,14 +1557,6 @@ export function Kiosk() {
       }
       wakeCinemaRef.current?.();
 
-      if (!unlocked) {
-        if (command === 'SELECT' || command === 'PLAY') {
-          dpadActiveRef.current = true;
-          unlock();
-        }
-        return;
-      }
-
       dpadActiveRef.current = true;
 
       if (command === 'BACK') {
@@ -1648,7 +1653,6 @@ export function Kiosk() {
       if (next) setKioskFocus(next.el);
     },
     [
-      unlocked,
       discoveryContext,
       playlistPickerTrack,
       editingTrack,
@@ -1692,7 +1696,7 @@ export function Kiosk() {
   );
 
   const gestureContext: GestureContextMode =
-    activeScope === 'main' || activeScope === 'unlock' ? 'stage' : 'modal';
+    activeScope === 'main' ? 'stage' : 'modal';
 
   const handleGestureAction = useCallback(
     (action: GestureAction) => {
@@ -1701,12 +1705,6 @@ export function Kiosk() {
         return;
       }
       wakeCinemaRef.current?.();
-
-      if (!unlocked) {
-        dpadActiveRef.current = true;
-        unlock();
-        return;
-      }
 
       if (action === 'VOL_UP') {
         if (isSpotifyFollow) return;
@@ -1769,7 +1767,6 @@ export function Kiosk() {
       handleKioskCommand(action);
     },
     [
-      unlocked,
       isSpotifyFollow,
       isSpotifyConnect,
       applyStageSpotifyVolume,
@@ -2410,7 +2407,7 @@ export function Kiosk() {
                   </>
                 )}
               </div>
-              {isDesktopImmersive && unlocked && (
+              {isDesktopImmersive && (
                 <KioskShortcutFooter controlsHidden={controlsHidden} isSpotifyFollow={isSpotifyFollow} />
               )}
             </div>
@@ -2490,7 +2487,7 @@ export function Kiosk() {
           </div>
         )}
 
-        {!isDesktopImmersive && unlocked && (
+        {!isDesktopImmersive && (
           <KioskShortcutFooter controlsHidden={controlsHidden} isSpotifyFollow={isSpotifyFollow} />
         )}
       </main>
@@ -2888,19 +2885,6 @@ export function Kiosk() {
         </div>
       )}
 
-      {!unlocked && (
-        <button
-          ref={unlockBtnRef}
-          onClick={unlock}
-          className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-ink/90 px-6 text-center backdrop-blur"
-        >
-          <span className="flex h-20 w-20 items-center justify-center rounded-3xl border border-white/15 bg-white/10 text-accent-2">
-            <VolumeIcon className="h-10 w-10" />
-          </span>
-          <span className="text-3xl font-bold">Toque para iniciar a Jukebox</span>
-          <span className="text-zinc-400">Pressione Enter, Espaço ou toque na tela para liberar o áudio.</span>
-        </button>
-      )}
       {toast.node}
     </div>
   );
