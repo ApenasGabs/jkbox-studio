@@ -438,3 +438,99 @@ export function UserIcon(props: IconProps) {
     </IconBase>
   );
 }
+
+export function FilmIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="2" y="2" width="20" height="20" rx="2.18" />
+      <line x1="7" y1="2" x2="7" y2="22" />
+      <line x1="17" y1="2" x2="17" y2="22" />
+      <line x1="2" y1="12" x2="22" y2="12" />
+      <line x1="2" y1="7" x2="7" y2="7" />
+      <line x1="2" y1="17" x2="7" y2="17" />
+      <line x1="17" y1="17" x2="22" y2="17" />
+      <line x1="17" y1="7" x2="22" y2="7" />
+    </IconBase>
+  );
+}
+
+export function MaximizeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+      <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+      <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+      <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+    </IconBase>
+  );
+}
+
+export function MinimizeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M8 3v3a2 2 0 0 1-2 2H3" />
+      <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
+      <path d="M3 16h3a2 2 0 0 1 2 2v3" />
+      <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
+    </IconBase>
+  );
+}
+
+export function BackspaceIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z" />
+      <line x1="18" y1="9" x2="12" y2="15" />
+      <line x1="12" y1="9" x2="18" y2="15" />
+    </IconBase>
+  );
+}
+
+export function HandIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
+      <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v6" />
+      <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
+      <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+    </IconBase>
+  );
+}
+
+export function SmartphoneIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="5" y="2" width="14" height="20" rx="2" />
+      <path d="M12 18h.01" />
+    </IconBase>
+  );
+}
+
+export function LaptopIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16" />
+    </IconBase>
+  );
+}
+
+export function SpotifyDeviceIcon({ deviceType, ...props }: IconProps & { deviceType: string }) {
+  switch (deviceType) {
+    case 'Speaker':
+    case 'CastAudio':
+    case 'AVR':
+    case 'AudioDongle':
+      return <SpeakerIcon {...props} />;
+    case 'TV':
+    case 'CastVideo':
+    case 'STB':
+      return <MonitorIcon {...props} />;
+    case 'Smartphone':
+    case 'Tablet':
+      return <SmartphoneIcon {...props} />;
+    case 'Computer':
+      return <LaptopIcon {...props} />;
+    default:
+      return <MusicNoteIcon {...props} />;
+  }
+}
