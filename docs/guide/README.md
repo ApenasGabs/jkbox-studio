@@ -17,18 +17,18 @@ Manual visual das funcionalidades de **jkbox-studio**, mostrando cada tela e com
 
 Escaneie o QR Code ou escolha uma música no acervo local!
 
-![Tela Principal (Kiosk) (Desktop)](./assets/inicio-desktop-dark.png)
+![Tela Principal (Kiosk) (Desktop)](./assets/kiosk-1-desktop-dark.png)
 
 <details>
 <summary>Ver visualização em Tablet, Mobile</summary>
 
 **Tablet**
 
-![Tela Principal (Kiosk) (Tablet)](./assets/inicio-tablet-dark.png)
+![Tela Principal (Kiosk) (Tablet)](./assets/kiosk-1-tablet-dark.png)
 
 **Mobile**
 
-![Tela Principal (Kiosk) (Mobile)](./assets/inicio-mobile-dark.png)
+![Tela Principal (Kiosk) (Mobile)](./assets/kiosk-1-mobile-dark.png)
 
 </details>
 
@@ -39,7 +39,7 @@ Escaneie o QR Code ou escolha uma música no acervo local!
 - **3. ⛶ Tela cheia**
 - **4. ⚙︎ Host**
 - **5. 📚 Explorar Acervo Local**
-- **6. Mistura IA OFF**
+- **6. Alternar QR Code para .local**
 
 ### Ações nesta tela
 
@@ -48,8 +48,9 @@ Escaneie o QR Code ou escolha uma música no acervo local!
 - **⛶ Tela cheia**
 - **⚙︎ Host**
 - **📚 Explorar Acervo Local**
+- **Alternar QR Code para .local**
+- **IP direto**
 - **Mistura IA OFF**
-- **🔊 Toque para iniciar a Jukebox Pressione Enter, E**
 
 ---
 

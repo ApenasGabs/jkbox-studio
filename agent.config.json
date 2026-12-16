@@ -1,6 +1,6 @@
 {
   "ux": {
-    "routes": ["/", "/remote"],
+    "routes": ["/?kiosk=1", "/remote"],
     "themes": [
       {
         "name": "dark",
@@ -15,7 +15,7 @@
       "outDir": "docs/guide",
       "title": "jkbox-studio",
       "routeTitles": {
-        "/": "Tela Principal (Kiosk)",
+        "/?kiosk=1": "Tela Principal (Kiosk)",
         "/remote": "Controle Remoto"
       },
       "flows": [
