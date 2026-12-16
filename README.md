@@ -2,6 +2,8 @@
 
 Jukebox musical moderna, open-source e leve, projetada para festas e uso contínuo tanto via **Docker** quanto em **OS Minimalista Kiosk** (notebooks e mini-PCs antigos com boot direto na TV, controle físico e atualização OTA).
 
+> 📖 **Guia Visual:** Veja o manual ilustrado com screenshots anotados das telas Kiosk (`/`) e Controle Remoto (`/remote`) em **[docs/guide/README.md](docs/guide/README.md)**.
+
 ---
 
 ## Funcionalidades

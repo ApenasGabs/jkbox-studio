@@ -1,0 +1,55 @@
+{
+  "ux": {
+    "routes": ["/", "/remote"],
+    "themes": [
+      {
+        "name": "dark",
+        "colorScheme": "dark",
+        "localStorage": { "theme": "dark" },
+        "attributes": { "data-theme": "dark" },
+        "addClass": ["dark"],
+        "removeClass": ["light"]
+      }
+    ],
+    "guide": {
+      "outDir": "docs/guide",
+      "title": "jkbox-studio",
+      "routeTitles": {
+        "/": "Tela Principal (Kiosk)",
+        "/remote": "Controle Remoto"
+      },
+      "flows": [
+        {
+          "name": "Editar nome no Controle Remoto",
+          "description": "Abre o menu hambúrguer no cabeçalho do Controle Remoto, inicia a edição do nome de exibição e salva o novo nome.",
+          "route": "/remote",
+          "steps": [
+            {
+              "action": "click",
+              "selector": "[data-testid=\"remote-menu-trigger\"]",
+              "label": "Abrir menu hambúrguer",
+              "waitFor": "[data-testid=\"remote-menu-panel\"]"
+            },
+            {
+              "action": "click",
+              "selector": "[data-testid=\"remote-menu-edit-name-btn\"]",
+              "label": "Clicar em Editar nome",
+              "waitFor": "[data-testid=\"remote-menu-name-input\"]"
+            },
+            {
+              "action": "fill",
+              "selector": "[data-testid=\"remote-menu-name-input\"]",
+              "value": "Maria",
+              "label": "Digitar seu nome"
+            },
+            {
+              "action": "click",
+              "selector": "[data-testid=\"remote-menu-save-btn\"]",
+              "label": "Salvar nome"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
