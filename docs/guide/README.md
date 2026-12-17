@@ -34,22 +34,22 @@ Escaneie o QR Code ou escolha uma música no acervo local!
 
 ### Como usar
 
-- **1. 📚 Acervo**
-- **2. 🎬 Cinema**
-- **3. ⛶ Tela cheia**
-- **4. ⚙︎ Host**
-- **5. 📚 Explorar Acervo Local**
-- **6. Mistura IA OFF**
+- **1. Cinema**
+- **2. Tela cheia**
+- **3. Host**
+- **4. Explorar Acervo Local**
+- **5. Alternar QR Code para .local**
+- **6. IP direto**
 
 ### Ações nesta tela
 
-- **📚 Acervo**
-- **🎬 Cinema**
-- **⛶ Tela cheia**
-- **⚙︎ Host**
-- **📚 Explorar Acervo Local**
+- **Cinema**
+- **Tela cheia**
+- **Host**
+- **Explorar Acervo Local**
+- **Alternar QR Code para .local**
+- **IP direto**
 - **Mistura IA OFF**
-- **🔊 Toque para iniciar a Jukebox Pressione Enter, E**
 
 ---
 
