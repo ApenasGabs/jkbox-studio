@@ -91,35 +91,51 @@ describe('Kiosk layout & HostPanel (Story 2)', () => {
     expect(html).not.toContain('🎤');
   });
 
-  it('renders HostPanel with 4 intent-grouped tabs and 44px touch targets', () => {
-    const html = renderToStaticMarkup(<HostPanel {...baseHostProps} />);
+  it('renders HostPanel with 4 unified pillars in desktop sidebar and 44px touch targets', () => {
+    const html = renderToStaticMarkup(<HostPanel {...baseHostProps} downloadsActive={2} />);
 
     expect(html).toContain('role="tablist"');
-    expect(html).toContain('grid-cols-4 gap-2');
-    expect(html).toContain('Player &amp; Tela');
-    expect(html).toContain('Música &amp; DJ');
-    expect(html).toContain('Spotify');
-    expect(html).toContain('Sistema &amp; Acesso');
+    expect(html).toContain('Palco &amp; Festa');
+    expect(html).toContain('DJ &amp; Acervo');
+    expect(html).toContain('Fontes');
+    expect(html).toContain('Acesso &amp; Sistema');
+    expect(html).toContain('data-testid="sidebar-downloads-badge"');
     expect(html).toContain('min-h-11 min-w-11');
     expect(html).not.toContain('>✕<');
   });
 
-  it('groups HostPanel sections by intent across all 4 tabs without raw emojis', () => {
-    const playerHtml = renderToStaticMarkup(<HostPanel {...baseHostProps} initialTab="player" />);
-    expect(playerHtml).toContain('Visualização padrão do palco');
-    expect(playerHtml).toContain('Reações ao vivo');
-    expect(playerHtml).toContain('Abrir modo convidado nesta tela');
+  it('groups HostPanel sections by intent across all 4 unified pillars without raw emojis', () => {
+    const stageHtml = renderToStaticMarkup(<HostPanel {...baseHostProps} initialTab="stage" />);
+    expect(stageHtml).toContain('Áudio e visualização da TV');
+    expect(stageHtml).toContain('Visualização padrão do palco');
+    expect(stageHtml).toContain('Reações ao vivo na TV');
+    expect(stageHtml).toContain('Modo convidado nesta tela');
 
-    const musicHtml = renderToStaticMarkup(<HostPanel {...baseHostProps} initialTab="music" />);
-    expect(musicHtml).toContain('Editar metadados da faixa atual (Evidências)');
-    expect(musicHtml).toContain('+ Playlist na faixa atual (Evidências)');
-    expect(musicHtml).not.toContain('✎');
+    const djHtml = renderToStaticMarkup(<HostPanel {...baseHostProps} initialTab="dj" downloadsActive={3} />);
+    expect(djHtml).toContain('Auto-DJ e Mistura IA');
+    expect(djHtml).toContain('Fila de downloads');
+    expect(djHtml).toContain('data-testid="dj-downloads-badge"');
+    expect(djHtml).toContain('Gerenciar playlists');
+    expect(djHtml).toContain('Sincronizar capas e letras');
+    expect(djHtml).toContain('Editar faixa atual');
+    expect(djHtml).toContain('+ Playlist na faixa atual');
+    expect(djHtml).not.toContain('✎');
 
-    const spotifyHtml = renderToStaticMarkup(<HostPanel {...baseHostProps} initialTab="spotify" />);
-    expect(spotifyHtml).toContain('Spotify');
+    const sourcesHtml = renderToStaticMarkup(<HostPanel {...baseHostProps} initialTab="sources" />);
+    expect(sourcesHtml).toContain('Spotify Connect');
+    expect(sourcesHtml).toContain('YouTube &amp; Downloads');
+    expect(sourcesHtml).toContain('Qualidade de mídia');
+    expect(sourcesHtml).toContain('Motor de extração (yt-dlp)');
 
     const systemHtml = renderToStaticMarkup(<HostPanel {...baseHostProps} initialTab="system" />);
-    expect(systemHtml).toContain('QR Code do Controle Remoto');
+    expect(systemHtml).toContain('data-testid="system-access-compact-strip"');
+    expect(systemHtml).toContain('QR da TV');
+    expect(systemHtml).toContain('Proteção por PIN');
+    expect(systemHtml).toContain('Alterar PIN');
+    expect(systemHtml).toContain('Endereço na rede (.local)');
+    expect(systemHtml).toContain('Instalar como aplicativo (PWA)');
+    expect(systemHtml).toContain('Status do servidor Host');
+    expect(systemHtml).toContain('Atualização do sistema');
   });
 
   it('renders QrAccessCard address mode toggle with gap-2 (>= 8px) and min-h-11 buttons', () => {

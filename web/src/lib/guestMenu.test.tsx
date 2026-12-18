@@ -185,20 +185,22 @@ describe('RemoteSettingsMenu & unified /remote hamburger menu (#177, #186)', () 
     expect(hostHtml).toContain('data-testid="remote-menu-edit-name-btn"');
     expect(hostHtml).not.toContain('data-testid="remote-menu-name-input"');
 
-    // Host management shortcuts
+    // Host management shortcuts (4 unified pillars with badges in correct places)
     expect(hostHtml).toContain('data-testid="remote-menu-host-section"');
-    expect(hostHtml).toContain('data-testid="remote-menu-tab-player"');
-    expect(hostHtml).toContain('Player &amp; Tela');
+    expect(hostHtml).toContain('data-testid="remote-menu-tab-stage"');
+    expect(hostHtml).toContain('Palco &amp; Festa');
     expect(hostHtml).toContain('Standby, Rádio local');
-    expect(hostHtml).toContain('data-testid="remote-menu-tab-autodj"');
-    expect(hostHtml).toContain('Música &amp; DJ');
-    expect(hostHtml).toContain('data-testid="remote-menu-tab-spotify"');
-    expect(hostHtml).toContain('Sala TV');
-    expect(hostHtml).toContain('data-testid="remote-menu-tab-library"');
-    expect(hostHtml).toContain('Sistema &amp; Acesso');
+    expect(hostHtml).toContain('data-testid="remote-menu-tab-dj"');
+    expect(hostHtml).toContain('DJ &amp; Acervo');
     expect(hostHtml).toContain('data-testid="remote-downloads-badge"');
+    expect(hostHtml).toContain('2 baixando');
+    expect(hostHtml).toContain('data-testid="remote-menu-tab-sources"');
+    expect(hostHtml).toContain('Fontes');
+    expect(hostHtml).toContain('Sala TV');
+    expect(hostHtml).toContain('data-testid="remote-menu-tab-system"');
+    expect(hostHtml).toContain('Acesso &amp; Sistema');
     expect(hostHtml).toContain('data-testid="remote-menu-install-btn"');
-    expect(hostHtml).toContain('Instalar app');
+    expect(hostHtml).toContain('Instalar app na tela inicial');
 
     // Host lock toggle
     expect(hostHtml).toContain('data-testid="remote-menu-host-btn"');

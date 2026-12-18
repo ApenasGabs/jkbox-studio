@@ -320,7 +320,7 @@ export const Remote = ({
     embedded ? false : takeYoutubeLoginParamFromUrl(locationHref),
   );
   const [mediaReloadKey, setMediaReloadKey] = useState(0);
-  const [hostPanelTab, setHostPanelTab] = useState<RemoteHostTab>('player');
+  const [hostPanelTab, setHostPanelTab] = useState<RemoteHostTab>('stage');
   const [smartShuffleBusy, setSmartShuffleBusy] = useState(false);
   const [spotifyVolume, setSpotifyVolume] = useState(80);
   const [localVolume, setLocalVolume] = useState(80);
@@ -1168,7 +1168,7 @@ export const Remote = ({
           toast.show('O aplicativo já está instalado neste dispositivo.');
         } else if (outcome === 'manual') {
           hostPanelTriggerRef.current = trigger;
-          setHostPanelTab('player');
+          setHostPanelTab('system');
           setHostPanelOpen(true);
         }
       });
@@ -1554,7 +1554,7 @@ export const Remote = ({
                       data-testid="remote-output-shortcut"
                       onClick={(e) => {
                         hostPanelTriggerRef.current = e.currentTarget;
-                        setHostPanelTab('spotify');
+                        setHostPanelTab('sources');
                         setHostPanelOpen(true);
                       }}
                       aria-label={`Saída de áudio ativa: ${
@@ -2723,6 +2723,16 @@ export const Remote = ({
           onRefreshPlaylists={() => loadHostPlaylists()}
           playlists={hostPlaylists}
           reloadKey={catalogReloadKey + mediaReloadKey}
+          onLockHostMode={
+            !embedded && Boolean(config?.hostPinRequired) && hostVerified
+              ? () => {
+                  setHostPin('');
+                  setHostVerified(false);
+                  setHostPanelOpen(false);
+                  toast.show('Modo Host bloqueado — você está como convidado');
+                }
+              : undefined
+          }
           mdns={mdns}
           onMdnsUpdated={(nextMdns) => {
             setMdns(nextMdns);

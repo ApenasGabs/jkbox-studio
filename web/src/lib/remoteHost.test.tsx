@@ -105,48 +105,57 @@ describe('Host vs Convidado no /remote', () => {
     onClose: () => {},
   };
 
-  it('organiza o painel do Controlador Principal em abas Player & TV, Auto-DJ, Spotify e Acervo & Rede sem duplicar controles do player principal', () => {
-    const html = renderToStaticMarkup(<RemoteHostPanel {...baseProps} />);
-    for (const tab of REMOTE_HOST_TABS) expect(html).toContain(tab.label.replace('&', '&amp;'));
+  it('organiza o painel do Controlador Principal nos 4 pilares unificados (Palco & Festa, DJ & Acervo, Fontes, Acesso & Sistema)', () => {
+    const html = renderToStaticMarkup(<RemoteHostPanel {...baseProps} downloadsActive={2} />);
+    for (const tab of REMOTE_HOST_TABS) {
+      expect(html).toContain(tab.label.replace('&', '&amp;'));
+      expect(html).toContain(tab.mobileLabel);
+    }
     expect(html).not.toContain('data-testid="host-panel-play-pause"');
     expect(html).not.toContain('Pular faixa');
     expect(html).not.toContain('+ Playlist na faixa atual');
     expect(html).toContain('Volume do player local da TV');
     for (const view of ['Capa', 'Letra', 'Clipe', 'Cinema']) expect(html).toContain(`>${view}<`);
     expect(html).toContain('Reações ao vivo na TV');
+    expect(html).toContain('data-testid="sidebar-downloads-badge"');
+    expect(html).toContain('data-testid="mobile-pillar-downloads-badge"');
   });
 
-  it('expõe Auto-DJ completo, gestão do Spotify e acervo nas demais abas', () => {
-    const autodj = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="autodj" />);
+  it('expõe Auto-DJ e Fila de downloads em DJ & Acervo, Spotify + YouTube em Fontes e QR + PIN + disclosures em Acesso & Sistema', () => {
+    const dj = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="dj" downloadsActive={1} />);
     for (const mode of ['Seguir clima atual', 'Travar em Categoria/Subcategoria', 'Travar em Playlist Interna', 'Aleatório']) {
-      expect(autodj).toContain(mode);
+      expect(dj).toContain(mode);
     }
-    expect(autodj).toContain('aria-label="Ativar Auto-DJ"');
-    expect(autodj).toContain('Completar fila na vibe atual');
-    expect(autodj).not.toContain('Mistura IA');
-    expect(autodj).toContain('Reescanear acervo');
-    expect(autodj).toContain('Auto-categorizar acervo');
-    expect(autodj).toContain('Forçar recategorização');
-    expect(autodj).not.toContain('Popular semelhantes');
-    expect(autodj).not.toContain('Explorar catálogo');
+    expect(dj).toContain('aria-label="Ativar Auto-DJ"');
+    expect(dj).toContain('Completar fila na vibe atual');
+    expect(dj).toContain('Fila de downloads');
+    expect(dj).toContain('data-testid="dj-downloads-badge"');
+    expect(dj).toContain('Gerenciar playlists');
+    expect(dj).toContain('Sincronizar capas e letras');
 
-    const spotify = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="spotify" />);
-    expect(spotify).toContain('Vincular');
-    expect(spotify).toContain('Sincronizar fila');
-    expect(spotify).toContain('Importar da playlist');
-    expect(spotify).toContain('Desconectar');
+    const sources = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="sources" />);
+    expect(sources).toContain('Spotify Connect');
+    expect(sources).toContain('Vincular');
+    expect(sources).toContain('Sincronizar fila');
+    expect(sources).toContain('Importar da playlist');
+    expect(sources).toContain('Desconectar');
+    expect(sources).toContain('YouTube &amp; Downloads');
+    expect(sources).toContain('Qualidade de mídia');
+    expect(sources).toContain('Motor de extração (yt-dlp)');
 
-    const library = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="library" />);
-    expect(library).toContain('Atualização do Sistema');
-    expect(library).toContain('Procurar atualizações');
-    expect(library).toContain('QR Code do Controle Remoto (TV)');
-    expect(library).toContain('Servidor Host');
-    expect(library).toContain('Formato de áudio');
-    expect(library).toContain('Modo de clipe');
-    expect(library).toContain('data-pwa-install-panel="true"');
+    const system = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="system" />);
+    expect(system).toContain('data-testid="system-access-compact-strip"');
+    expect(system).toContain('QR da TV');
+    expect(system).toContain('Proteção por PIN');
+    expect(system).toContain('Alterar PIN');
+    expect(system).toContain('Endereço na rede (.local)');
+    expect(system).toContain('Instalar como aplicativo (PWA)');
+    expect(system).toContain('Status do servidor Host');
+    expect(system).toContain('Atualização do sistema');
+    expect(system).toContain('Modo Debug');
   });
 
-  it('expõe visualização padrão do palco, legenda no clipe, gestos da TV e edição da faixa atual na aba Player & TV', () => {
+  it('expõe visualização padrão do palco, legenda no clipe, gestos da TV e atalho da faixa atual na aba Palco & Festa', () => {
     const html = renderToStaticMarkup(
       <RemoteHostPanel
         {...baseProps}
@@ -169,8 +178,8 @@ describe('Host vs Convidado no /remote', () => {
     expect(html).toContain('Visualização padrão do palco');
     expect(html).toContain('Clipe + Letra');
     expect(html).toContain('Legenda sobre o clipe');
-    expect(html).toContain('Editar metadados da faixa atual (Evidências)');
-    expect(html).toContain('Controle por Gestos (Webcam)');
+    expect(html).toContain('data-testid="sidebar-edit-current-track"');
+    expect(html).toContain('Controle por gestos (Webcam)');
   });
 
   it('exibe controles de sincronia e rebusca de letra na aba Letra apenas para o Host autenticado', () => {
@@ -401,21 +410,21 @@ describe('Host vs Convidado no /remote', () => {
     // Boxless First: zero cards .glass aninhados dentro do diálogo Host
     expect(playerHtml).not.toContain('class="glass');
 
-    // Onde tocar consolidado na aba Spotify (não duplicado em Player & Tela)
+    // Onde tocar consolidado na aba Fontes (não duplicado em Palco & Festa)
     expect(playerHtml).not.toContain('aria-label="Onde tocar"');
-    const spotifyHtml = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="spotify" />);
-    expect(spotifyHtml).toContain('aria-label="Onde tocar"');
-    expect(spotifyHtml).not.toContain('class="glass');
+    const sourcesHtml = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="sources" />);
+    expect(sourcesHtml).toContain('aria-label="Onde tocar"');
+    expect(sourcesHtml).not.toContain('class="glass');
 
-    // 4ª aba (Sistema & Acesso) com PWA e sem cards .glass aninhados
-    expect(REMOTE_HOST_TABS.find((t) => t.id === 'library')?.label).toBe('Sistema & Acesso');
-    const libraryHtml = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="library" />);
-    expect(libraryHtml).toContain('data-pwa-install-panel="true"');
-    expect(libraryHtml).not.toContain('class="glass');
-    expect(libraryHtml).not.toContain('Explorar catálogo');
+    // 4ª aba (Acesso & Sistema) com strip compacto QR+PIN, disclosures limpos e zero cards .glass aninhados
+    expect(REMOTE_HOST_TABS.find((t) => t.id === 'system')?.label).toBe('Acesso & Sistema');
+    const systemHtml = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="system" />);
+    expect(systemHtml).toContain('data-testid="disclosure-pwa"');
+    expect(systemHtml).not.toContain('class="glass');
+    expect(systemHtml).not.toContain('Explorar catálogo');
 
     // Microcopy limpa (sem jargões técnicos nem emoji ↗)
-    for (const html of [playerHtml, spotifyHtml, libraryHtml]) {
+    for (const html of [playerHtml, sourcesHtml, systemHtml]) {
       expect(html).not.toContain('./data/music');
       expect(html).not.toContain('Dwell');
       expect(html).not.toContain('560 ms');
