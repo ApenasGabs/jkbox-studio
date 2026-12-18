@@ -1,11 +1,14 @@
 import { QRCodeSVG } from 'qrcode.react';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
+import { AmbientCoverGlow } from '../components/AmbientCoverGlow';
+import { SegmentedPills } from '../components/BoxlessPrimitives';
 import { CatalogBrowser, type DiscoverSimilarRequest } from '../components/CatalogBrowser';
 import { Cover } from '../components/Cover';
 import { DiscoveryModal, type DiscoveryRequestContext } from '../components/DiscoveryModal';
 import {
   CloseIcon,
+  DiscIcon,
   DownloadIcon,
   EditIcon,
   EyeIcon,
@@ -28,6 +31,7 @@ import {
 } from '../components/Icons';
 import { GenreBadges } from '../components/GenreBadges';
 import { LyricsView } from '../components/LyricsView';
+import { PalcoVivoCoverStage } from '../components/PalcoVivoCoverStage';
 import { MdnsHostnamePanel } from '../components/MdnsHostnamePanel';
 import { PwaInstallPanel } from '../components/PwaInstallPanel';
 import { SystemUpdatePanel } from '../components/SystemUpdatePanel';
@@ -43,6 +47,7 @@ import { SpotifyFollowSidebar } from '../components/SpotifyFollowSidebar';
 import { useToast } from '../components/Toast';
 import { TrackMetadataModal } from '../components/TrackMetadataModal';
 import { VideoLyricsOverlay } from '../components/VideoLyricsOverlay';
+import { VinylCoverFlow, VinylPeekBar } from '../components/VinylCoverFlow';
 import { api, getHostPin, setHostPin } from '../lib/api';
 import { takePinFromUrl } from '../lib/hostPin';
 import { HostPinPanel } from '../components/HostPinPanel';
@@ -67,7 +72,6 @@ import {
   playlistTrackFromTrack,
 } from '../lib/catalog';
 import {
-  cssImageUrl,
   formatTime,
   type QrAddressMode,
   type RemoteAccessTargets,
@@ -260,6 +264,9 @@ export function Kiosk() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [kioskHostAuthorized, setKioskHostAuthorized] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogViewMode, setCatalogViewMode] = useState<'coverflow' | 'browse'>('coverflow');
+  const [coverFlowTracks, setCoverFlowTracks] = useState<SearchResult[]>([]);
+  const [coverFlowLoading, setCoverFlowLoading] = useState(false);
   const [guestModeOpen, setGuestModeOpen] = useState(false);
   const [catalogTab, setCatalogTab] = useState<CatalogTab>('categories');
   const [catalogHistory, setCatalogHistory] = useState<CatalogRoute[]>([{ kind: 'root' }]);
@@ -819,6 +826,28 @@ export function Kiosk() {
   }, [stageMode]);
 
   useEffect(() => {
+    if (!catalogOpen) return;
+    const controller = new AbortController();
+    setCoverFlowLoading(true);
+    api
+      .library('', controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setCoverFlowTracks(res.results);
+        }
+      })
+      .catch(() => {
+        // Silent fallback: Cover Flow shows empty state or CatalogBrowser handles tabs.
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setCoverFlowLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [catalogOpen, catalogReloadKey]);
+
+  useEffect(() => {
     localStorage.setItem(VIDEO_OVERLAY_KEY, String(videoLyricsOverlay));
   }, [videoLyricsOverlay]);
 
@@ -1267,7 +1296,6 @@ export function Kiosk() {
     unlocked: true,
     idle: cinemaIdle,
   });
-  const backdrop = cssImageUrl(visualCurrent?.track.thumbnail);
 
   const enqueueFromCatalog = async (result: SearchResult) => {
     const key = `${result.source}:${result.sourceId}`;
@@ -1882,15 +1910,16 @@ export function Kiosk() {
     <div
       ref={kioskRef}
       data-standby={standby ? 'true' : 'false'}
-      className={`relative flex min-h-full flex-col overflow-x-hidden bg-ink lg:h-full lg:flex-row lg:overflow-hidden ${
+      className={`relative flex min-h-full flex-col overflow-x-hidden bg-[color:var(--jk-ink)] lg:h-full lg:flex-row lg:overflow-hidden ${
         controlsHidden ? 'cursor-none' : ''
       }`}
     >
-      {/* Blurred backdrop from the album art */}
-      {backdrop && !standby && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div className="absolute inset-0 scale-110 bg-cover bg-center opacity-25 blur-3xl" style={{ backgroundImage: backdrop }} />
-        </div>
+      {/* Adaptive ambient halo from the album art (Palco Vivo v2) */}
+      {!standby && (
+        <AmbientCoverGlow
+          src={visualCurrent?.track.thumbnail}
+          intensity={effectiveStageMode === 'cover' ? 'vivid' : 'stage'}
+        />
       )}
 
       <audio
@@ -2127,34 +2156,14 @@ export function Kiosk() {
               )}
 
             {effectiveStageMode === 'cover' ? (
-              <>
-                <div
-                  className={`flex items-center justify-center lg:min-h-0 lg:w-full lg:flex-1 ${
-                    cinemaMode ? 'lg:max-h-[min(48vh,460px)]' : 'lg:max-h-[min(42vh,400px)]'
-                  }`}
-                >
-                  <Cover
-                    src={visualCurrent.track.thumbnail}
-                    alt={visualCurrent.track.title}
-                    className={`aspect-square rounded-3xl shadow-2xl shadow-black/60 lg:h-full lg:w-auto lg:max-w-full ${
-                      cinemaMode ? 'w-[min(56vh,84vw)]' : 'w-[min(48vh,78vw)]'
-                    }`}
-                  />
-                </div>
-                <div className="max-w-3xl shrink-0 text-center">
-                  <h1 className="text-3xl font-bold leading-tight [overflow-wrap:anywhere] sm:text-4xl lg:text-5xl">{visualCurrent.track.title}</h1>
-                  <p className="mt-2 text-xl text-zinc-300">
-                    {visualCurrent.track.artist}
-                    {visualCurrent.track.album ? ` · ${visualCurrent.track.album}` : ''}
-                    {visualCurrent.track.year ? ` (${visualCurrent.track.year})` : ''}
-                  </p>
-                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm text-zinc-400">
-                    <SourceBadge source={visualCurrent.track.source} />
-                    <GenreBadges genre={visualCurrent.track.genre} subgenre={visualCurrent.track.subgenre} variant="kiosk-hero" />
-                    <span>pedido por {visualCurrent.requesterName}</span>
-                  </div>
-                </div>
-              </>
+              <PalcoVivoCoverStage
+                track={visualCurrent.track}
+                requesterName={visualCurrent.requesterName}
+                cinemaMode={cinemaMode}
+                playing={effectivePlaying}
+                lyrics={lyrics}
+                currentTimeSec={effectiveCurrentSec}
+              />
             ) : effectiveStageMode === 'lyrics' ? (
               <>
                 {!isDesktopImmersive && (
@@ -2289,12 +2298,15 @@ export function Kiosk() {
             </div>
 
             <div
+              data-testid="kiosk-stage-dock"
               className={
                 isDesktopImmersive
                   ? `pointer-events-none lg:absolute lg:inset-x-0 lg:bottom-0 lg:z-20 lg:flex lg:w-full lg:flex-col lg:items-center lg:gap-2 lg:bg-gradient-to-t lg:from-black/90 lg:via-black/65 lg:to-transparent lg:px-6 lg:pb-3 lg:pt-10 transition-opacity duration-300 ${
                       controlsHidden ? 'opacity-0' : 'opacity-100'
                     }`
-                  : 'flex w-full shrink-0 flex-col items-center gap-3'
+                  : `jk-glass flex w-full max-w-2xl shrink-0 flex-col items-center gap-3 rounded-3xl px-4 py-3 shadow-[0_18px_48px_rgba(0,0,0,0.45)] transition-opacity duration-300 ${
+                      controlsHidden ? 'pointer-events-none opacity-0' : 'opacity-100'
+                    }`
               }
             >
               <div
@@ -2302,15 +2314,18 @@ export function Kiosk() {
                   controlsHidden ? 'pointer-events-none opacity-0' : 'opacity-100'
                 }`}
               >
-                <div className="h-2 overflow-hidden rounded-full bg-white/10">
-                  <div className="h-full bg-gradient-to-r from-accent to-accent-2 transition-[width] duration-300" style={{ width: `${progressPct}%` }} />
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-[color:var(--jk-amber)] transition-[width] duration-300 motion-reduce:transition-none"
+                    style={{ width: `${progressPct}%` }}
+                  />
                 </div>
-                <div className="mt-1 flex justify-between text-xs text-zinc-400">
+                <div className="jk-font-mono mt-1.5 flex items-center justify-between text-xs text-zinc-400">
                   <span>{formatTime(effectiveCurrentSec)}</span>
                   {localRadioActive && (
                     <span
                       data-testid="kiosk-local-radio-badge"
-                      className="rounded-full border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-200"
+                      className="rounded-full border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 font-sans text-[11px] font-medium text-sky-200"
                     >
                       Rádio Alexa · TV -{formatLocalRadioDelaySec(localRadioDelaySec)}
                     </span>
@@ -2747,7 +2762,7 @@ export function Kiosk() {
 
       {catalogOpen && (
         <div
-          className="fixed inset-0 z-30 flex items-center justify-center bg-black/70 p-0 backdrop-blur-sm sm:p-6"
+          className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-0 backdrop-blur-md sm:p-6"
           onClick={() => setCatalogOpen(false)}
         >
           <div
@@ -2756,59 +2771,93 @@ export function Kiosk() {
             aria-modal="true"
             aria-labelledby="kiosk-catalog-title"
             onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-full max-w-4xl flex-col gap-4 overflow-hidden bg-panel p-4 shadow-2xl sm:h-auto sm:max-h-[88vh] sm:rounded-3xl sm:border sm:border-white/15 sm:p-6"
+            className="jk-glass flex h-full w-full max-w-5xl flex-col gap-4 overflow-hidden bg-[color:var(--jk-surface-elevated)]/95 p-4 shadow-2xl sm:h-auto sm:max-h-[90vh] sm:rounded-3xl sm:p-6"
           >
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[color:var(--jk-hairline)] pb-3">
               <div>
-                <h2 id="kiosk-catalog-title" className="text-xl font-bold">
-                  Catálogo do acervo
+                <h2 id="kiosk-catalog-title" className="jk-font-display text-xl font-bold text-white">
+                  Estante de Vinil &amp; Acervo
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Explore por categorias, álbuns e artistas ou edite metadados das faixas.
+                  Navegue pelas capas em destaque ou explore categorias, álbuns, playlists e artistas.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setCatalogOpen(false)}
-                aria-label="Fechar catálogo"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
-              >
-                <CloseIcon className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <SegmentedPills
+                  ariaLabel="Modo de visualização do acervo"
+                  value={catalogViewMode}
+                  onChange={setCatalogViewMode}
+                  options={[
+                    { value: 'coverflow', label: 'Estante de Vinil', icon: <DiscIcon className="h-4 w-4" /> },
+                    { value: 'browse', label: 'Explorar Acervo', icon: <LibraryIcon className="h-4 w-4" /> },
+                  ]}
+                />
+                <button
+                  type="button"
+                  onClick={() => setCatalogOpen(false)}
+                  aria-label="Fechar catálogo"
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                >
+                  <CloseIcon className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             <input
               value={catalogFilter}
               onChange={(e) => setCatalogFilter(e.target.value)}
-              placeholder="Filtrar categorias, álbuns, artistas ou músicas…"
-              className="rounded-xl bg-white/10 px-4 py-2.5 text-sm text-white outline-none focus:ring-2 focus:ring-accent"
+              placeholder="Filtrar músicas, artistas, álbuns ou categorias…"
+              className="rounded-2xl border border-[color:var(--jk-hairline)] bg-white/[0.06] px-4 py-2.5 text-sm text-white placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-[color:var(--jk-amber)]"
             />
 
             <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-              <CatalogBrowser
-                tab={catalogTab}
-                onTabChange={setCatalogTab}
-                history={catalogHistory}
-                onHistoryChange={setCatalogHistory}
-                filterQuery={catalogFilter}
-                onClearFilter={() => setCatalogFilter('')}
-                reloadKey={catalogReloadKey}
-                addingKey={addingKey}
-                addingNextKey={addingNextKey}
-                onAdd={enqueueFromCatalog}
-                onPlayNext={playNextFromCatalog}
-                onAddAlbum={enqueueAlbumFromCatalog}
-                onAddPlaylist={enqueuePlaylistFromCatalog}
-                onAddToPlaylist={setPlaylistPickerTrack}
-                onDiscoverSimilar={openDiscoverFromCatalog}
-                canEditMetadata
-                canEnqueueAlbum
-                onEditTrack={setEditingTrack}
-                onCategoriesLoaded={(cats) => setCategorySuggestions(mergeCategorySuggestions(cats))}
-                onPlaylistsChanged={() => setCatalogReloadKey((k) => k + 1)}
-                onToast={toast.show}
-              />
+              {catalogViewMode === 'coverflow' ? (
+                <VinylCoverFlow
+                  tracks={coverFlowTracks}
+                  loading={coverFlowLoading}
+                  filterQuery={catalogFilter}
+                  addingKey={addingKey}
+                  addingNextKey={addingNextKey}
+                  onPlayNow={playNextFromCatalog}
+                  onAddToQueue={enqueueFromCatalog}
+                />
+              ) : (
+                <CatalogBrowser
+                  tab={catalogTab}
+                  onTabChange={setCatalogTab}
+                  history={catalogHistory}
+                  onHistoryChange={setCatalogHistory}
+                  filterQuery={catalogFilter}
+                  onClearFilter={() => setCatalogFilter('')}
+                  reloadKey={catalogReloadKey}
+                  addingKey={addingKey}
+                  addingNextKey={addingNextKey}
+                  onAdd={enqueueFromCatalog}
+                  onPlayNext={playNextFromCatalog}
+                  onAddAlbum={enqueueAlbumFromCatalog}
+                  onAddPlaylist={enqueuePlaylistFromCatalog}
+                  onAddToPlaylist={setPlaylistPickerTrack}
+                  onDiscoverSimilar={openDiscoverFromCatalog}
+                  canEditMetadata
+                  canEnqueueAlbum
+                  onEditTrack={setEditingTrack}
+                  onCategoriesLoaded={(cats) => setCategorySuggestions(mergeCategorySuggestions(cats))}
+                  onPlaylistsChanged={() => setCatalogReloadKey((k) => k + 1)}
+                  onToast={toast.show}
+                />
+              )}
             </div>
+
+            {visualCurrent && (
+              <VinylPeekBar
+                track={visualCurrent.track}
+                playing={effectivePlaying}
+                progressPct={progressPct}
+                isSpotifyFollow={isSpotifyFollow}
+                onTogglePlay={togglePlay}
+                onReturnToStage={() => setCatalogOpen(false)}
+              />
+            )}
           </div>
         </div>
       )}

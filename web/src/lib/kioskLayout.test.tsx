@@ -151,11 +151,15 @@ describe('Kiosk layout & HostPanel (Story 2)', () => {
         removeEventListener: () => undefined,
       }),
     });
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const html = renderToStaticMarkup(<Kiosk />);
       expect(html).not.toContain('Toque para iniciar a Jukebox');
       expect(html).not.toContain('Pressione Enter, Espaço ou toque na tela');
+      expect(html).toContain('data-testid="ambient-cover-glow"');
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
     } finally {
+      consoleErrorSpy.mockRestore();
       vi.unstubAllGlobals();
     }
   });
