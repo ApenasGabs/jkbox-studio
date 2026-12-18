@@ -236,12 +236,12 @@ export function RemoteSettingsMenu({
       : 'Standby, Rádio local';
 
   const triggerToneClass = open
-    ? 'border-accent/60 bg-accent/20 text-white'
+    ? 'border-[color:var(--jk-amber)]/60 bg-[color:var(--jk-amber)]/15 text-white'
     : isHost && spotifyBadge
-      ? 'border-green-400/50 bg-green-500/15 text-green-100 hover:bg-green-500/25'
+      ? 'border-[color:var(--jk-emerald)]/45 bg-[color:var(--jk-emerald)]/15 text-emerald-100 hover:bg-[color:var(--jk-emerald)]/25'
       : isHost
-        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25'
-        : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white';
+        ? 'border-[color:var(--jk-emerald)]/40 bg-[color:var(--jk-emerald)]/12 text-emerald-100 hover:bg-[color:var(--jk-emerald)]/22'
+        : 'border-[color:var(--jk-hairline)] bg-white/[0.06] text-zinc-100 hover:bg-white/[0.12] hover:text-white';
 
   return (
     <div ref={containerRef} className="relative">
@@ -259,18 +259,25 @@ export function RemoteSettingsMenu({
             : 'Menu e configurações: editar seu nome e opções'
         }
         onClick={() => (open ? closeMenu(true) : openMenu())}
-        className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${triggerToneClass}`}
+        className={`inline-flex min-h-11 min-w-11 max-w-[190px] items-center justify-center gap-2 rounded-full border px-3 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${triggerToneClass}`}
       >
-        <MenuIcon className="h-4 w-4" />
+        <UserIcon className="h-4 w-4 shrink-0" />
+        <span className="truncate">{displayName}</span>
+        {isHost && (
+          <span className="rounded-full bg-[color:var(--jk-emerald)]/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-200">
+            Host
+          </span>
+        )}
         {showDownloadsBadge && (
           <span
             data-testid="remote-menu-trigger-downloads"
-            className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent-2/30 px-1.5 text-[11px] font-bold tabular-nums text-cyan-100"
+            className="jk-font-mono inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[color:var(--jk-amber)] px-1.5 text-[11px] font-bold tabular-nums text-[color:var(--jk-amber-ink)]"
           >
             {downloadsActive}
           </span>
         )}
-        {showSpotifyDot && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-green-400" />}
+        {showSpotifyDot && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-[color:var(--jk-emerald)]" />}
+        <MenuIcon className="h-3.5 w-3.5 shrink-0 opacity-75" />
       </button>
 
       {open && (

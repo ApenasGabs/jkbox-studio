@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
+import { AmbientCoverGlow } from '../components/AmbientCoverGlow';
 import { CatalogBrowser, type DiscoverSimilarRequest } from '../components/CatalogBrowser';
 import { Cover } from '../components/Cover';
 import { DeleteTracksConfirmModal, type DeleteTracksTarget } from '../components/DeleteTracksConfirmModal';
@@ -1176,9 +1177,16 @@ export const Remote = ({
   );
   const currentDisplay = current ? splitDisplayTrackTitle(current.track.title, current.track.artist) : null;
 
+  const progressPct = duration ? Math.min(100, (livePositionSec / duration) * 100) : 0;
+
   return (
-    <div className="mx-auto flex min-h-full max-w-3xl flex-col pb-24 lg:max-w-4xl">
-      <header className="sticky top-0 z-30 flex flex-col gap-2 bg-ink/95 px-4 py-3 backdrop-blur sm:gap-3 sm:bg-ink sm:p-4 sm:backdrop-blur-none">
+    <div className="relative min-h-full bg-[color:var(--jk-ink)] text-zinc-100">
+      <AmbientCoverGlow
+        src={current?.track.thumbnail}
+        intensity={view === 'lyrics' ? 'stage' : 'subtle'}
+      />
+      <div className="relative z-10 mx-auto flex min-h-full max-w-3xl flex-col pb-40 sm:pb-8 lg:max-w-7xl lg:px-6">
+        <header className="sticky top-0 z-30 flex flex-col gap-2 border-b border-[color:var(--jk-hairline)] bg-[color:var(--jk-ink)]/90 px-4 py-3 backdrop-blur-xl sm:gap-3 sm:bg-ink sm:p-4 sm:backdrop-blur-none lg:px-0">
         {embedded && (
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent/15 p-2 sm:px-3.5 sm:py-2.5">
             <button
@@ -1209,16 +1217,16 @@ export const Remote = ({
           </div>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xl font-black tracking-tight">
-            jkbox<span className="text-purple-400">studio</span>
+          <span className="jk-font-display text-xl font-bold tracking-tight text-white">
+            jkbox <span className="text-[color:var(--jk-amber)]">studio</span>
           </span>
           <div className="ml-auto flex items-center justify-end gap-2">
             <span
               data-testid="remote-header-connection"
-              className={`inline-flex items-center gap-1.5 text-xs ${connected ? 'text-emerald-400' : 'text-red-400'}`}
+              className={`inline-flex items-center gap-1.5 text-xs font-medium ${connected ? 'text-emerald-400' : 'text-red-400'}`}
             >
-              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-red-400'}`} />
-              {connected ? 'ao vivo' : 'reconectando'}
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${connected ? 'bg-[color:var(--jk-emerald)]' : 'bg-red-400'}`} />
+              <span className="hidden sm:inline">{connected ? 'ao vivo' : 'reconectando'}</span>
             </span>
             <RemoteSettingsMenu
               name={name}
@@ -1332,202 +1340,98 @@ export const Remote = ({
           </div>
         )}
 
-        {current && currentDisplay && (
-          <div className="glass flex flex-col gap-2 p-2">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setView('lyrics')}
-                title="Abrir letra sincronizada"
-                className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl p-1 text-left transition hover:bg-white/5 sm:gap-3"
-              >
-                <Cover src={current.track.thumbnail} alt={currentDisplay.title} className="h-11 w-11 shrink-0 rounded-lg sm:h-12 sm:w-12" />
+      </header>
+
+      <div className="lg:grid lg:grid-cols-[minmax(340px,420px)_1fr] lg:items-start lg:gap-8 lg:pt-6">
+        {/* Desktop Palco Vivo Stage (Board 05 — 1440px) */}
+        <aside
+          data-testid="remote-desktop-stage"
+          aria-label="Palco ao vivo"
+          className="hidden lg:sticky lg:top-24 lg:flex lg:flex-col lg:gap-4"
+        >
+          {current && currentDisplay ? (
+            <div className="jk-glass flex flex-col gap-4 rounded-3xl p-5">
+              <div className="flex items-center gap-4">
+                <div className="relative flex shrink-0 items-center justify-center">
+                  <div
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute -right-4 h-20 w-20 rounded-full border border-white/10 bg-[radial-gradient(circle_at_center,#1b1f2c_0%,#050506_52%,#12151f_74%,#050506_100%)] transition-transform duration-700 motion-reduce:transition-none ${
+                      activePosition.paused ? 'translate-x-0' : 'translate-x-1.5'
+                    }`}
+                  >
+                    <div className="absolute inset-[36%] rounded-full bg-[color:var(--jk-amber)]/30" />
+                  </div>
+                  <Cover
+                    src={current.track.thumbnail}
+                    alt={currentDisplay.title}
+                    className="relative z-10 h-24 w-24 shrink-0 rounded-2xl border border-white/10 shadow-xl"
+                  />
+                </div>
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-start gap-1.5 text-sm font-semibold leading-snug">
-                    <span className="mt-0.5 text-purple-300" aria-hidden="true">
-                      {activePosition.paused ? <PauseIcon className="h-3.5 w-3.5" /> : <PlayIcon className="h-3.5 w-3.5" />}
-                    </span>
-                    <span className="min-w-0 flex-1 line-clamp-2">{currentDisplay.title}</span>
-                  </p>
-                  <p className="truncate text-xs text-zinc-400">{currentDisplay.artist || '—'}</p>
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--jk-amber)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--jk-emerald)]" />
+                    <span>{activePosition.paused ? 'Pausado no palco' : 'Tocando na TV'}</span>
+                  </div>
+                  <h2 className="jk-font-display mt-1 line-clamp-2 text-lg font-bold leading-snug text-white">
+                    {currentDisplay.title}
+                  </h2>
+                  <p className="truncate text-sm text-zinc-300">{currentDisplay.artist || '—'}</p>
                   {!canEditMetadata && (playbackOutput.type === 'spotify' || playbackOutput.type === 'spotify_follow') && (
-                    <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] font-medium text-emerald-300">
-                      <SpeakerIcon className="h-3 w-3 shrink-0" />
+                    <p className="mt-1 flex items-center gap-1 truncate text-xs font-medium text-emerald-300">
+                      <SpeakerIcon className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">Tocando no Spotify</span>
                     </p>
                   )}
-                  <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
-                    <div className="h-full bg-accent" style={{ width: `${duration ? Math.min(100, (livePositionSec / duration) * 100) : 0}%` }} />
-                  </div>
-                </div>
-                <span className="shrink-0 text-xs tabular-nums text-zinc-400">{formatTime(livePositionSec)}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setReactionsOpen((open) => !open)}
-                aria-expanded={reactionsOpen}
-                aria-controls="remote-reactions-bar"
-                aria-label="Reagir na TV"
-                title="Enviar reação na TV"
-                className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition ${
-                  reactionsOpen
-                    ? 'border-accent/50 bg-accent/20 text-purple-100'
-                    : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15 hover:text-white'
-                }`}
-              >
-                <FlameIcon className="h-4 w-4" />
-                <span className="hidden sm:inline">Reagir</span>
-              </button>
-            </div>
-            {canEditMetadata && (
-              <div
-                data-testid="remote-now-playing-controls"
-                className="flex flex-col gap-2 border-t border-white/10 pt-2 sm:flex-row sm:items-center sm:justify-between"
-                role="group"
-                aria-label="Controles do Host na faixa atual"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  {!isSpotifyFollow && (
-                    <>
-                      <button
-                        type="button"
-                        data-testid="remote-card-play-pause"
-                        disabled={cardPlaybackBusy}
-                        onClick={() => void runCardPlayback(() => toggleActivePlayback(playbackOutput, position.paused))}
-                        aria-label={cardToggleLabel}
-                        title={cardToggleLabel}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-semibold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-50"
-                      >
-                        {position.paused ? <PlayIcon className="h-3.5 w-3.5" /> : <PauseIcon className="h-3.5 w-3.5" />}
-                        <span className="sm:hidden">{position.paused ? 'Tocar' : 'Pausar'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="remote-card-skip"
-                        disabled={cardPlaybackBusy}
-                        onClick={() => void runCardPlayback(api.skip)}
-                        aria-label="Pular faixa atual"
-                        title="Pular faixa atual"
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
-                      >
-                        <SkipIcon className="h-3.5 w-3.5" />
-                        <span className="sm:hidden">Pular</span>
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
-                    aria-label={`Adicionar ${currentDisplay.title} à playlist`}
-                    title="Adicionar faixa tocando agora a uma playlist"
-                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
-                  >
-                    + Playlist
-                  </button>
-                  {!isSpotifyFollow && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setMatchingTrack(matchTargetFromTrack(current.track, downloads[current.trackId]?.status))
-                      }
-                      aria-label={`Corrigir / Casar ${currentDisplay.title}`}
-                      title="Corrigir clipe YouTube ou casar Spotify"
-                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 hover:text-white"
-                    >
-                      <VideoIcon className="h-3.5 w-3.5 shrink-0" />
-                      <span>Corrigir / Casar</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex min-w-0 items-center justify-between gap-2 sm:flex-1 sm:justify-end">
-                  {!isSpotifyFollow && (
-                    <div
-                      className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-1.5"
-                      role="group"
-                      aria-label={isSpotifyOutput ? 'Volume da saída Spotify Connect' : 'Volume da saída local da TV'}
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isSpotifyOutput
-                            ? applyCardSpotifyVolume(spotifyVolume - 10, true)
-                            : applyCardLocalVolume(localVolume - 10)
-                        }
-                        aria-label="Diminuir volume da saída ativa"
-                        title="Diminuir volume"
-                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/10 hover:text-white"
-                      >
-                        <VolumeDownIcon className="h-4 w-4" />
-                      </button>
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-zinc-200">
-                        <VolumeIcon className="h-3.5 w-3.5 text-zinc-400" />
-                        <span>{isSpotifyOutput ? spotifyVolume : localVolume}%</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isSpotifyOutput
-                            ? applyCardSpotifyVolume(spotifyVolume + 10, true)
-                            : applyCardLocalVolume(localVolume + 10)
-                        }
-                        aria-label="Aumentar volume da saída ativa"
-                        title="Aumentar volume"
-                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-200 transition hover:bg-white/10 hover:text-white"
-                      >
-                        <VolumeUpIcon className="h-4 w-4" />
-                      </button>
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    data-testid="remote-output-shortcut"
-                    onClick={(e) => {
-                      hostPanelTriggerRef.current = e.currentTarget;
-                      setHostPanelTab('spotify');
-                      setHostPanelOpen(true);
-                    }}
-                    aria-label={`Saída de áudio ativa: ${
-                      playbackOutput.type === 'spotify'
-                        ? `${playbackOutput.deviceName} via Spotify Connect`
-                        : playbackOutput.type === 'spotify_follow'
-                          ? playbackOutput.deviceName || 'Acompanhando Spotify'
-                          : 'TV Player local'
-                    }. Clique para trocar`}
-                    title="Trocar saída de áudio"
-                    className={`inline-flex min-h-11 min-w-0 max-w-[160px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition ${
-                      playbackOutput.type === 'spotify'
-                        ? 'border-green-400/40 bg-green-500/15 text-green-200 hover:bg-green-500/25'
-                        : playbackOutput.type === 'spotify_follow'
-                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                          : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15'
-                    }`}
-                  >
-                    {playbackOutput.type === 'spotify' ? (
-                      <SpeakerIcon className="h-3.5 w-3.5 shrink-0" />
-                    ) : playbackOutput.type === 'spotify_follow' ? (
-                      <EyeIcon className="h-3.5 w-3.5 shrink-0" />
-                    ) : (
-                      <MonitorIcon className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                    <span className="truncate">
-                      {playbackOutput.type === 'spotify'
-                        ? playbackOutput.deviceName
-                        : playbackOutput.type === 'spotify_follow'
-                          ? playbackOutput.deviceName || 'Spotify'
-                          : 'TV · Local'}
-                    </span>
-                  </button>
                 </div>
               </div>
-            )}
-            {reactionsOpen && (
-              <div
-                id="remote-reactions-bar"
-                className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2"
-              >
-                <span className="pl-1 text-xs text-zinc-400">Reagir na TV</span>
-                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Reações ao vivo">
+
+              <div className="space-y-1.5">
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full bg-[color:var(--jk-amber)] transition-[width] duration-300 motion-reduce:transition-none"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+                <div className="jk-font-mono flex items-center justify-between text-[11px] tabular-nums text-zinc-400">
+                  <span>{formatTime(livePositionSec)}</span>
+                  <span>{duration ? formatTime(duration) : '--:--'}</span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 border-t border-[color:var(--jk-hairline)] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setView('lyrics')}
+                  className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-[color:var(--jk-hairline)] bg-white/[0.06] px-3 text-xs font-semibold text-white transition hover:bg-white/[0.12]"
+                >
+                  <MicIcon className="h-4 w-4 text-[color:var(--jk-amber)]" />
+                  <span>Abrir letra</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReactionsOpen((open) => !open)}
+                  aria-expanded={reactionsOpen}
+                  aria-controls="remote-desktop-reactions-bar"
+                  aria-label="Reagir na TV"
+                  title="Enviar reação na TV"
+                  className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition ${
+                    reactionsOpen
+                      ? 'border-[color:var(--jk-amber)]/50 bg-[color:var(--jk-amber)]/15 text-[color:var(--jk-amber)]'
+                      : 'border-[color:var(--jk-hairline)] bg-white/[0.06] text-zinc-100 hover:bg-white/[0.12]'
+                  }`}
+                >
+                  <FlameIcon className="h-4 w-4" />
+                  <span>Reagir na TV</span>
+                </button>
+              </div>
+
+              {reactionsOpen && (
+                <div
+                  id="remote-desktop-reactions-bar"
+                  className="flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--jk-hairline)] pt-3"
+                  role="group"
+                  aria-label="Reações ao vivo"
+                >
                   {REACTION_EMOJIS.map((emoji) => (
                     <button
                       key={emoji}
@@ -1535,53 +1439,208 @@ export const Remote = ({
                       disabled={!connected}
                       aria-label={`Enviar reação ${emoji}`}
                       onClick={() => sendReaction(emoji)}
-                      className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-lg transition active:scale-90 disabled:opacity-40 ${
-                        lastReactionEmoji === emoji ? 'scale-110 bg-accent/30' : 'bg-white/10 hover:bg-white/20'
+                      className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-lg transition active:scale-90 disabled:opacity-40 ${
+                        lastReactionEmoji === emoji ? 'scale-110 bg-[color:var(--jk-amber)]/25' : 'bg-white/[0.07] hover:bg-white/15'
                       }`}
                     >
                       {emoji}
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
-          </div>
-        )}
-      </header>
+              )}
 
-      <nav
-        aria-label="Navegação principal"
-        className="fixed inset-x-0 bottom-0 z-20 border-t border-white/10 bg-ink/95 px-3 py-2 backdrop-blur sm:static sm:z-auto sm:border-t-0 sm:bg-transparent sm:px-4 sm:pb-3 sm:pt-0 sm:backdrop-blur-none"
-      >
-        <div
-          className="mx-auto grid max-w-3xl grid-cols-4 gap-2.5 rounded-xl bg-white/5 p-1 text-[11px] sm:text-sm lg:max-w-4xl"
-          role="tablist"
-          aria-label="Abas do controle remoto"
-        >
-          {(
-            [
-              { id: 'search', label: 'Buscar', icon: SearchIcon },
-              { id: 'queue', label: queueTabLabel, icon: QueueIcon },
-              { id: 'lyrics', label: 'Letra', icon: MicIcon },
-              { id: 'history', label: 'Histórico', icon: HistoryIcon },
-            ] as const
-          ).map(({ id, label, icon: TabIcon }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={view === id}
-              onClick={() => setView(id)}
-              className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-lg px-1 py-2 font-semibold transition sm:gap-1.5 sm:px-2 ${
-                view === id ? 'bg-white text-zinc-900' : 'text-zinc-300 hover:text-white'
-              }`}
+              {canEditMetadata && (
+                <div
+                  data-testid="remote-now-playing-controls"
+                  className="flex flex-col gap-3 border-t border-[color:var(--jk-hairline)] pt-3"
+                  role="group"
+                  aria-label="Controles do Host na faixa atual"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isSpotifyFollow && (
+                      <>
+                        <button
+                          type="button"
+                          data-testid="remote-card-play-pause"
+                          disabled={cardPlaybackBusy}
+                          onClick={() => void runCardPlayback(() => toggleActivePlayback(playbackOutput, position.paused))}
+                          aria-label={cardToggleLabel}
+                          title={cardToggleLabel}
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-[color:var(--jk-amber)] px-3.5 text-xs font-semibold text-[color:var(--jk-amber-ink)] transition hover:brightness-110 disabled:opacity-50"
+                        >
+                          {position.paused ? <PlayIcon className="h-3.5 w-3.5" /> : <PauseIcon className="h-3.5 w-3.5" />}
+                          <span>{position.paused ? 'Tocar' : 'Pausar'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="remote-card-skip"
+                          disabled={cardPlaybackBusy}
+                          onClick={() => void runCardPlayback(api.skip)}
+                          aria-label="Pular faixa atual"
+                          title="Pular faixa atual"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
+                        >
+                          <SkipIcon className="h-3.5 w-3.5" />
+                          <span>Pular</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setPlaylistPickerTrack(playlistTrackFromTrack(current.track))}
+                      aria-label={`Adicionar ${currentDisplay.title} à playlist`}
+                      title="Adicionar faixa tocando agora a uma playlist"
+                      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-[color:var(--jk-hairline)] bg-white/[0.06] px-3 text-xs font-semibold text-zinc-100 transition hover:bg-white/[0.12]"
+                    >
+                      + Playlist
+                    </button>
+                    {!isSpotifyFollow && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMatchingTrack(matchTargetFromTrack(current.track, downloads[current.trackId]?.status))
+                        }
+                        aria-label={`Corrigir / Casar ${currentDisplay.title}`}
+                        title="Corrigir clipe YouTube ou casar Spotify"
+                        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[color:var(--jk-hairline)] bg-white/[0.06] px-3 text-xs font-semibold text-zinc-100 transition hover:bg-white/[0.12]"
+                      >
+                        <VideoIcon className="h-3.5 w-3.5 shrink-0" />
+                        <span>Corrigir / Casar</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 border-t border-[color:var(--jk-hairline)] pt-2.5">
+                    {!isSpotifyFollow && (
+                      <div
+                        className="inline-flex shrink-0 items-center gap-1"
+                        role="group"
+                        aria-label={isSpotifyOutput ? 'Volume da saída Spotify Connect' : 'Volume da saída local da TV'}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isSpotifyOutput
+                              ? applyCardSpotifyVolume(spotifyVolume - 10, true)
+                              : applyCardLocalVolume(localVolume - 10)
+                          }
+                          aria-label="Diminuir volume da saída ativa"
+                          title="Diminuir volume"
+                          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-white/[0.06] text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                        >
+                          <VolumeDownIcon className="h-4 w-4" />
+                        </button>
+                        <span className="jk-font-mono inline-flex min-w-14 items-center justify-center gap-1 text-xs font-semibold tabular-nums text-zinc-200">
+                          <VolumeIcon className="h-3.5 w-3.5 text-zinc-400" />
+                          <span>{isSpotifyOutput ? spotifyVolume : localVolume}%</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isSpotifyOutput
+                              ? applyCardSpotifyVolume(spotifyVolume + 10, true)
+                              : applyCardLocalVolume(localVolume + 10)
+                          }
+                          aria-label="Aumentar volume da saída ativa"
+                          title="Aumentar volume"
+                          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-white/[0.06] text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                        >
+                          <VolumeUpIcon className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="remote-output-shortcut"
+                      onClick={(e) => {
+                        hostPanelTriggerRef.current = e.currentTarget;
+                        setHostPanelTab('spotify');
+                        setHostPanelOpen(true);
+                      }}
+                      aria-label={`Saída de áudio ativa: ${
+                        playbackOutput.type === 'spotify'
+                          ? `${playbackOutput.deviceName} via Spotify Connect`
+                          : playbackOutput.type === 'spotify_follow'
+                            ? playbackOutput.deviceName || 'Acompanhando Spotify'
+                            : 'TV Player local'
+                      }. Clique para trocar`}
+                      title="Trocar saída de áudio"
+                      className={`inline-flex min-h-11 min-w-0 max-w-[160px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition ${
+                        playbackOutput.type === 'spotify'
+                          ? 'border-[color:var(--jk-emerald)]/40 bg-[color:var(--jk-emerald)]/15 text-emerald-200 hover:bg-[color:var(--jk-emerald)]/25'
+                          : playbackOutput.type === 'spotify_follow'
+                            ? 'border-[color:var(--jk-emerald)]/40 bg-[color:var(--jk-emerald)]/15 text-emerald-200 hover:bg-[color:var(--jk-emerald)]/25'
+                            : 'border-[color:var(--jk-hairline)] bg-white/[0.06] text-zinc-200 hover:bg-white/15'
+                      }`}
+                    >
+                      {playbackOutput.type === 'spotify' ? (
+                        <SpeakerIcon className="h-3.5 w-3.5 shrink-0" />
+                      ) : playbackOutput.type === 'spotify_follow' ? (
+                        <EyeIcon className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <MonitorIcon className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {playbackOutput.type === 'spotify'
+                          ? playbackOutput.deviceName
+                          : playbackOutput.type === 'spotify_follow'
+                            ? playbackOutput.deviceName || 'Spotify'
+                            : 'TV · Local'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="jk-glass flex flex-col items-center gap-2 rounded-3xl px-6 py-10 text-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full border border-[color:var(--jk-hairline)] bg-white/[0.04]">
+                <MicIcon className="h-7 w-7 text-[color:var(--jk-amber)]" />
+              </div>
+              <p className="jk-font-display text-base font-bold text-white">Palco pronto</p>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                Busque uma música ao lado ou explore a estante para começar a tocar na TV.
+              </p>
+            </div>
+          )}
+        </aside>
+
+        <div className="min-w-0 flex-1">
+          <nav
+            aria-label="Navegação principal"
+            className="fixed inset-x-0 bottom-0 z-20 border-t border-[color:var(--jk-hairline)] bg-[color:var(--jk-ink)]/95 px-3 py-2 backdrop-blur-xl sm:static sm:z-auto sm:border-t-0 sm:bg-transparent sm:px-4 sm:pb-4 sm:pt-2 sm:backdrop-blur-none lg:px-0 lg:pt-0"
+          >
+            <div
+              className="mx-auto grid max-w-3xl grid-cols-4 gap-2 rounded-full border border-[color:var(--jk-hairline)] bg-white/[0.04] p-1 text-[11px] sm:text-sm lg:max-w-none"
+              role="tablist"
+              aria-label="Abas do controle remoto"
             >
-              <TabIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-              <span className="truncate">{label}</span>
-            </button>
-          ))}
-        </div>
-      </nav>
+              {(
+                [
+                  { id: 'search', label: 'Buscar', icon: SearchIcon },
+                  { id: 'queue', label: queueTabLabel, icon: QueueIcon },
+                  { id: 'lyrics', label: 'Letra', icon: MicIcon },
+                  { id: 'history', label: 'Histórico', icon: HistoryIcon },
+                ] as const
+              ).map(({ id, label, icon: TabIcon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === id}
+                  onClick={() => setView(id)}
+                  className={`inline-flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-full px-2 py-2 font-semibold transition sm:px-3 ${
+                    view === id
+                      ? 'bg-[color:var(--jk-amber)] text-[color:var(--jk-amber-ink)] shadow-sm'
+                      : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
+                  }`}
+                >
+                  <TabIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span className="truncate">{label}</span>
+                </button>
+              ))}
+            </div>
+          </nav>
 
       {playingAlert && (
         <div
@@ -1627,7 +1686,7 @@ export const Remote = ({
       )}
 
       {view === 'search' ? (
-        <section className="flex flex-col gap-3 px-4">
+        <section className="flex flex-col gap-3 px-4 lg:px-0">
           <form onSubmit={submit} className="flex gap-2">
             <input
               value={query}
@@ -1643,11 +1702,11 @@ export const Remote = ({
               }
               aria-label={source === 'local' ? 'Filtrar no acervo' : 'Buscar música, artista ou link'}
               enterKeyHint="search"
-              className="min-h-11 min-w-0 flex-1 rounded-xl bg-white/10 px-4 py-2.5 text-base placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-accent lg:text-sm"
+              className="min-h-11 min-w-0 flex-1 rounded-2xl border border-[color:var(--jk-hairline)] bg-white/[0.07] px-4 py-2.5 text-base text-white placeholder:text-zinc-400 outline-none focus:border-[color:var(--jk-amber)] focus:ring-2 focus:ring-[color:var(--jk-amber)]/30 lg:text-sm"
             />
             <button
               type="submit"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-accent px-4 font-semibold text-white disabled:opacity-50"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-2xl bg-[color:var(--jk-amber)] px-4 font-semibold text-[color:var(--jk-amber-ink)] transition hover:brightness-110 disabled:opacity-50"
               disabled={loading && source !== 'local'}
             >
               {loading && source !== 'local' ? '…' : 'Buscar'}
@@ -1685,9 +1744,9 @@ export const Remote = ({
                 </button>
               ))}
             </div>
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1">
+            <div className="flex items-center justify-between gap-2 border-b border-[color:var(--jk-hairline)] px-1 py-1.5">
               <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-300">
-                <MicIcon className="h-4 w-4 text-accent-2" />
+                <MicIcon className="h-4 w-4 text-[color:var(--jk-amber)]" />
                 <span className="truncate font-medium text-zinc-200">Modo Karaokê</span>
                 <span className="hidden text-zinc-400 sm:inline">· prioriza versões karaokê no YouTube</span>
               </div>
@@ -1789,7 +1848,7 @@ export const Remote = ({
                 </div>
               )}
 
-              <ul className="flex flex-col gap-2">
+              <ul className="flex flex-col">
                 {results.map((result) => {
                   const key = `${result.source}:${result.sourceId}`;
                   const busy = adding === key || addingNext === key;
@@ -1806,8 +1865,8 @@ export const Remote = ({
                       key={key}
                       className={
                         canEditMetadata
-                          ? 'flex flex-col gap-2 rounded-xl bg-white/5 p-2.5 sm:flex-row sm:items-center sm:gap-3 sm:p-2'
-                          : 'flex items-center gap-3 rounded-xl bg-white/5 p-2'
+                          ? 'flex flex-col gap-2 border-b border-[color:var(--jk-hairline)] px-1 py-3 transition hover:bg-white/[0.03] sm:flex-row sm:items-center sm:gap-3'
+                          : 'flex items-center gap-3 border-b border-[color:var(--jk-hairline)] px-1 py-3 transition hover:bg-white/[0.03]'
                       }
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -1951,7 +2010,7 @@ export const Remote = ({
           )}
         </section>
       ) : view === 'queue' ? (
-        <section className="flex flex-col gap-3 px-4">
+        <section className="flex flex-col gap-3 px-4 lg:px-0">
           <SmartShuffleToggle
             enabled={smartShuffleEnabled}
             isHost={canEditMetadata}
@@ -1961,7 +2020,7 @@ export const Remote = ({
           {guestOrders.length > 0 && (
             <div
               data-testid="my-orders-section"
-              className="flex flex-col gap-2 rounded-2xl border border-accent/30 bg-accent/[0.07] p-3"
+              className="jk-glass flex flex-col gap-2 rounded-2xl p-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
@@ -2036,7 +2095,7 @@ export const Remote = ({
               </div>
               {!myOrdersCollapsed && (
                 <>
-                  <ul id="my-orders-list" className="flex flex-col gap-2">
+                  <ul id="my-orders-list" className="flex flex-col divide-y divide-[color:var(--jk-hairline)]">
                     {guestOrdersPreview.visibleOrders.map((order) => {
                       const display = splitDisplayTrackTitle(order.entry.track.title, order.entry.track.artist);
                       const waitText = formatGuestWaitMessage(order.position, order.etaLabel);
@@ -2052,7 +2111,7 @@ export const Remote = ({
                         <li
                           key={`${order.orderState}-${order.entry.id}`}
                           data-testid={`my-order-item-${order.entry.id}`}
-                          className="flex items-center gap-2.5 rounded-xl bg-black/25 p-2"
+                          className="flex items-center gap-2.5 py-2.5 first:pt-1 last:pb-0"
                         >
                           <Cover src={order.entry.track.thumbnail} alt={display.title} className="h-10 w-10 shrink-0 rounded-lg" />
                           <div className="min-w-0 flex-1">
@@ -2167,23 +2226,23 @@ export const Remote = ({
           {predictedUpNext && (
             <div
               data-testid="up-next-section"
-              className="flex flex-col gap-2 rounded-2xl border border-white/10 bg-white/5 p-3"
+              className="jk-glass flex flex-col gap-2 rounded-2xl p-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-bold uppercase tracking-wide text-zinc-300">
+                <h2 className="jk-font-display text-xs font-bold uppercase tracking-wide text-zinc-300">
                   {predictedUpNext.label}
                 </h2>
                 <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
                   {predictedUpNext.source === 'spotify_follow' ? 'Espelho Spotify' : 'Auto-DJ'}
                 </span>
               </div>
-              <ol className="flex flex-col gap-2">
+              <ol className="flex flex-col divide-y divide-[color:var(--jk-hairline)]">
                 {predictedUpNext.tracks.map((track, idx) => {
                   const display = splitDisplayTrackTitle(track.title, track.artist);
                   return (
                     <li
                       key={`${track.id}-${idx}`}
-                      className="flex items-center gap-2.5 rounded-xl bg-white/5 p-2"
+                      className="flex items-center gap-2.5 py-2 first:pt-1 last:pb-0"
                     >
                       <Cover src={track.thumbnail} alt={display.title} className="h-10 w-10 shrink-0 rounded-lg" />
                       <div className="min-w-0 flex-1">
@@ -2200,17 +2259,67 @@ export const Remote = ({
           )}
         </section>
       ) : view === 'lyrics' ? (
-        <section className="flex flex-col gap-2.5 px-4">
-          {current ? (
+        <section className="flex flex-col gap-3 px-4 lg:px-0">
+          {current && currentDisplay ? (
             <>
+              {/* Mobile/Tablet Stage Focus Header (Board 04) */}
+              <div className="flex flex-col gap-2.5 border-b border-[color:var(--jk-hairline)] pb-3 lg:hidden">
+                <div className="flex items-center gap-3">
+                  <Cover
+                    src={current.track.thumbnail}
+                    alt={currentDisplay.title}
+                    className="h-14 w-14 shrink-0 rounded-2xl border border-white/10 shadow-lg"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <h2 className="jk-font-display line-clamp-1 text-base font-bold text-white">
+                      {currentDisplay.title}
+                    </h2>
+                    <p className="truncate text-xs text-zinc-300">{currentDisplay.artist || '—'}</p>
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="h-full bg-[color:var(--jk-amber)] transition-[width] duration-300 motion-reduce:transition-none"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                      <span className="jk-font-mono shrink-0 text-[11px] tabular-nums text-zinc-400">
+                        {formatTime(livePositionSec)}
+                      </span>
+                    </div>
+                  </div>
+                  {canEditMetadata && !isSpotifyFollow && (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={cardPlaybackBusy}
+                        onClick={() => void runCardPlayback(() => toggleActivePlayback(playbackOutput, position.paused))}
+                        aria-label={cardToggleLabel}
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-[color:var(--jk-amber)] text-[color:var(--jk-amber-ink)] transition hover:brightness-110 disabled:opacity-50"
+                      >
+                        {position.paused ? <PlayIcon className="h-4 w-4" /> : <PauseIcon className="h-4 w-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cardPlaybackBusy}
+                        onClick={() => void runCardPlayback(api.skip)}
+                        aria-label="Pular faixa atual"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20 disabled:opacity-50"
+                      >
+                        <SkipIcon className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
               {canEditMetadata && (
                 <div
-                  className="glass flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 border-b border-[color:var(--jk-hairline)] pb-2.5 text-xs"
                   aria-label="Sincronia da letra pelo Host"
                 >
                   <span className="text-zinc-300">
                     Sincronia da letra:{' '}
-                    <code className="font-mono font-semibold text-white">
+                    <code className="jk-font-mono font-semibold text-white">
                       {((lyrics?.offsetMs ?? 0) / 1000 >= 0 ? '+' : '')}
                       {((lyrics?.offsetMs ?? 0) / 1000).toFixed(1)}s
                     </code>
@@ -2220,7 +2329,7 @@ export const Remote = ({
                       type="button"
                       disabled={lyricsSyncBusy}
                       onClick={() => void adjustLyricsOffset((lyrics?.offsetMs ?? 0) - 500)}
-                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-white/[0.08] px-3 py-2 font-semibold text-zinc-100 hover:bg-white/15 disabled:opacity-50"
                     >
                       -0.5s
                     </button>
@@ -2228,7 +2337,7 @@ export const Remote = ({
                       type="button"
                       disabled={lyricsSyncBusy || (lyrics?.offsetMs ?? 0) === 0}
                       onClick={() => void adjustLyricsOffset(0)}
-                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-white/[0.08] px-3 py-2 font-semibold text-zinc-100 hover:bg-white/15 disabled:opacity-50"
                     >
                       Zerar
                     </button>
@@ -2236,7 +2345,7 @@ export const Remote = ({
                       type="button"
                       disabled={lyricsSyncBusy}
                       onClick={() => void adjustLyricsOffset((lyrics?.offsetMs ?? 0) + 500)}
-                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 px-3 py-2 font-semibold text-zinc-100 hover:bg-white/20 disabled:opacity-50"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-white/[0.08] px-3 py-2 font-semibold text-zinc-100 hover:bg-white/15 disabled:opacity-50"
                     >
                       +0.5s
                     </button>
@@ -2244,13 +2353,14 @@ export const Remote = ({
                       type="button"
                       disabled={lyricsSyncBusy}
                       onClick={() => void refreshTrackLyrics()}
-                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-white/10 bg-white/5 px-3 py-2 font-semibold text-zinc-200 hover:bg-white/15 disabled:opacity-50"
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-[color:var(--jk-hairline)] bg-white/[0.05] px-3 py-2 font-semibold text-zinc-200 hover:bg-white/15 disabled:opacity-50"
                     >
                       Rebuscar
                     </button>
                   </div>
                 </div>
               )}
+
               <LyricsView
                 variant="remote"
                 lyrics={lyrics}
@@ -2258,18 +2368,48 @@ export const Remote = ({
                 error={lyricsError}
                 currentTimeSec={livePositionSec}
                 onRetry={reloadLyrics}
-                className="h-[58dvh] min-h-[300px] max-h-[560px]"
+                className="h-[46dvh] min-h-[240px] max-h-[520px]"
               />
+
+              {/* Dedicated Live Reactions Bar (Board 04 — never overlaps lyrics) */}
+              <div
+                id="remote-reactions-bar"
+                data-testid="remote-reactions-bar"
+                className="jk-glass flex flex-wrap items-center justify-between gap-2 rounded-2xl px-3 py-2"
+              >
+                <span className="inline-flex items-center gap-1.5 pl-1 text-xs font-medium text-zinc-300">
+                  <FlameIcon className="h-4 w-4 text-[color:var(--jk-amber)]" />
+                  <span>Reagir na TV</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Reações ao vivo">
+                  {REACTION_EMOJIS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      disabled={!connected}
+                      aria-label={`Enviar reação ${emoji}`}
+                      onClick={() => sendReaction(emoji)}
+                      className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-lg transition active:scale-90 disabled:opacity-40 ${
+                        lastReactionEmoji === emoji
+                          ? 'scale-110 bg-[color:var(--jk-amber)]/30'
+                          : 'bg-white/[0.08] hover:bg-white/20'
+                      }`}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </>
           ) : (
-            <div className="glass flex flex-col items-center gap-3 px-6 py-12 text-center">
-              <MicIcon className="h-10 w-10 text-purple-300" />
-              <p className="font-semibold">Nenhuma música tocando agora</p>
+            <div className="jk-glass flex flex-col items-center gap-3 rounded-3xl px-6 py-12 text-center">
+              <MicIcon className="h-10 w-10 text-[color:var(--jk-amber)]" />
+              <p className="jk-font-display font-semibold">Nenhuma música tocando agora</p>
               <p className="text-sm text-zinc-400">Peça uma música para acompanhar a letra sincronizada em tempo real.</p>
               <button
                 type="button"
                 onClick={() => setView('search')}
-                className="mt-1 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white"
+                className="mt-1 inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-[color:var(--jk-amber)] px-4 py-2 text-sm font-semibold text-[color:var(--jk-amber-ink)]"
               >
                 <SearchIcon className="h-4 w-4" />
                 <span>Buscar música</span>
@@ -2278,7 +2418,7 @@ export const Remote = ({
           )}
         </section>
       ) : (
-        <section className="flex flex-col gap-3 px-4">
+        <section className="flex flex-col gap-3 px-4 lg:px-0">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-400">Já tocou</h2>
             <button
@@ -2305,7 +2445,7 @@ export const Remote = ({
               <p className="text-sm text-zinc-400">As músicas finalizadas aparecem aqui para você pedir de novo com 1 toque.</p>
             </div>
           ) : (
-            <ul className="flex flex-col gap-2">
+            <ul className="flex flex-col">
               {(canEditMetadata ? history : buildGuestHistory(history)).map((entry) => {
                 const key = `${entry.track.source}:${entry.track.sourceId}`;
                 const busy = adding === key || addingNext === key;
@@ -2317,8 +2457,8 @@ export const Remote = ({
                     key={entry.id}
                     className={
                       canEditMetadata
-                        ? 'flex flex-col gap-2 rounded-xl bg-white/5 p-2.5 sm:flex-row sm:items-center sm:gap-3 sm:p-2'
-                        : 'flex items-center gap-3 rounded-xl bg-white/5 p-2'
+                        ? 'flex flex-col gap-2 border-b border-[color:var(--jk-hairline)] px-1 py-3 transition hover:bg-white/[0.03] sm:flex-row sm:items-center sm:gap-3'
+                        : 'flex items-center gap-3 border-b border-[color:var(--jk-hairline)] px-1 py-3 transition hover:bg-white/[0.03]'
                     }
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -2460,6 +2600,63 @@ export const Remote = ({
             </ul>
           )}
         </section>
+      )}
+        </div>
+      </div>
+
+      {/* Mobile/Tablet Vinyl Peek Mini-Player (Board 03 — frosted glass above bottom nav) */}
+      {current && currentDisplay && view !== 'lyrics' && (
+        <div
+          data-testid="remote-vinyl-peek"
+          className="fixed inset-x-3 bottom-[72px] z-20 sm:static sm:mx-4 sm:mt-4 lg:hidden"
+        >
+          <div className="jk-glass relative flex items-center justify-between gap-2 overflow-hidden rounded-2xl px-3 py-2 shadow-2xl">
+            <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-white/10">
+              <div
+                className="h-full bg-[color:var(--jk-amber)] transition-[width] duration-300 motion-reduce:transition-none"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setView('lyrics')}
+              title="Abrir letra e reações"
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left"
+            >
+              <Cover
+                src={current.track.thumbnail}
+                alt={currentDisplay.title}
+                className="h-10 w-10 shrink-0 rounded-xl"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="jk-font-display truncate text-sm font-semibold text-white">{currentDisplay.title}</p>
+                <p className="truncate text-xs text-zinc-300">{currentDisplay.artist || '—'}</p>
+              </div>
+            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {canEditMetadata && !isSpotifyFollow && (
+                <button
+                  type="button"
+                  disabled={cardPlaybackBusy}
+                  onClick={() => void runCardPlayback(() => toggleActivePlayback(playbackOutput, position.paused))}
+                  aria-label={cardToggleLabel}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20 disabled:opacity-50"
+                >
+                  {position.paused ? <PlayIcon className="h-4 w-4" /> : <PauseIcon className="h-4 w-4" />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setView('lyrics')}
+                aria-label="Abrir Letra e Reações"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full bg-[color:var(--jk-amber)] px-3 text-xs font-semibold text-[color:var(--jk-amber-ink)] transition hover:brightness-110"
+              >
+                <FlameIcon className="h-4 w-4" />
+                <span>Letra</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {unavailableConfirm && (
         <UnavailableConfirmDialog
@@ -2642,6 +2839,7 @@ export const Remote = ({
         />
       )}
       {toast.node}
+      </div>
     </div>
   );
 }
