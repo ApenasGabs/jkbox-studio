@@ -255,7 +255,7 @@ export function RemoteSettingsMenu({
         aria-controls={open ? REMOTE_MENU_PANEL_ID : undefined}
         title={
           isHost
-            ? 'Menu e configurações do Host: perfil, Player & Tela, Música & DJ, Spotify e Sistema & Acesso'
+            ? 'Menu e configurações do Host: perfil, Palco & Festa, DJ & Acervo, Fontes e Acesso & Sistema'
             : 'Menu e configurações: editar seu nome e opções'
         }
         onClick={() => (open ? closeMenu(true) : openMenu())}
@@ -290,14 +290,47 @@ export function RemoteSettingsMenu({
           data-testid="remote-menu-panel"
           className="absolute right-0 top-full z-40 mt-2 flex max-h-[calc(100dvh-5rem)] w-[min(calc(100vw-2rem),21rem)] flex-col gap-3 overflow-y-auto rounded-2xl border border-white/15 bg-panel p-4 text-left shadow-lg focus:outline-none"
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-white">
-                <UserIcon className="h-4 w-4 text-purple-300" />
-                <span>Menu e configurações</span>
+          <div className="flex items-center justify-between gap-2">
+            {!editingName ? (
+              <div
+                data-testid="remote-menu-profile-readonly"
+                className="flex min-w-0 flex-1 items-center justify-between gap-2"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <UserIcon className="h-4 w-4 shrink-0 text-[color:var(--jk-amber)]" />
+                  <strong data-testid="remote-menu-current-name" className="truncate text-sm font-semibold text-zinc-100">
+                    {displayName}
+                  </strong>
+                  <span
+                    data-testid="remote-menu-role-badge"
+                    className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide leading-none ${
+                      isHost
+                        ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                        : 'border border-white/15 bg-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {isHost ? 'Host' : 'Convidado'}
+                  </span>
+                </div>
+                <button
+                  ref={editTriggerRef}
+                  type="button"
+                  data-testid="remote-menu-edit-name-btn"
+                  aria-label="Editar nome"
+                  onClick={startEditingName}
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold leading-none text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <EditIcon className="h-3.5 w-3.5 shrink-0 text-[color:var(--jk-amber)]" aria-hidden="true" />
+                  <span>Editar</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <UserIcon className="h-4 w-4 shrink-0 text-[color:var(--jk-amber)]" />
+                <span className="truncate text-sm font-bold text-white">Editar nome</span>
                 <span
                   data-testid="remote-menu-role-badge"
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                  className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide leading-none ${
                     isHost
                       ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
                       : 'border border-white/15 bg-white/10 text-zinc-300'
@@ -306,13 +339,7 @@ export function RemoteSettingsMenu({
                   {isHost ? 'Host' : 'Convidado'}
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-xs text-zinc-400">
-                Nome atual:{' '}
-                <strong data-testid="remote-menu-current-name" className="font-semibold text-zinc-100">
-                  {displayName}
-                </strong>
-              </p>
-            </div>
+            )}
             <button
               type="button"
               data-testid="remote-menu-close"
@@ -324,30 +351,7 @@ export function RemoteSettingsMenu({
             </button>
           </div>
 
-          {!editingName ? (
-            <div
-              data-testid="remote-menu-profile-readonly"
-              className="flex items-center justify-between gap-2 border-t border-white/10 pt-3"
-            >
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-                  Perfil ({isHost ? 'Host' : 'Convidado'})
-                </p>
-                <p className="truncate text-sm font-semibold text-white">{displayName}</p>
-              </div>
-              <button
-                ref={editTriggerRef}
-                type="button"
-                data-testid="remote-menu-edit-name-btn"
-                aria-label="Editar nome"
-                onClick={startEditingName}
-                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <EditIcon className="h-3.5 w-3.5 text-purple-300" aria-hidden="true" />
-                <span>Editar</span>
-              </button>
-            </div>
-          ) : (
+          {editingName && (
             <form onSubmit={handleSubmit} data-testid="remote-menu-name-form" className="flex flex-col gap-2">
               <label htmlFor={REMOTE_MENU_INPUT_ID} className="text-xs font-semibold text-zinc-200">
                 Seu nome
@@ -399,61 +403,72 @@ export function RemoteSettingsMenu({
           {isHost && onOpenHostTab && (
             <div
               data-testid="remote-menu-host-section"
-              className="flex flex-col gap-2 border-t border-white/10 pt-3"
+              className="flex flex-col gap-1.5 border-t border-[color:var(--jk-hairline)] pt-3"
             >
               <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-                Administração · Host
+                Configurações · Host
               </p>
 
               <button
                 type="button"
                 data-remote-settings-btn="true"
-                data-testid="remote-menu-tab-player"
+                data-testid="remote-menu-tab-stage"
                 onClick={() => {
                   closeMenu(false);
-                  onOpenHostTab('player', triggerRef.current);
+                  onOpenHostTab('stage', triggerRef.current);
                 }}
-                className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold leading-none text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <span className="inline-flex min-w-0 items-center gap-2">
-                  <SlidersIcon className="h-4 w-4 text-purple-300" />
-                  <span className="truncate">Player &amp; Tela</span>
+                  <SlidersIcon className="h-4 w-4 shrink-0 text-[color:var(--jk-amber)]" />
+                  <span className="truncate">Palco &amp; Festa</span>
                 </span>
                 <span className="shrink-0 text-[11px] font-normal text-zinc-400">{playerHint}</span>
               </button>
 
               <button
                 type="button"
-                data-testid="remote-menu-tab-autodj"
+                data-testid="remote-menu-tab-dj"
                 onClick={() => {
                   closeMenu(false);
-                  onOpenHostTab('autodj', triggerRef.current);
+                  onOpenHostTab('dj', triggerRef.current);
                 }}
-                className="inline-flex min-h-11 w-full items-center justify-start gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold leading-none text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                <SparkleIcon className="h-4 w-4 text-purple-300" />
-                <span>Música &amp; DJ</span>
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <SparkleIcon className="h-4 w-4 shrink-0 text-[color:var(--jk-amber)]" />
+                  <span>DJ &amp; Acervo</span>
+                </span>
+                {downloadsActive > 0 && (
+                  <span
+                    data-testid="remote-downloads-badge"
+                    className="jk-font-mono inline-flex items-center gap-1 rounded-full bg-[color:var(--jk-amber)] px-2 py-0.5 text-[11px] font-bold leading-none tabular-nums text-[color:var(--jk-amber-ink)]"
+                  >
+                    <DownloadIcon className="h-3 w-3 shrink-0" />
+                    <span>{downloadsActive} baixando</span>
+                  </span>
+                )}
               </button>
 
               <button
                 type="button"
-                data-testid="remote-menu-tab-spotify"
+                data-testid="remote-menu-tab-sources"
                 onClick={() => {
                   closeMenu(false);
-                  onOpenHostTab('spotify', triggerRef.current);
+                  onOpenHostTab('sources', triggerRef.current);
                 }}
-                className={`inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                className={`inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold leading-none transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   spotifyBadge
-                    ? 'bg-green-500/15 text-green-100 hover:bg-green-500/25'
+                    ? 'bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25'
                     : 'bg-white/[0.04] text-zinc-100 hover:bg-white/10'
                 }`}
               >
                 <span className="inline-flex min-w-0 items-center gap-2">
-                  <SpeakerIcon className={`h-4 w-4 ${spotifyBadge ? 'text-green-300' : 'text-zinc-300'}`} />
-                  <span>Spotify</span>
+                  <SpeakerIcon className={`h-4 w-4 shrink-0 ${spotifyBadge ? 'text-emerald-300' : 'text-zinc-300'}`} />
+                  <span>Fontes</span>
                 </span>
                 {spotifyBadge && (
-                  <span className="max-w-[9rem] truncate rounded-full bg-green-500/20 px-2 py-0.5 text-[11px] font-semibold text-green-200">
+                  <span className="max-w-[9rem] truncate rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold leading-none text-emerald-200">
                     {spotifyBadge}
                   </span>
                 )}
@@ -461,26 +476,17 @@ export function RemoteSettingsMenu({
 
               <button
                 type="button"
-                data-testid="remote-menu-tab-library"
+                data-testid="remote-menu-tab-system"
                 onClick={() => {
                   closeMenu(false);
-                  onOpenHostTab('library', triggerRef.current);
+                  onOpenHostTab('system', triggerRef.current);
                 }}
-                className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold leading-none text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <span className="inline-flex min-w-0 items-center gap-2">
-                  <SettingsIcon className="h-4 w-4 text-cyan-300" />
-                  <span>Sistema &amp; Acesso</span>
+                  <SettingsIcon className="h-4 w-4 shrink-0 text-cyan-300" />
+                  <span>Acesso &amp; Sistema</span>
                 </span>
-                {downloadsActive > 0 && (
-                  <span
-                    data-testid="remote-downloads-badge"
-                    className="inline-flex items-center gap-1 rounded-full bg-accent-2/20 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-cyan-100"
-                  >
-                    <DownloadIcon className="h-3 w-3" />
-                    {downloadsActive}
-                  </span>
-                )}
               </button>
 
               {canInstallPwa && onInstallPwa && (
@@ -491,10 +497,10 @@ export function RemoteSettingsMenu({
                     closeMenu(false);
                     onInstallPwa(triggerRef.current);
                   }}
-                  className="inline-flex min-h-11 w-full items-center justify-start gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  className="inline-flex min-h-11 w-full items-center justify-start gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-left text-xs font-semibold leading-none text-zinc-100 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  <DownloadIcon className="h-4 w-4 text-zinc-300" />
-                  <span>Instalar app</span>
+                  <DownloadIcon className="h-4 w-4 shrink-0 text-zinc-300" />
+                  <span>Instalar app na tela inicial</span>
                 </button>
               )}
             </div>

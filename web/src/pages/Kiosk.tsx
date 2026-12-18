@@ -10,7 +10,6 @@ import {
   CloseIcon,
   DiscIcon,
   DownloadIcon,
-  EditIcon,
   EyeIcon,
   FilmIcon,
   LibraryIcon,
@@ -24,42 +23,29 @@ import {
   SettingsIcon,
   SkipIcon,
   SlidersIcon,
-  SparkleIcon,
-  SpeakerIcon,
   VolumeDownIcon,
   VolumeUpIcon,
 } from '../components/Icons';
 import { GenreBadges } from '../components/GenreBadges';
 import { LyricsView } from '../components/LyricsView';
 import { PalcoVivoCoverStage } from '../components/PalcoVivoCoverStage';
-import { MdnsHostnamePanel } from '../components/MdnsHostnamePanel';
-import { PwaInstallPanel } from '../components/PwaInstallPanel';
-import { SystemUpdatePanel } from '../components/SystemUpdatePanel';
-import { YoutubeMediaPanel } from '../components/YoutubeMediaPanel';
 import { buildYoutubeLoginQrUrl } from '../components/YoutubeRemoteLoginModal';
-import { PlaylistManagerPanel } from '../components/PlaylistManagerPanel';
 import { QrAccessCard } from '../components/QrAccessCard';
 import { QueueList } from '../components/QueueList';
 import { SmartShuffleToggle } from '../components/SmartShuffleToggle';
 import { SourceBadge } from '../components/SourceBadge';
-import { SpotifyConnectSelector } from '../components/SpotifyConnectSelector';
 import { SpotifyFollowSidebar } from '../components/SpotifyFollowSidebar';
+import { UnifiedHostSettings } from '../components/UnifiedHostSettings';
 import { useToast } from '../components/Toast';
 import { TrackMetadataModal } from '../components/TrackMetadataModal';
 import { VideoLyricsOverlay } from '../components/VideoLyricsOverlay';
 import { VinylCoverFlow, VinylPeekBar } from '../components/VinylCoverFlow';
 import { api, getHostPin, setHostPin } from '../lib/api';
 import { takePinFromUrl } from '../lib/hostPin';
-import { HostPinPanel } from '../components/HostPinPanel';
+import { HOST_PILLARS, type LegacyHostTab } from '../lib/remoteRole';
 import { GestureHudOverlay } from '../components/GestureHudOverlay';
 import { LiveReactionsOverlay } from '../components/LiveReactionsOverlay';
-import {
-  AutoDjPanel,
-  GestureControlPanel,
-  LibraryMaintenancePanel,
-  type RunFn,
-  SpotifyAccountPanel,
-} from '../components/HostControls';
+import type { RunFn } from '../components/HostControls';
 import {
   buildDiscoveryContext,
   type CatalogRoute,
@@ -154,13 +140,6 @@ const STAGE_MODES: { id: StageMode; label: string }[] = [
   { id: 'cover', label: 'Capa' },
   { id: 'lyrics', label: 'Letra' },
   { id: 'video', label: 'Clipe' },
-];
-
-const DEFAULT_VIEW_OPTIONS: { id: DefaultStageView; label: string }[] = [
-  { id: 'cover', label: 'Capa' },
-  { id: 'video', label: 'Clipe' },
-  { id: 'video-lyrics', label: 'Clipe + Letra' },
-  { id: 'lyrics', label: 'Letra' },
 ];
 
 const MAX_OFFSET_MS = 300_000;
@@ -2703,6 +2682,14 @@ export function Kiosk() {
           playbackOutput={playbackOutput}
           spotifyVolume={spotifyVolume}
           onSpotifyVolumeChange={setSpotifyVolume}
+          localVolume={Math.round(volume * 100)}
+          onLocalVolumeChange={(v) => setVolume(v / 100)}
+          kioskSettings={syncedKioskSettings}
+          onUpdateKioskSettings={(patch) => api.updateKioskSettings(patch)}
+          standby={standby}
+          onToggleStandby={(on) => api.kioskStandby(on)}
+          liveDownloads={downloads}
+          downloadsActive={Object.values(downloads).filter((d) => d.status !== 'ready' && d.status !== 'error').length}
           smartShuffleEnabled={smartShuffleEnabled}
           smartShuffleBusy={smartShuffleBusy}
           onToggleSmartShuffle={toggleSmartShuffle}
@@ -3242,14 +3229,9 @@ function SpotifyOutputBadge({
   );
 }
 
-export type KioskHostTab = 'player' | 'music' | 'spotify' | 'system';
+export type KioskHostTab = LegacyHostTab;
 
-const KIOSK_HOST_TABS: Array<{ id: KioskHostTab; label: string }> = [
-  { id: 'player', label: 'Player & Tela' },
-  { id: 'music', label: 'Música & DJ' },
-  { id: 'spotify', label: 'Spotify' },
-  { id: 'system', label: 'Sistema & Acesso' },
-];
+export const KIOSK_HOST_TABS = HOST_PILLARS;
 
 export interface HostPanelProps {
   panelRef: RefObject<HTMLDivElement | null>;
@@ -3262,6 +3244,14 @@ export interface HostPanelProps {
   playbackOutput: PlaybackOutput;
   spotifyVolume: number;
   onSpotifyVolumeChange: (volume: number) => void;
+  localVolume?: number;
+  onLocalVolumeChange?: (volume: number) => void;
+  kioskSettings?: import('../lib/types').KioskSettings | null;
+  onUpdateKioskSettings?: (patch: import('../lib/types').KioskSettingsPatch) => Promise<unknown>;
+  standby?: boolean;
+  onToggleStandby?: (on: boolean) => Promise<unknown>;
+  liveDownloads?: Record<string, import('../lib/useJukebox').DownloadInfo>;
+  downloadsActive?: number;
   smartShuffleEnabled: boolean;
   smartShuffleBusy: boolean;
   onToggleSmartShuffle: (enabled: boolean) => void | Promise<unknown>;
@@ -3293,7 +3283,7 @@ export interface HostPanelProps {
 
 export function HostPanel({
   panelRef,
-  remoteUrl: qrUrl,
+  remoteUrl: _qrUrl,
   accessTargets,
   publicUrlWarning,
   onSelectQrMode,
@@ -3302,6 +3292,14 @@ export function HostPanel({
   playbackOutput,
   spotifyVolume,
   onSpotifyVolumeChange,
+  localVolume,
+  onLocalVolumeChange,
+  kioskSettings,
+  onUpdateKioskSettings,
+  standby,
+  onToggleStandby,
+  liveDownloads,
+  downloadsActive = 0,
   smartShuffleEnabled,
   smartShuffleBusy,
   onToggleSmartShuffle,
@@ -3328,9 +3326,8 @@ export function HostPanel({
   onChanged,
   onMdnsUpdated,
   run,
-  initialTab = 'player',
+  initialTab = 'stage',
 }: HostPanelProps) {
-  const [tab, setTab] = useState<KioskHostTab>(initialTab);
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
   const [pinUnlockTick, setPinUnlockTick] = useState(0);
   const [hostUnlocked, setHostUnlocked] = useState(() => config?.hostPinRequired === false);
@@ -3374,239 +3371,62 @@ export function HostPanel({
   }, [loadPlaylists, reloadKey]);
 
   return (
-    <div className="fixed inset-0 z-30 flex justify-end bg-black/50" onClick={onClose}>
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Controles do host"
-        className="flex h-full w-full max-w-md flex-col gap-4 overflow-y-auto bg-panel p-5 sm:p-6"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xl font-bold">Controles do host</h2>
-          <button
-            type="button"
-            data-kiosk-default="true"
-            onClick={onClose}
-            aria-label="Fechar controles do host"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-zinc-300 hover:bg-white/10 hover:text-white"
-          >
-            <CloseIcon className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-4 gap-2" role="tablist" aria-label="Seções do Host">
-          {KIOSK_HOST_TABS.map((item) => {
-            const active = tab === item.id;
-            const icon =
-              item.id === 'player' ? (
-                <SlidersIcon className="h-4 w-4" />
-              ) : item.id === 'music' ? (
-                <SparkleIcon className="h-4 w-4" />
-              ) : item.id === 'spotify' ? (
-                <SpeakerIcon className="h-4 w-4" />
-              ) : (
-                <SettingsIcon className="h-4 w-4" />
-              );
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(item.id)}
-                className={`inline-flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-semibold leading-tight transition ${
-                  active ? 'bg-accent text-white shadow' : 'bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                {icon}
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div role="tabpanel" aria-label={KIOSK_HOST_TABS.find((t) => t.id === tab)?.label} className="flex flex-col gap-3">
-          {tab === 'player' && (
-            <>
-              <section className="glass flex flex-col gap-3 p-4">
-                <h3 className="font-semibold">Visualização padrão do palco</h3>
-                <div className="grid grid-cols-2 gap-2">
-                  {DEFAULT_VIEW_OPTIONS.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={defaultView === option.id}
-                      onClick={() => onDefaultViewChange(option.id)}
-                      className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold transition ${
-                        defaultView === option.id ? 'bg-accent text-white' : 'bg-white/10 text-zinc-200 hover:bg-white/20'
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-                {config?.videoMode === 'off' && (
-                  <p className="text-xs text-zinc-400">
-                    <code>VIDEO_MODE=off</code> no servidor — opções de Clipe usam fallback automático para Capa/Letra.
-                  </p>
-                )}
-              </section>
-
-              <section className="glass flex items-center justify-between gap-3 p-4">
-                <div className="min-w-0">
-                  <h3 className="font-semibold">Reações ao vivo</h3>
-                  <p className="text-xs text-zinc-400">
-                    Exibe emojis enviados pelos convidados pelo celular flutuando na tela.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="Mostrar reações ao vivo"
-                  aria-checked={reactionsEnabled}
-                  onClick={onToggleReactions}
-                  className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center"
-                >
-                  <span
-                    className={`relative inline-flex h-7 w-12 items-center rounded-full transition ${
-                      reactionsEnabled ? 'bg-accent' : 'bg-white/20'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
-                        reactionsEnabled ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </span>
-                </button>
-              </section>
-
-              <GestureControlPanel
-                settings={gestureSettings}
-                status={gestureStatus}
-                fps={gestureFps}
-                delegate={gestureDelegate}
-                onChange={onGestureSettingsChange}
-              />
-
-              <button
-                type="button"
-                onClick={onOpenGuestMode}
-                className="min-h-11 rounded-xl border border-accent-2/35 bg-accent-2/10 px-4 py-2.5 text-left text-sm font-semibold text-accent-2 transition hover:bg-accent-2/20"
-              >
-                Abrir modo convidado nesta tela
-              </button>
-            </>
-          )}
-
-          {tab === 'music' && (
-            <>
-              <SmartShuffleToggle
-                enabled={smartShuffleEnabled}
-                isHost
-                busy={smartShuffleBusy}
-                onToggle={onToggleSmartShuffle}
-              />
-
-              <AutoDjPanel
-                config={config}
-                playlists={playlists}
-                reloadKey={reloadKey}
-                onDiscoverQueueVibe={onDiscoverQueueVibe}
-                onToast={onToast}
-                onChanged={onChanged}
-                run={run}
-              />
-
-              <LibraryMaintenancePanel
-                onCatalogChanged={onCatalogChanged}
-                onOpenCatalog={onOpenCatalog}
-                onDiscoverQueueVibe={onDiscoverQueueVibe}
-                run={run}
-              >
-                {currentTrack && (
-                  <div className="mt-1 flex flex-col gap-2">
-                    <button
-                      type="button"
-                      onClick={onEditCurrentTrack}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-medium text-zinc-200 hover:bg-white/15"
-                    >
-                      <EditIcon className="h-4 w-4 shrink-0" />
-                      <span>Editar metadados da faixa atual ({currentTrack.title})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onAddCurrentToPlaylist}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-left text-xs font-medium text-zinc-200 hover:bg-white/15"
-                    >
-                      <span>+ Playlist na faixa atual ({currentTrack.title})</span>
-                    </button>
-                  </div>
-                )}
-              </LibraryMaintenancePanel>
-
-              <PlaylistManagerPanel
-                playlists={playlists}
-                onChanged={() => {
-                  loadPlaylists();
-                  onCatalogChanged();
-                  onChanged();
-                }}
-                onToast={onToast}
-                onOpenPlaylistsTab={onOpenPlaylistsTab}
-              />
-            </>
-          )}
-
-          {tab === 'spotify' && (
-            <>
-              <SpotifyConnectSelector
-                config={config}
-                playbackOutput={playbackOutput}
-                volume={spotifyVolume}
-                onVolumeChange={onSpotifyVolumeChange}
-                onToast={onToast}
-              />
-
-              <SpotifyAccountPanel spotify={config?.spotify} onChanged={onChanged} run={run} />
-            </>
-          )}
-
-          {tab === 'system' && (
-            <>
-              <QrAccessCard
-                heading="QR Code do Controle Remoto"
-                targets={accessTargets}
-                qrSize={68}
-                variant="host"
-                publicUrlWarning={publicUrlWarning}
-                onSelectMode={onSelectQrMode}
-                onToggleMode={onToggleQrMode}
-              />
-
-              <HostPinPanel
-                remoteUrl={qrUrl}
-                onToast={onToast}
-                onChanged={() => {
-                  setPinUnlockTick((t) => t + 1);
-                  onChanged();
-                }}
-              />
-
-              <MdnsHostnamePanel mdns={config?.mdns} onUpdated={onMdnsUpdated} onToast={onToast} />
-
-              <YoutubeMediaPanel onToast={onToast} reloadKey={reloadKey + pinUnlockTick} />
-
-              <PwaInstallPanel allowed={hostUnlocked} onToast={onToast} />
-
-              <SystemUpdatePanel onToast={onToast} reloadKey={reloadKey + pinUnlockTick} />
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+    <UnifiedHostSettings
+      variant="kiosk"
+      dialogRef={panelRef}
+      config={config}
+      playbackOutput={playbackOutput}
+      currentTitle={currentTrack?.title ?? null}
+      spotifyVolume={spotifyVolume}
+      onSpotifyVolumeChange={onSpotifyVolumeChange}
+      localVolume={localVolume}
+      onLocalVolumeChange={onLocalVolumeChange}
+      smartShuffleEnabled={smartShuffleEnabled}
+      smartShuffleBusy={smartShuffleBusy}
+      onToggleSmartShuffle={onToggleSmartShuffle}
+      kioskSettings={kioskSettings}
+      onUpdateKioskSettings={onUpdateKioskSettings}
+      defaultView={defaultView}
+      onDefaultViewChange={onDefaultViewChange}
+      reactionsEnabled={reactionsEnabled}
+      onToggleReactions={onToggleReactions}
+      gestureSettings={gestureSettings}
+      gestureStatus={gestureStatus}
+      gestureFps={gestureFps}
+      gestureDelegate={gestureDelegate}
+      onGestureSettingsChange={onGestureSettingsChange}
+      accessTargets={accessTargets}
+      publicUrlWarning={publicUrlWarning}
+      onSelectQrMode={onSelectQrMode}
+      onToggleQrMode={onToggleQrMode}
+      downloadsActive={downloadsActive}
+      liveDownloads={liveDownloads}
+      playlists={playlists}
+      reloadKey={reloadKey + pinUnlockTick}
+      mdns={config?.mdns}
+      onMdnsUpdated={onMdnsUpdated}
+      onToast={onToast}
+      onConfigChanged={onChanged}
+      onCatalogChanged={onCatalogChanged}
+      onPlaylistsChanged={() => {
+        loadPlaylists();
+        onCatalogChanged();
+        onChanged();
+      }}
+      onOpenCatalog={onOpenCatalog}
+      onOpenPlaylistsTab={onOpenPlaylistsTab}
+      onDiscoverVibe={onDiscoverQueueVibe}
+      onEditCurrentTrack={onEditCurrentTrack}
+      onAddCurrentToPlaylist={onAddCurrentToPlaylist}
+      onOpenGuestMode={onOpenGuestMode}
+      onClose={onClose}
+      initialTab={initialTab}
+      standby={standby}
+      onToggleStandby={onToggleStandby}
+      hostUnlocked={hostUnlocked}
+      onHostPinChanged={() => setPinUnlockTick((t) => t + 1)}
+      run={run}
+    />
   );
 }
 

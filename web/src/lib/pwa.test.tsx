@@ -223,7 +223,7 @@ describe('Botão Instalar nas Configurações (/remote e PwaInstallPanel)', () =
     );
     expect(hostHtml).toContain('data-remote-settings-btn="true"');
     expect(hostHtml).toContain('data-testid="remote-menu-install-btn"');
-    expect(hostHtml).toContain('Administração · Host');
+    expect(hostHtml).toContain('Configurações · Host');
   });
 
   it('renderiza estados Instalado, atualização pendente e bloqueio quando allowed=false no PwaInstallPanel', () => {

@@ -183,12 +183,13 @@ describe('Remote Fase 3 — Visão de convidado limpa e melhorias do Host (#144)
         onDiscoverVibe={() => {}}
         onAddCurrentToPlaylist={() => {}}
         onClose={() => {}}
-        initialTab="autodj"
+        initialTab="dj"
       />,
     );
-    expect(libraryHtml).toContain('Manutenção');
-    expect(libraryHtml).toContain('Auto-categorizar acervo');
-    expect(libraryHtml).toContain('Forçar recategorização');
+    expect(libraryHtml).toContain('Auto-DJ e Mistura IA');
+    expect(libraryHtml).toContain('Fila de downloads');
+    expect(libraryHtml).toContain('Gerenciar playlists');
+    expect(libraryHtml).toContain('Sincronizar capas e letras');
 
     const spotifyHtml = renderToStaticMarkup(
       <SpotifyConnectSelector
