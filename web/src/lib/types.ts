@@ -2,6 +2,39 @@
 export type TrackSource = 'youtube' | 'spotify' | 'local' | 'deezer';
 export type TrackStatus = 'pending' | 'downloading' | 'ready' | 'error';
 export type VideoMode = 'off' | 'cache' | 'embed';
+export type ExplicitSource = 'manual' | 'spotify' | 'deezer' | 'itunes' | 'youtube' | 'lyrics' | 'unknown';
+
+export interface ExplicitFilterConfig {
+  blockExplicit: boolean;
+  hideExplicitWhenBlocked: boolean;
+  autoRemoveQueuedOnBlock: boolean;
+}
+
+export interface ExplicitFilterPatch {
+  blockExplicit?: boolean;
+  hideExplicitWhenBlocked?: boolean;
+  autoRemoveQueuedOnBlock?: boolean;
+  removeQueued?: boolean;
+  skipCurrentIfExplicit?: boolean;
+}
+
+export interface ExplicitDetectSummary {
+  processed: number;
+  markedExplicit: number;
+  markedClean: number;
+  unknown: number;
+  skippedManual: number;
+  bySource: Partial<Record<ExplicitSource, number>>;
+}
+
+export interface ExplicitLibraryStats {
+  total: number;
+  explicit: number;
+  clean: number;
+  unknown: number;
+  pending: number;
+  manual: number;
+}
 
 export interface Track {
   id: string;
@@ -13,6 +46,9 @@ export interface Track {
   genre?: string | null;
   subgenre?: string | null;
   genreManual?: boolean;
+  explicit?: boolean;
+  explicitManual?: boolean;
+  explicitSource?: ExplicitSource | null;
   year?: number | null;
   trackNumber?: number | null;
   durationSec: number | null;
@@ -44,6 +80,8 @@ export interface SearchResult {
   playable?: boolean;
   /** All available sources for this song when grouped in unified search (#95). */
   availableSources?: TrackSource[];
+  explicit?: boolean;
+  explicitSource?: ExplicitSource | null;
 }
 
 export interface TrackMetadataPatch {
@@ -54,6 +92,7 @@ export interface TrackMetadataPatch {
   subgenre?: string | null;
   year?: number | null;
   trackNumber?: number | null;
+  explicit?: boolean;
 }
 
 export interface TrackLinksPatch {
@@ -178,6 +217,7 @@ export interface PlaylistEnqueueResponse {
   total: number;
   enqueued: number;
   duplicates: number;
+  skippedExplicit?: number;
 }
 
 export interface CatalogAlbum {
@@ -386,6 +426,7 @@ export interface AppConfig {
   spotifyFollow?: SpotifyFollowState;
   kioskSettings?: KioskSettings;
   guestLimits?: GuestLimitsConfig;
+  explicitFilter?: ExplicitFilterConfig;
   standby?: boolean;
   debugMode?: boolean;
   debugModeSource?: 'env' | 'settings';
@@ -468,6 +509,7 @@ export type ServerMessage =
       smartShuffle?: SmartShuffleState;
       kioskSettings?: KioskSettings;
       guestLimits?: GuestLimitsConfig;
+      explicitFilter?: ExplicitFilterConfig;
       standby?: boolean;
     }
   | { type: 'standby'; standby: boolean }
@@ -476,6 +518,7 @@ export type ServerMessage =
   | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
   | { type: 'kiosk_settings'; kioskSettings: KioskSettings }
   | { type: 'guest_limits'; guestLimits: GuestLimitsConfig }
+  | { type: 'explicit_filter'; explicitFilter: ExplicitFilterConfig }
   | { type: 'progress'; positionSec: number; paused: boolean }
   | { type: 'download'; trackId: string; status: TrackStatus; progress: number; error: string | null }
   | { type: 'download_queue'; activeCount: number }

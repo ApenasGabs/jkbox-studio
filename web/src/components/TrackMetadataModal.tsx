@@ -6,10 +6,11 @@ import {
   type EditableTrack,
   getSubcategorySuggestions,
 } from '../lib/catalog';
-import type { Track } from '../lib/types';
+import type { ExplicitSource, Track } from '../lib/types';
 import { useModalDialog } from '../lib/useModalDialog';
 import { Cover } from './Cover';
-import { CloseIcon } from './Icons';
+import { ExplicitBadge, formatExplicitSourceLabel } from './ExplicitBadge';
+import { CloseIcon, RefreshIcon } from './Icons';
 
 interface Props {
   track: EditableTrack | null;
@@ -26,6 +27,10 @@ export function TrackMetadataModal({ track, categorySuggestions, onClose, onSave
   const [subgenre, setSubgenre] = useState('');
   const [year, setYear] = useState('');
   const [trackNumber, setTrackNumber] = useState('');
+  const [explicit, setExplicit] = useState(Boolean(track?.explicit));
+  const [explicitSource, setExplicitSource] = useState<ExplicitSource | null>(track?.explicitSource ?? null);
+  const [explicitManual, setExplicitManual] = useState(Boolean(track?.explicitManual));
+  const [detectingExplicit, setDetectingExplicit] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,6 +43,10 @@ export function TrackMetadataModal({ track, categorySuggestions, onClose, onSave
     setSubgenre(track.subgenre ?? '');
     setYear(track.year != null ? String(track.year) : '');
     setTrackNumber(track.trackNumber != null ? String(track.trackNumber) : '');
+    setExplicit(Boolean(track.explicit));
+    setExplicitSource(track.explicitSource ?? null);
+    setExplicitManual(Boolean(track.explicitManual));
+    setDetectingExplicit(false);
     setError(null);
     setSaving(false);
   }, [track]);
@@ -53,9 +62,35 @@ export function TrackMetadataModal({ track, categorySuggestions, onClose, onSave
   const suggestions = categorySuggestions?.length ? categorySuggestions : [...DEFAULT_CATEGORY_SUGGESTIONS];
   const subSuggestions = getSubcategorySuggestions(genre);
 
+  const handleDetectExplicit = async () => {
+    setDetectingExplicit(true);
+    setError(null);
+    try {
+      const res = await api.detectTrackExplicit(track.id, { force: true });
+      setExplicit(Boolean(res.track.explicit));
+      setExplicitSource(res.track.explicitSource ?? res.source ?? null);
+      setExplicitManual(Boolean(res.track.explicitManual));
+      onSaved(res.track);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setDetectingExplicit(false);
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const parsed = buildMetadataPatch({ title, artist, album, genre, subgenre, year, trackNumber });
+    const explicitChanged = explicit !== Boolean(track.explicit);
+    const parsed = buildMetadataPatch({
+      title,
+      artist,
+      album,
+      genre,
+      subgenre,
+      year,
+      trackNumber,
+      ...(explicitChanged ? { explicit } : {}),
+    });
     if (!parsed.ok) {
       setError(parsed.error);
       return;
@@ -233,6 +268,54 @@ export function TrackMetadataModal({ track, categorySuggestions, onClose, onSave
                 placeholder="Ex.: 1"
               />
             </label>
+          </div>
+
+          <div className="flex flex-col gap-2.5 border-t border-[color:var(--jk-hairline)] pt-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2">
+                {explicit && <ExplicitBadge size="xs" />}
+                <span className="text-xs font-semibold text-zinc-200">Conteúdo explícito</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={explicit}
+                aria-label="Conteúdo explícito"
+                data-testid="metadata-explicit-switch"
+                onClick={() => setExplicit((prev) => !prev)}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
+                  explicit ? 'bg-[color:var(--jk-amber)]' : 'bg-white/20'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                    explicit ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-zinc-300">
+                  {formatExplicitSourceLabel(explicitSource)}
+                </span>
+                {explicitManual && (
+                  <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200">
+                    Trava manual
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={detectingExplicit || saving}
+                data-testid="metadata-detect-explicit-btn"
+                onClick={() => void handleDetectExplicit()}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-semibold text-zinc-200 transition hover:bg-white/15 disabled:opacity-50"
+              >
+                <RefreshIcon className="h-3.5 w-3.5" />
+                <span>{detectingExplicit ? 'Consultando…' : 'Reconsultar bases agora'}</span>
+              </button>
+            </div>
           </div>
 
           {error && <p className="rounded-xl bg-red-500/15 px-3 py-2 text-xs text-red-200">{error}</p>}

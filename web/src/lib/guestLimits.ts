@@ -1,6 +1,13 @@
 import type { SearchSource } from './api';
 import { formatTime } from './format';
-import type { GuestLimitsConfig, NowPlaying, QueueEntry, SearchResult, Track } from './types';
+import type {
+  ExplicitFilterConfig,
+  GuestLimitsConfig,
+  NowPlaying,
+  QueueEntry,
+  SearchResult,
+  Track,
+} from './types';
 
 export const DEFAULT_GUEST_LIMITS: GuestLimitsConfig = {
   maxDurationSec: 600,
@@ -9,7 +16,7 @@ export const DEFAULT_GUEST_LIMITS: GuestLimitsConfig = {
 };
 
 export interface GuestLimitBlock {
-  reason: 'duration' | 'active' | 'repeat';
+  reason: 'duration' | 'active' | 'repeat' | 'explicit_blocked';
   buttonLabel: string;
   title: string;
 }
@@ -17,6 +24,7 @@ export interface GuestLimitBlock {
 export interface EvaluateGuestLimitInput {
   isHost: boolean;
   guestLimits?: GuestLimitsConfig | null;
+  explicitFilter?: ExplicitFilterConfig | null;
   clientId: string;
   nowPlaying: NowPlaying | null;
   queue: readonly QueueEntry[];
@@ -35,6 +43,14 @@ function sameTrack(result: SearchResult, track: Track): boolean {
  */
 export function evaluateGuestLimit(result: SearchResult, input: EvaluateGuestLimitInput): GuestLimitBlock | null {
   if (input.isHost) return null;
+
+  if (input.explicitFilter?.blockExplicit && result.explicit) {
+    return {
+      reason: 'explicit_blocked',
+      buttonLabel: 'Bloqueada',
+      title: 'Bloqueada pelo Host (conteúdo explícito).',
+    };
+  }
 
   const limits = input.guestLimits ?? DEFAULT_GUEST_LIMITS;
   const alreadyQueued = input.queue.some((entry) => sameTrack(result, entry.track));

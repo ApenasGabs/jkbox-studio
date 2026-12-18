@@ -3,6 +3,7 @@ import {
   KIOSK_COMMANDS,
   type AppConfig,
   type AutoDjConfig,
+  type ExplicitFilterConfig,
   type GuestLimitsConfig,
   type JukeboxState,
   type KioskCommand,
@@ -124,6 +125,7 @@ export function useJukebox() {
   const [smartShuffle, setSmartShuffle] = useState<SmartShuffleState | null>(null);
   const [kioskSettings, setKioskSettings] = useState<KioskSettings | null>(null);
   const [guestLimits, setGuestLimits] = useState<GuestLimitsConfig | null>(null);
+  const [explicitFilter, setExplicitFilter] = useState<ExplicitFilterConfig | null>(null);
   const [standby, setStandby] = useState(false);
   const [debugMode, setDebugMode] = useState<boolean | null>(null);
   const [position, setPosition] = useState({ positionSec: 0, paused: false });
@@ -200,6 +202,7 @@ export function useJukebox() {
           if (msg.smartShuffle) setSmartShuffle(msg.smartShuffle);
           if (msg.kioskSettings) setKioskSettings(msg.kioskSettings);
           if (msg.guestLimits) setGuestLimits(msg.guestLimits);
+          if (msg.explicitFilter) setExplicitFilter(msg.explicitFilter);
           if (typeof msg.standby === 'boolean') setStandby(msg.standby);
           setPosition({ positionSec: msg.state.nowPlaying?.positionSec ?? 0, paused: msg.state.nowPlaying?.paused ?? false });
         } else if (msg.type === 'standby') {
@@ -223,6 +226,10 @@ export function useJukebox() {
         } else if (msg.type === 'guest_limits') {
           if (msg.guestLimits && typeof msg.guestLimits === 'object') {
             setGuestLimits(msg.guestLimits);
+          }
+        } else if (msg.type === 'explicit_filter') {
+          if (msg.explicitFilter && typeof msg.explicitFilter === 'object') {
+            setExplicitFilter(msg.explicitFilter);
           }
         } else if (msg.type === 'progress') {
           setPosition({ positionSec: msg.positionSec, paused: msg.paused });
@@ -320,6 +327,8 @@ export function useJukebox() {
     setKioskSettings,
     guestLimits,
     setGuestLimits,
+    explicitFilter,
+    setExplicitFilter,
     standby,
     setStandby,
     debugMode,

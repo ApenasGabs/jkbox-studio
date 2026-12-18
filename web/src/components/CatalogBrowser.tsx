@@ -25,6 +25,7 @@ import type {
   CatalogCategory,
   CatalogSubcategory,
   CoverReviewRequest,
+  ExplicitFilterConfig,
   PlaylistDetail,
   PlaylistSummary,
   SearchResult,
@@ -42,6 +43,7 @@ import {
   EditIcon,
   ImageIcon,
   LibraryIcon,
+  LockIcon,
   MicIcon,
   MoreHorizontalIcon,
   MusicNoteIcon,
@@ -54,6 +56,13 @@ import {
 } from './Icons';
 import { PlaylistDownloadControls, PlaylistOfflineProgress } from './PlaylistDownloadControls';
 import { type ImportPlaylistHandler, PlaylistImportForm } from './PlaylistImportForm';
+import { ExplicitBadge } from './ExplicitBadge';
+import {
+  filterResultsByExplicit,
+  GuestExplicitBanner,
+  HostExplicitFilterBar,
+  type HostExplicitFilter,
+} from './ExplicitFilterBanner';
 import { SourceBadge } from './SourceBadge';
 
 const SUB_TABS: { id: CatalogTab; label: string }[] = [
@@ -97,6 +106,11 @@ interface Props {
   onPlaylistsLoaded?: (playlists: PlaylistSummary[]) => void;
   onPlaylistsChanged?: () => void;
   onToast?: (message: string, error?: boolean) => void;
+  explicitFilter?: ExplicitFilterConfig | null;
+  hideExplicitLocal?: boolean;
+  onToggleHideExplicitLocal?: (hide: boolean) => void;
+  hostExplicitFilter?: HostExplicitFilter;
+  onHostExplicitFilterChange?: (next: HostExplicitFilter) => void;
 }
 
 export function CatalogBrowser({
@@ -128,6 +142,11 @@ export function CatalogBrowser({
   onPlaylistsLoaded,
   onPlaylistsChanged,
   onToast,
+  explicitFilter,
+  hideExplicitLocal = false,
+  onToggleHideExplicitLocal,
+  hostExplicitFilter = 'all',
+  onHostExplicitFilterChange,
 }: Props) {
   const route = history[history.length - 1] ?? { kind: 'root' };
   const normalizedFilter = filterQuery.trim().toLowerCase();
@@ -533,6 +552,28 @@ export function CatalogBrowser({
     }
   };
 
+  const filterExplicitItems = (items: SearchResult[]) =>
+    filterResultsByExplicit(items, {
+      isHost: canEditMetadata,
+      explicitFilter,
+      hideExplicitLocal,
+      hostExplicitFilter,
+    });
+
+  const renderExplicitControls = (hiddenCount: number) =>
+    canEditMetadata ? (
+      onHostExplicitFilterChange ? (
+        <HostExplicitFilterBar value={hostExplicitFilter} onChange={onHostExplicitFilterChange} />
+      ) : null
+    ) : onToggleHideExplicitLocal ? (
+      <GuestExplicitBanner
+        explicitFilter={explicitFilter}
+        hideExplicitLocal={hideExplicitLocal}
+        onToggleHideLocal={onToggleHideExplicitLocal}
+        hiddenCount={hiddenCount}
+      />
+    ) : null;
+
   const renderTrackRow = (result: SearchResult, index?: number, showTrackNumber = false, removePlaylistId?: string) => {
     const key = `${result.source}:${result.sourceId}`;
     const editable = canEditMetadata ? editableFromResult(result) : null;
@@ -549,15 +590,16 @@ export function CatalogBrowser({
 
     const busy = addingKey === key || addingNextKey === key;
     const display = splitDisplayTrackTitle(result.title, result.artist);
+    const explicitBlocked = block?.reason === 'explicit_blocked';
 
     return (
       <li
         key={key}
-        className={
+        className={`${
           canEditMetadata
             ? 'flex flex-col gap-2 border-b border-[color:var(--jk-hairline)] px-1 py-2.5 transition hover:bg-white/[0.03] sm:flex-row sm:items-center sm:gap-3'
             : 'flex items-center gap-2.5 border-b border-[color:var(--jk-hairline)] px-1 py-2.5 transition hover:bg-white/[0.03] sm:gap-3'
-        }
+        }${explicitBlocked ? ' opacity-60' : ''}`}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
           {selectionMode && canEditMetadata && result.trackId && (
@@ -579,13 +621,21 @@ export function CatalogBrowser({
             <Cover src={result.thumbnail} alt={display.title} className="h-12 w-12 shrink-0 rounded-lg" />
           )}
           <div className="min-w-0 flex-1">
-            <p className="line-clamp-2 font-medium leading-snug">{display.title}</p>
+            <div className="flex items-center gap-1.5">
+              {result.explicit && (
+                <ExplicitBadge variant={explicitBlocked ? 'blocked' : 'default'} size="xs" />
+              )}
+              <p className="line-clamp-2 font-medium leading-snug">{display.title}</p>
+            </div>
             <p className="truncate text-xs text-zinc-400">
               {display.artist || '—'}
               {!showTrackNumber && result.album ? ` · ${result.album}` : ''}
               {' · '}
               {formatTime(result.durationSec)}
             </p>
+            {explicitBlocked && (
+              <p className="mt-0.5 text-[11px] font-medium text-red-300/90">Bloqueada pelo Host</p>
+            )}
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               {canEditMetadata && (
                 <SourceBadge source={result.source} cached={result.cached} unavailable={result.playable === false} />
@@ -623,16 +673,28 @@ export function CatalogBrowser({
               )}
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => onAdd(result)}
-            disabled={busy || Boolean(block)}
-            title={block?.title}
-            aria-label={block ? `${display.title} indisponível: ${block.title}` : undefined}
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-zinc-400"
-          >
-            {addingKey === key ? '…' : block ? block.buttonLabel : '+ Fila'}
-          </button>
+          {explicitBlocked ? (
+            <button
+              type="button"
+              disabled
+              title={block.title}
+              aria-label={`${display.title} bloqueada pelo Host`}
+              className="inline-flex min-h-11 min-w-11 shrink-0 cursor-not-allowed items-center justify-center rounded-xl border border-red-400/25 bg-red-500/10 text-red-300/80"
+            >
+              <LockIcon className="h-4 w-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onAdd(result)}
+              disabled={busy || Boolean(block)}
+              title={block?.title}
+              aria-label={block ? `${display.title} indisponível: ${block.title}` : undefined}
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-zinc-400"
+            >
+              {addingKey === key ? '…' : block ? block.buttonLabel : '+ Fila'}
+            </button>
+          )}
           {canEditMetadata &&
             (editable ||
               (matchTarget && onMatchTrack) ||
@@ -958,11 +1020,13 @@ export function CatalogBrowser({
                   </div>
                 );
               }
+              const { visible, hiddenExplicitCount } = filterExplicitItems(filtered);
               return (
                 <>
-                  {renderSelectionToolbar(filtered)}
+                  {renderExplicitControls(hiddenExplicitCount)}
+                  {renderSelectionToolbar(visible)}
                   <ul className="flex flex-col gap-2">
-                    {filtered.map((item, idx) => renderTrackRow(item, idx, false))}
+                    {visible.map((item, idx) => renderTrackRow(item, idx, false))}
                   </ul>
                 </>
               );
@@ -1056,9 +1120,17 @@ export function CatalogBrowser({
                   {detailTracks.length === 0 ? (
                     <p className="py-8 text-center text-sm text-zinc-400">Nenhuma faixa encontrada neste álbum.</p>
                   ) : (
-                    <ol className="flex flex-col gap-2">
-                      {filterTracksLocally(detailTracks).map((item, idx) => renderTrackRow(item, idx, true))}
-                    </ol>
+                    (() => {
+                      const { visible, hiddenExplicitCount } = filterExplicitItems(filterTracksLocally(detailTracks));
+                      return (
+                        <div className="flex flex-col gap-2">
+                          {renderExplicitControls(hiddenExplicitCount)}
+                          <ol className="flex flex-col gap-2">
+                            {visible.map((item, idx) => renderTrackRow(item, idx, true))}
+                          </ol>
+                        </div>
+                      );
+                    })()
                   )}
                 </>
               );
@@ -1141,12 +1213,18 @@ export function CatalogBrowser({
                 </div>
               )}
 
-              <div className="flex flex-col gap-2">
-                <h5 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Músicas</h5>
-                <ul className="flex flex-col gap-2">
-                  {filterTracksLocally(artistDetail.tracks).map((item, idx) => renderTrackRow(item, idx, false))}
-                </ul>
-              </div>
+              {(() => {
+                const { visible, hiddenExplicitCount } = filterExplicitItems(filterTracksLocally(artistDetail.tracks));
+                return (
+                  <div className="flex flex-col gap-2">
+                    <h5 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Músicas</h5>
+                    {renderExplicitControls(hiddenExplicitCount)}
+                    <ul className="flex flex-col gap-2">
+                      {visible.map((item, idx) => renderTrackRow(item, idx, false))}
+                    </ul>
+                  </div>
+                );
+              })()}
             </>
           )}
         </div>
@@ -1382,11 +1460,23 @@ export function CatalogBrowser({
                       </p>
                     </div>
                   ) : (
-                    <ol className="flex flex-col gap-2">
-                      {filtered.map(({ item, playlistIndex }) =>
-                        renderTrackRow(item, playlistIndex, true, playlistDetail.id),
-                      )}
-                    </ol>
+                    (() => {
+                      const { visible, hiddenExplicitCount } = filterExplicitItems(
+                        filtered.map(({ item }) => item),
+                      );
+                      const visibleSet = new Set(visible);
+                      const visiblePairs = filtered.filter(({ item }) => visibleSet.has(item));
+                      return (
+                        <div className="flex flex-col gap-2">
+                          {renderExplicitControls(hiddenExplicitCount)}
+                          <ol className="flex flex-col gap-2">
+                            {visiblePairs.map(({ item, playlistIndex }) =>
+                              renderTrackRow(item, playlistIndex, true, playlistDetail.id),
+                            )}
+                          </ol>
+                        </div>
+                      );
+                    })()
                   )}
                 </>
               );
@@ -1702,12 +1792,18 @@ export function CatalogBrowser({
           </p>
         </div>
       ) : (
-        <div className="flex flex-col gap-2">
-          {renderSelectionToolbar(allTracks)}
-          <ul className="flex flex-col gap-2">
-            {allTracks.map((item, idx) => renderTrackRow(item, idx, false))}
-          </ul>
-        </div>
+        (() => {
+          const { visible, hiddenExplicitCount } = filterExplicitItems(allTracks);
+          return (
+            <div className="flex flex-col gap-2">
+              {renderExplicitControls(hiddenExplicitCount)}
+              {renderSelectionToolbar(visible)}
+              <ul className="flex flex-col gap-2">
+                {visible.map((item, idx) => renderTrackRow(item, idx, false))}
+              </ul>
+            </div>
+          );
+        })()
       )}
     </div>
   );

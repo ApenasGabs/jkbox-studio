@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { findActiveLineIndex, parseLrc } from '../lib/lrc';
 import type { Track, TrackLyrics } from '../lib/types';
 import { Cover } from './Cover';
+import { ExplicitBadge } from './ExplicitBadge';
 import { GenreBadges } from './GenreBadges';
 import { SourceBadge } from './SourceBadge';
 
@@ -12,6 +13,7 @@ export interface PalcoVivoCoverStageProps {
   playing: boolean;
   lyrics: TrackLyrics | null;
   currentTimeSec: number;
+  explicitFilterBlockActive?: boolean;
 }
 
 /**
@@ -26,6 +28,7 @@ export function PalcoVivoCoverStage({
   playing,
   lyrics,
   currentTimeSec,
+  explicitFilterBlockActive = false,
 }: PalcoVivoCoverStageProps) {
   const parsedLines = useMemo(() => parseLrc(lyrics?.syncedLrc), [lyrics?.syncedLrc]);
   const hasSynced = parsedLines.length > 0;
@@ -68,9 +71,14 @@ export function PalcoVivoCoverStage({
 
       {/* Boxless track metadata */}
       <div className="max-w-3xl shrink-0 px-2 text-center">
-        <h1 className="jk-font-display text-3xl font-bold leading-tight tracking-tight text-white [overflow-wrap:anywhere] sm:text-4xl lg:text-5xl">
-          {track.title}
-        </h1>
+        <div className="flex items-center justify-center gap-2.5">
+          {track.explicit && (
+            <ExplicitBadge variant={explicitFilterBlockActive ? 'blocked' : 'default'} />
+          )}
+          <h1 className="jk-font-display text-3xl font-bold leading-tight tracking-tight text-white [overflow-wrap:anywhere] sm:text-4xl lg:text-5xl">
+            {track.title}
+          </h1>
+        </div>
         <p className="mt-1.5 text-lg text-zinc-300 sm:text-xl">
           {track.artist}
           {track.album ? ` · ${track.album}` : ''}
@@ -79,6 +87,14 @@ export function PalcoVivoCoverStage({
         <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 text-sm text-zinc-400">
           <SourceBadge source={track.source} />
           <GenreBadges genre={track.genre} subgenre={track.subgenre} variant="kiosk-hero" />
+          {explicitFilterBlockActive && (
+            <span
+              data-testid="palco-vivo-family-mode"
+              className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-200"
+            >
+              Auto-DJ Modo Família
+            </span>
+          )}
           <span>pedido por {requesterName}</span>
         </div>
 

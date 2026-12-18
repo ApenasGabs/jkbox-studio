@@ -14,6 +14,8 @@ import type {
   AppConfig,
   DefaultStageView,
   DownloadQueueEntry,
+  ExplicitFilterConfig,
+  ExplicitFilterPatch,
   GuestLimitsConfig,
   GuestLimitsPatch,
   KioskControl,
@@ -109,6 +111,11 @@ export interface UnifiedHostSettingsProps {
   onGestureSettingsChange?: (next: GestureSettings) => void;
   guestLimits?: GuestLimitsConfig | null;
   onUpdateGuestLimits?: (patch: GuestLimitsPatch) => Promise<unknown>;
+  explicitFilter?: ExplicitFilterConfig | null;
+  onUpdateExplicitFilter?: (patch: ExplicitFilterPatch) => Promise<unknown>;
+  explicitQueuedCount?: number;
+  currentTrackExplicit?: boolean;
+  onClearExplicitQueue?: (options?: { skipCurrent?: boolean }) => Promise<unknown>;
   network?: NetworkInfo | null;
   accessTargets: RemoteAccessTargets;
   publicUrlWarning?: string | null;
@@ -195,6 +202,11 @@ export function UnifiedHostSettings({
   onGestureSettingsChange,
   guestLimits,
   onUpdateGuestLimits,
+  explicitFilter: controlledExplicitFilter,
+  onUpdateExplicitFilter,
+  explicitQueuedCount = 0,
+  currentTrackExplicit = false,
+  onClearExplicitQueue,
   network,
   accessTargets,
   publicUrlWarning,
@@ -768,6 +780,200 @@ export function UnifiedHostSettings({
                       )
                     }
                   />
+
+                  {(() => {
+                    const effectiveExplicitFilter: ExplicitFilterConfig = controlledExplicitFilter ??
+                      config?.explicitFilter ?? {
+                        blockExplicit: false,
+                        hideExplicitWhenBlocked: false,
+                        autoRemoveQueuedOnBlock: false,
+                      };
+                    const applyExplicitPatch = (patch: ExplicitFilterPatch, msg: string) =>
+                      run(
+                        () =>
+                          onUpdateExplicitFilter
+                            ? onUpdateExplicitFilter(patch)
+                            : api.updateContentFilter(patch),
+                        msg,
+                      );
+                    return (
+                      <section
+                        aria-label="Conteúdo explícito (E)"
+                        data-testid="settings-explicit-filter-section"
+                        className="flex flex-col gap-3 border-t border-[color:var(--jk-hairline)] pt-4"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <h4 className="jk-font-display text-sm font-semibold text-zinc-100">
+                              Conteúdo explícito (E)
+                            </h4>
+                            <p className="text-xs text-zinc-400">
+                              Controle de músicas explícitas para convidados, playlists e Auto-DJ.
+                            </p>
+                          </div>
+                          <StatusPill variant={effectiveExplicitFilter.blockExplicit ? 'amber' : 'neutral'}>
+                            {effectiveExplicitFilter.blockExplicit ? 'Bloqueado' : 'Liberado'}
+                          </StatusPill>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 py-1">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-zinc-100">Bloquear músicas explícitas</p>
+                            <p className="text-xs text-zinc-400">
+                              Impede pedidos de convidados e filtra o Auto-DJ (Host pode confirmar override).
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={effectiveExplicitFilter.blockExplicit}
+                            aria-label="Bloquear músicas explícitas"
+                            data-testid="switch-block-explicit"
+                            onClick={() =>
+                              void applyExplicitPatch(
+                                { blockExplicit: !effectiveExplicitFilter.blockExplicit },
+                                !effectiveExplicitFilter.blockExplicit
+                                  ? 'Músicas explícitas bloqueadas'
+                                  : 'Músicas explícitas liberadas',
+                              )
+                            }
+                            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
+                              effectiveExplicitFilter.blockExplicit ? 'bg-[color:var(--jk-amber)]' : 'bg-white/20'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                                effectiveExplicitFilter.blockExplicit ? 'translate-x-6' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 py-1">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-zinc-100">
+                              Ocultar músicas explícitas para convidados
+                            </p>
+                            <p className="text-xs text-zinc-400">
+                              Esconde faixas explícitas na busca e no acervo quando o bloqueio estiver ativo.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={effectiveExplicitFilter.hideExplicitWhenBlocked}
+                            aria-label="Ocultar músicas explícitas para convidados"
+                            data-testid="switch-hide-explicit"
+                            onClick={() =>
+                              void applyExplicitPatch(
+                                { hideExplicitWhenBlocked: !effectiveExplicitFilter.hideExplicitWhenBlocked },
+                                'Preferência de visibilidade atualizada',
+                              )
+                            }
+                            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
+                              effectiveExplicitFilter.hideExplicitWhenBlocked
+                                ? 'bg-[color:var(--jk-amber)]'
+                                : 'bg-white/20'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                                effectiveExplicitFilter.hideExplicitWhenBlocked ? 'translate-x-6' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 py-1">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-zinc-100">
+                              Remover explícitas da fila automaticamente ao bloquear
+                            </p>
+                            <p className="text-xs text-zinc-400">
+                              Limpa itens explícitos pendentes assim que o bloqueio for ativado.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={effectiveExplicitFilter.autoRemoveQueuedOnBlock}
+                            aria-label="Remover explícitas da fila automaticamente ao bloquear"
+                            data-testid="switch-autoremove-explicit"
+                            onClick={() =>
+                              void applyExplicitPatch(
+                                { autoRemoveQueuedOnBlock: !effectiveExplicitFilter.autoRemoveQueuedOnBlock },
+                                'Limpeza automática atualizada',
+                              )
+                            }
+                            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
+                              effectiveExplicitFilter.autoRemoveQueuedOnBlock
+                                ? 'bg-[color:var(--jk-amber)]'
+                                : 'bg-white/20'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                                effectiveExplicitFilter.autoRemoveQueuedOnBlock ? 'translate-x-6' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        {(currentTrackExplicit || explicitQueuedCount > 0) && (
+                          <div
+                            data-testid="settings-explicit-quick-actions"
+                            className="flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--jk-hairline)] pt-3"
+                          >
+                            <span className="text-xs text-amber-200">
+                              {currentTrackExplicit && explicitQueuedCount > 0
+                                ? `Faixa atual + ${explicitQueuedCount} na fila são explícitas`
+                                : currentTrackExplicit
+                                  ? 'A música tocando agora é explícita'
+                                  : `${explicitQueuedCount} música(s) explícita(s) na fila`}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {currentTrackExplicit && (
+                                <button
+                                  type="button"
+                                  data-testid="settings-skip-explicit-btn"
+                                  onClick={() =>
+                                    void run(
+                                      () =>
+                                        onClearExplicitQueue
+                                          ? onClearExplicitQueue({ skipCurrent: true })
+                                          : api.clearExplicitQueue({ skipCurrent: true }),
+                                      'Faixa explícita atual pulada',
+                                    )
+                                  }
+                                  className="inline-flex min-h-11 items-center rounded-xl border border-red-400/35 bg-red-500/15 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
+                                >
+                                  Pular atual
+                                </button>
+                              )}
+                              {explicitQueuedCount > 0 && (
+                                <button
+                                  type="button"
+                                  data-testid="settings-clear-explicit-btn"
+                                  onClick={() =>
+                                    void run(
+                                      () =>
+                                        onClearExplicitQueue
+                                          ? onClearExplicitQueue({ skipCurrent: false })
+                                          : api.clearExplicitQueue({ skipCurrent: false }),
+                                      'Explícitas removidas da fila',
+                                    )
+                                  }
+                                  className="inline-flex min-h-11 items-center rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25"
+                                >
+                                  Limpar fila
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })()}
 
                   <div>
                     <DisclosureRow

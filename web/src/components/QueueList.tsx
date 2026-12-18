@@ -7,7 +7,8 @@ import { SMART_SHUFFLE_REQUESTER_ID, type QueueEntry } from '../lib/types';
 import type { DownloadInfo } from '../lib/useJukebox';
 import { ClearQueueConfirmModal } from './ClearQueueConfirmModal';
 import { Cover } from './Cover';
-import { ChevronDownIcon, ChevronUpIcon, GripIcon, HeartIcon, MoreHorizontalIcon, RefreshIcon, SkipIcon, TrashIcon, VideoIcon } from './Icons';
+import { ExplicitBadge } from './ExplicitBadge';
+import { AlertIcon, ChevronDownIcon, ChevronUpIcon, GripIcon, HeartIcon, MoreHorizontalIcon, RefreshIcon, SkipIcon, TrashIcon, VideoIcon } from './Icons';
 
 interface Props {
   queue: QueueEntry[];
@@ -41,6 +42,10 @@ interface Props {
   isSpotifyOutput?: boolean;
   /** Optional custom empty-state message; pass `null` to hide when an "A seguir" preview is shown instead. */
   emptyMessage?: string | null;
+  explicitFilterBlockActive?: boolean;
+  onClearExplicitQueue?: () => void | Promise<unknown>;
+  clearExplicitBusy?: boolean;
+  onMarkExplicit?: (entry: QueueEntry, explicit: boolean, removeFromQueue?: boolean) => void | Promise<unknown>;
 }
 
 function readSafeClientId(override?: string): string {
@@ -105,6 +110,8 @@ function QueueEntryMenu({
   onRemove,
   showDeleteTrack,
   onDeleteTrack,
+  isExplicit,
+  onMarkExplicit,
 }: {
   title: string;
   showPlayNext: boolean;
@@ -116,9 +123,11 @@ function QueueEntryMenu({
   onRemove?: () => void;
   showDeleteTrack: boolean;
   onDeleteTrack?: () => void;
+  isExplicit?: boolean;
+  onMarkExplicit?: (explicit: boolean, removeFromQueue?: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
-  if (!showPlayNext && !showRemove && !showMatchTrack && !showDeleteTrack) return null;
+  if (!showPlayNext && !showRemove && !showMatchTrack && !showDeleteTrack && !onMarkExplicit) return null;
 
   return (
     <div className="relative">
@@ -168,6 +177,34 @@ function QueueEntryMenu({
               <VideoIcon className="h-4 w-4 text-zinc-300" />
               <span>Corrigir / Casar</span>
             </button>
+          )}
+          {onMarkExplicit && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onMarkExplicit(!isExplicit, false);
+                }}
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-amber-200 hover:bg-amber-400/15"
+              >
+                <span>{isExplicit ? 'Remover marcação E' : 'Marcar explícita (E)'}</span>
+              </button>
+              {!isExplicit && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    onMarkExplicit(true, true);
+                  }}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-red-200 hover:bg-red-500/15"
+                >
+                  <span>Explícita e remover</span>
+                </button>
+              )}
+            </>
           )}
           {showRemove && onRemove && (
             <button
@@ -272,6 +309,10 @@ export function QueueList({
   compact,
   isSpotifyOutput = false,
   emptyMessage = 'A fila está vazia. Peça uma música!',
+  explicitFilterBlockActive = false,
+  onClearExplicitQueue,
+  clearExplicitBusy = false,
+  onMarkExplicit,
 }: Props) {
   const me = readSafeClientId(clientId);
   if (queue.length === 0) {
@@ -295,11 +336,37 @@ export function QueueList({
   );
   const showBatchActions = !isSpotifyOutput && canManageFailed && failedCount > 0 && Boolean(onRetryAllFailed || onClearFailed);
   const showClearQueueAction = canClearQueue && Boolean(onClearQueue) && displayQueue.length > 0;
+  const explicitQueuedCount = displayQueue.filter((entry) => entry.track.explicit).length;
+  const showClearExplicitBanner = explicitFilterBlockActive && explicitQueuedCount > 0 && Boolean(onClearExplicitQueue);
   const hasPositionHandlers = Boolean(onMoveItem || onReorder);
   const hasPlayNextHandler = Boolean(onPlayNext || onMoveItem || onReorder);
 
   return (
     <div className="flex flex-col gap-2.5">
+      {showClearExplicitBanner && (
+        <div
+          data-testid="queue-explicit-banner"
+          className="flex items-center justify-between gap-2 border-b border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <AlertIcon className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+            <span>
+              {explicitQueuedCount === 1
+                ? '1 música explícita pendente na fila'
+                : `${explicitQueuedCount} músicas explícitas pendentes na fila`}
+            </span>
+          </span>
+          <button
+            type="button"
+            disabled={clearExplicitBusy}
+            data-testid="queue-clear-explicit-btn"
+            onClick={() => void onClearExplicitQueue?.()}
+            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl border border-amber-300/35 bg-amber-400/20 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/30 disabled:opacity-50"
+          >
+            {clearExplicitBusy ? 'Limpando…' : 'Limpar'}
+          </button>
+        </div>
+      )}
       {showClearQueueAction && (
         <div data-testid="queue-host-actions" className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-zinc-400">
@@ -468,6 +535,13 @@ export function QueueList({
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start gap-1.5 sm:gap-2">
+                    {entry.track.explicit && (
+                      <ExplicitBadge
+                        variant={explicitFilterBlockActive ? 'blocked' : 'default'}
+                        size="xs"
+                        className="mt-0.5"
+                      />
+                    )}
                     <p className="min-w-0 flex-1 line-clamp-2 font-medium leading-snug">{displayTrack.title}</p>
                     {isSmartShuffle && (
                       <span
@@ -601,6 +675,18 @@ export function QueueList({
                     </span>
                   )
                 )}
+                {onMarkExplicit && !entry.track.explicit && (entry.track.explicitSource == null || entry.track.explicitSource === 'unknown') && (
+                  <button
+                    type="button"
+                    data-testid={`queue-mark-explicit-${entry.id}`}
+                    onClick={() => void onMarkExplicit(entry, true, false)}
+                    title="Sem tag nas bases — marcar como explícita (E)"
+                    aria-label={`Marcar ${displayTrack.title} como explícita`}
+                    className="jk-font-mono inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/20"
+                  >
+                    E?
+                  </button>
+                )}
                 <QueueEntryMenu
                   title={displayTrack.title}
                   showPlayNext={canReorder && index > 0 && hasPlayNextHandler}
@@ -616,6 +702,10 @@ export function QueueList({
                   onRemove={() => onRemove?.(entry)}
                   showDeleteTrack={Boolean(onDeleteTrack)}
                   onDeleteTrack={onDeleteTrack ? () => onDeleteTrack(entry) : undefined}
+                  isExplicit={Boolean(entry.track.explicit)}
+                  onMarkExplicit={
+                    onMarkExplicit ? (explicit, removeFromQueue) => void onMarkExplicit(entry, explicit, removeFromQueue) : undefined
+                  }
                 />
               </div>
             </li>

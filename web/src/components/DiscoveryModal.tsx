@@ -10,6 +10,7 @@ import type {
   SearchResult,
 } from '../lib/types';
 import { Cover } from './Cover';
+import { ExplicitBadge } from './ExplicitBadge';
 import { GenreBadges } from './GenreBadges';
 import { CheckIcon, CloseIcon, MusicNoteIcon, SparkleIcon } from './Icons';
 import { SourceBadge } from './SourceBadge';
@@ -362,7 +363,10 @@ function DiscoveryModalContent({
                       </span>
                       <Cover src={item.thumbnail} alt={item.title} className="h-11 w-11 shrink-0 rounded-lg" />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-white">{item.title}</p>
+                        <div className="flex items-center gap-1.5">
+                          {item.explicit && <ExplicitBadge size="xs" />}
+                          <p className="truncate text-sm font-semibold text-white">{item.title}</p>
+                        </div>
                         <p className="truncate text-xs text-zinc-400">
                           {item.artist || '—'}
                           {item.album ? ` · ${item.album}` : ''}
