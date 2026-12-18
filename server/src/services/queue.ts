@@ -24,6 +24,7 @@ export class QueueError extends Error {
     message: string,
     readonly status = 400,
     readonly code?: string,
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
   }

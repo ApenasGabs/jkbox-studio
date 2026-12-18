@@ -3,6 +3,7 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { Config } from './config.js';
 import { parseKioskControl } from './lib/kioskControl.js';
+import { parseExplicitFilterPatch } from './lib/explicit.js';
 import { parseGuestLimitsPatch } from './lib/guestLimits.js';
 import { parseKioskSettingsPatch } from './lib/kioskSettings.js';
 import { parseMetadataPatch } from './lib/metadata.js';
@@ -170,6 +171,7 @@ export const createApp = ({
       spotifyFollow: jukebox.spotifyFollowState,
       kioskSettings: jukebox.kioskSettings,
       guestLimits: jukebox.guestLimits,
+      explicitFilter: jukebox.explicitFilter,
       standby: jukebox.standby,
       debugMode: jukebox.debugMode,
       debugModeSource: jukebox.debugModeSource,
@@ -390,6 +392,13 @@ export const createApp = ({
     res.json({ guestLimits });
   });
 
+  api.patch('/content-filter', requireHost, (req, res) => {
+    const parsed = parseExplicitFilterPatch(req.body);
+    if (!parsed.ok) return void res.status(400).json({ error: parsed.error });
+    const result = jukebox.updateExplicitFilter(parsed.patch);
+    res.json(result);
+  });
+
   api.patch('/host/settings', requireHost, (req, res) => {
     const { autoDjEnabled, debugMode } = req.body ?? {};
     if (autoDjEnabled === undefined && debugMode === undefined) {
@@ -522,6 +531,7 @@ export const createApp = ({
       autoDj: jukebox.autoDjConfig,
       autoDjNext: jukebox.autoDjNextTrack,
       guestLimits: jukebox.guestLimits,
+      explicitFilter: jukebox.explicitFilter,
       standby: jukebox.standby,
     });
   });
@@ -635,6 +645,23 @@ export const createApp = ({
         return;
       }
       res.json(await jukebox.autocategorizeLibrary({ force: rawForce === true }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.get('/library/explicit-stats', (_req, res) => {
+    res.json(jukebox.getExplicitStats());
+  });
+
+  api.post('/library/detect-explicit', requireHost, async (req, res, next) => {
+    try {
+      const rawForce = req.body?.force;
+      if (rawForce !== undefined && typeof rawForce !== 'boolean') {
+        res.status(400).json({ error: 'force deve ser booleano' });
+        return;
+      }
+      res.json(await jukebox.detectExplicitLibrary({ force: rawForce === true }));
     } catch (err) {
       next(err);
     }
@@ -890,10 +917,51 @@ export const createApp = ({
     const parsed = parseMetadataPatch(req.body);
     if (!parsed.ok) return void res.status(400).json({ error: parsed.error });
     const isGenreEdited = 'genre' in parsed.patch || 'subgenre' in parsed.patch;
-    tracks.update(track.id, isGenreEdited ? { ...parsed.patch, genreManual: true } : parsed.patch);
+    const isExplicitEdited = 'explicit' in parsed.patch;
+    tracks.update(track.id, {
+      ...parsed.patch,
+      ...(isGenreEdited ? { genreManual: true } : {}),
+      ...(isExplicitEdited ? { explicitManual: true, explicitSource: 'manual' } : {}),
+    });
     // Queue/now-playing views embed the track: push the new metadata to connected clients.
     queue.emit('change');
     res.json(tracks.get(track.id));
+  });
+
+  api.post('/tracks/:id/mark-explicit', requireHost, (req, res, next) => {
+    try {
+      const body = req.body ?? {};
+      const explicit = body.explicit !== undefined ? body.explicit : true;
+      if (typeof explicit !== 'boolean') {
+        return void res.status(400).json({ error: 'explicit deve ser booleano' });
+      }
+      if (body.skipIfPlaying !== undefined && typeof body.skipIfPlaying !== 'boolean') {
+        return void res.status(400).json({ error: 'skipIfPlaying deve ser booleano' });
+      }
+      if (body.removeFromQueue !== undefined && typeof body.removeFromQueue !== 'boolean') {
+        return void res.status(400).json({ error: 'removeFromQueue deve ser booleano' });
+      }
+      const outcome = jukebox.markTrackExplicit(str(req.params.id), {
+        explicit,
+        skipIfPlaying: body.skipIfPlaying === true,
+        removeFromQueue: body.removeFromQueue === true,
+      });
+      res.json(outcome);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  api.post('/tracks/:id/detect-explicit', requireHost, async (req, res, next) => {
+    try {
+      const rawForce = req.body?.force;
+      if (rawForce !== undefined && typeof rawForce !== 'boolean') {
+        return void res.status(400).json({ error: 'force deve ser booleano' });
+      }
+      res.json(await jukebox.detectExplicitForTrack(str(req.params.id), { force: rawForce === true }));
+    } catch (err) {
+      next(err);
+    }
   });
 
   api.post('/tracks/batch-delete', requireHost, (req, res) => {
@@ -992,6 +1060,7 @@ export const createApp = ({
         requesterName: str(name),
         playNext: playNext === true,
         bypassGuestLimits: isHost(req),
+        force: force === true,
       });
       if (playNext === true && jukebox.playbackOutput.type === 'local') {
         jukebox.wakeFromStandby('play_next');
@@ -1005,6 +1074,14 @@ export const createApp = ({
     } catch (err) {
       next(err);
     }
+  });
+
+  api.post('/queue/clear-explicit', requireHost, (req, res) => {
+    const rawSkip = req.body?.skipCurrent;
+    if (rawSkip !== undefined && typeof rawSkip !== 'boolean') {
+      return void res.status(400).json({ error: 'skipCurrent deve ser booleano' });
+    }
+    res.json(jukebox.clearExplicitFromQueue({ skipCurrent: rawSkip === true }));
   });
 
   api.put('/queue/reorder', requireHost, (req, res, next) => {
@@ -1420,7 +1497,11 @@ export const createApp = ({
       return void res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     }
     if (err instanceof QueueError) {
-      return void res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+      return void res.status(err.status).json({
+        error: err.message,
+        ...(err.code ? { code: err.code } : {}),
+        ...(err.details ?? {}),
+      });
     }
     if (
       err instanceof LyricsError ||

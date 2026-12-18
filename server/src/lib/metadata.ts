@@ -1,5 +1,6 @@
 import type { TrackMetadataPatch } from '../types.js';
 import { fold } from './artistMatch.js';
+import { detectExplicitTitleMarker } from './explicit.js';
 
 /** Curated YouTube channels/labels/curators whose name is never the performing artist. */
 const NON_ARTIST_CHANNELS = new Set([
@@ -128,6 +129,7 @@ export interface YoutubeMetadataInput {
 export interface NormalizedYoutubeMetadata {
   title: string;
   artist: string;
+  explicit?: boolean;
 }
 
 /**
@@ -138,6 +140,8 @@ export interface NormalizedYoutubeMetadata {
  */
 export function normalizeYoutubeMetadata(input: YoutubeMetadataInput): NormalizedYoutubeMetadata {
   const rawTitle = (input.track?.trim() || input.title || '').trim();
+  const explicit = detectExplicitTitleMarker(rawTitle);
+  const explicitField = explicit !== undefined ? { explicit } : {};
   const channelRaw = input.channel?.trim() ?? '';
   const channelIsLabel = isNonArtistChannel(channelRaw);
   const channel = channelIsLabel ? '' : cleanYoutubeChannel(channelRaw);
@@ -149,11 +153,11 @@ export function normalizeYoutubeMetadata(input: YoutubeMetadataInput): Normalize
     if (dash) {
       const left = cleanYoutubeChannel(dash[1].trim());
       if (sameName(left, metaArtist) && left.length > metaArtist.length) {
-        return { artist: left, title: stripRepeatedArtist(dash[2].trim(), left) || dash[2].trim() };
+        return { artist: left, title: stripRepeatedArtist(dash[2].trim(), left) || dash[2].trim(), ...explicitField };
       }
     }
     const stripped = stripRepeatedArtist(title, metaArtist) || title;
-    return { artist: metaArtist, title: stripped };
+    return { artist: metaArtist, title: stripped, ...explicitField };
   }
 
   let artist = channel;
@@ -174,11 +178,11 @@ export function normalizeYoutubeMetadata(input: YoutubeMetadataInput): Normalize
     }
   }
 
-  return { artist, title: title || rawTitle };
+  return { artist, title: title || rawTitle, ...explicitField };
 }
 
 const TEXT_LIMITS = { title: 200, artist: 200, album: 200, genre: 100, subgenre: 100 } as const;
-const ALLOWED = new Set(['title', 'artist', 'album', 'genre', 'subgenre', 'year', 'trackNumber']);
+const ALLOWED = new Set(['title', 'artist', 'album', 'genre', 'subgenre', 'year', 'trackNumber', 'explicit']);
 
 export type MetadataPatchResult = { ok: true; patch: TrackMetadataPatch } | { ok: false; error: string };
 
@@ -223,6 +227,13 @@ export function parseMetadataPatch(input: unknown): MetadataPatchResult {
       return { ok: false, error: `${key} deve ser um inteiro entre ${min} e ${max}` };
     }
     patch[key] = value;
+  }
+
+  if ('explicit' in raw) {
+    if (typeof raw.explicit !== 'boolean') {
+      return { ok: false, error: 'explicit deve ser booleano' };
+    }
+    patch.explicit = raw.explicit;
   }
 
   if (Object.keys(patch).length === 0) return { ok: false, error: 'Nenhum campo para atualizar' };

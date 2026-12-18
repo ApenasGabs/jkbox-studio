@@ -62,6 +62,8 @@ interface DeezerTrack {
   id: number;
   title?: string;
   duration?: number;
+  explicit_lyrics?: boolean;
+  explicit_content_lyrics?: number;
   artist?: { id?: number; name?: string };
   album?: { id?: number; title?: string; cover_big?: string; cover_medium?: string; cover?: string };
 }
@@ -107,6 +109,14 @@ function deezerTrackToResult(item: DeezerTrack): SearchResult | null {
   const idStr = String(item.id);
   if (!/^\d{1,32}$/.test(idStr)) return null;
   const thumb = item.album?.cover_big ?? item.album?.cover_medium ?? item.album?.cover ?? null;
+  const explicit =
+    typeof item.explicit_lyrics === 'boolean'
+      ? item.explicit_lyrics
+      : item.explicit_content_lyrics === 1 || item.explicit_content_lyrics === 4
+        ? true
+        : item.explicit_content_lyrics === 0 || item.explicit_content_lyrics === 3
+          ? false
+          : undefined;
   return {
     source: 'deezer',
     sourceId: idStr,
@@ -115,6 +125,7 @@ function deezerTrackToResult(item: DeezerTrack): SearchResult | null {
     album: item.album?.title?.trim() || null,
     durationSec: typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration > 0 ? Math.round(item.duration) : null,
     thumbnail: thumb,
+    ...(explicit !== undefined ? { explicit } : {}),
   };
 }
 
@@ -236,6 +247,7 @@ export class DiscoveryService {
     private readonly fetchFn: FetchFn = fetch,
     private readonly log: (msg: string) => void = console.log,
     private readonly onTracksQueued?: (tracks: Track[]) => void,
+    private readonly isBlockExplicit?: () => boolean,
   ) {}
 
   private async fetchDeezerJson<T>(path: string): Promise<T | null> {
@@ -365,6 +377,7 @@ export class DiscoveryService {
     accepted: DedupeIndex,
   ): Promise<SearchResult | null> {
     if (!candidate.title.trim() || !candidate.sourceId.trim()) return null;
+    if (this.isBlockExplicit?.() && candidate.explicit === true) return null;
     if (hasInDedupeIndex(existing, candidate) || hasInDedupeIndex(accepted, candidate)) return null;
 
     const outcome = await this.classifyCandidate(candidate);
@@ -407,6 +420,9 @@ export class DiscoveryService {
           thumbnail: item.thumbnail ?? match.thumbnail ?? null,
           album: item.album ?? match.album ?? null,
           durationSec: item.durationSec ?? match.durationSec ?? null,
+          ...(item.explicit !== undefined || match.explicit !== undefined
+            ? { explicit: item.explicit ?? match.explicit }
+            : {}),
         };
       } catch (err) {
         if (!this.spotify!.isRateLimited) {

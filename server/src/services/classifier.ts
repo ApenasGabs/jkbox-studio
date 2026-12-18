@@ -1,7 +1,8 @@
 import type { Db } from '../db.js';
 import { artistsMatch, buildTokenRegex, fold, normalizeArtistForMatch } from '../lib/artistMatch.js';
+import { detectExplicitTitleMarker } from '../lib/explicit.js';
 import { isNonArtistChannel } from '../lib/metadata.js';
-import type { Track, TrackSource } from '../types.js';
+import type { ExplicitDetectSummary, ExplicitSource, Track, TrackSource } from '../types.js';
 import type { FetchFn, SpotifyService } from './spotify.js';
 import type { TrackRepository } from './tracks.js';
 
@@ -109,11 +110,14 @@ interface ItunesSearchItem {
   trackName?: string;
   primaryGenreName?: string;
   releaseDate?: string;
+  trackExplicitness?: string;
 }
 
 interface DeezerSearchItem {
   id?: number;
   title?: string;
+  explicit_lyrics?: boolean;
+  explicit_content_lyrics?: number;
   artist?: { id?: number; name?: string };
   album?: {
     id?: number;
@@ -1814,6 +1818,236 @@ export class ClassifierService {
       skippedManual,
       failed,
       updatedTrackIds,
+    };
+  }
+
+  /**
+   * Detects whether a track contains explicit content by querying external bases in order:
+   * Spotify -> Deezer -> iTunes (+ YouTube title marker fallback), never inferring from genre.
+   * Respects `explicitManual = 1` and marks `'unknown'` when no source has a verdict.
+   */
+  async detectExplicitForTrack(
+    track: Track,
+    options: { force?: boolean; respectBudget?: boolean } = {},
+  ): Promise<{
+    updated: boolean;
+    explicit: boolean;
+    source: ExplicitSource | null;
+    skippedManual?: boolean;
+  }> {
+    if (track.explicitManual) {
+      return {
+        updated: false,
+        explicit: track.explicit,
+        source: track.explicitSource,
+        skippedManual: true,
+      };
+    }
+
+    const force = options.force === true;
+    if (!force && track.explicitSource !== null) {
+      return {
+        updated: false,
+        explicit: track.explicit,
+        source: track.explicitSource,
+      };
+    }
+
+    const cleaned = cleanTrackMetadataForClassification(track.title, track.artist);
+    const artistCandidates = cleaned.artistCandidates;
+    const searchTitle = cleaned.searchTitle || track.title;
+
+    let resolved: { explicit: boolean; source: ExplicitSource } | null = null;
+
+    // 1. Spotify
+    const canUseSpotify =
+      this.spotify?.configured &&
+      !this.spotify.isRateLimited &&
+      (!options.respectBudget || this.spotify.hasBackgroundBudget());
+    if (canUseSpotify) {
+      try {
+        const spotifyId =
+          track.source === 'spotify'
+            ? track.sourceId
+            : track.spotifyUri?.match(/^spotify:track:([A-Za-z0-9]+)$/)?.[1];
+        if (spotifyId) {
+          const spTrack = await this.spotify!.getTrack(spotifyId);
+          if (typeof spTrack.explicit === 'boolean') {
+            resolved = { explicit: spTrack.explicit, source: 'spotify' };
+          }
+        } else if (searchTitle && artistCandidates.length > 0) {
+          const q = `${searchTitle} ${artistCandidates[0]}`.trim();
+          const matches = await this.spotify!.search(q, 5);
+          const match = matches.find(
+            (m) =>
+              typeof m.explicit === 'boolean' &&
+              artistsMatch(artistCandidates, m.artist) &&
+              titlesLooselyMatch(searchTitle, m.title),
+          );
+          if (match && typeof match.explicit === 'boolean') {
+            resolved = { explicit: match.explicit, source: 'spotify' };
+          }
+        }
+      } catch (err) {
+        if (!this.spotify!.isRateLimited) {
+          this.log(
+            `[classifier] falha ao detectar explícito no Spotify para "${track.title}": ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
+
+    // 2. Deezer
+    if (!resolved && this.externalLookup && artistCandidates.length > 0) {
+      outerDeezer: for (const candidate of artistCandidates.slice(0, 3)) {
+        const queries = searchTitle ? [`${candidate} ${searchTitle}`, candidate] : [candidate];
+        for (const q of queries) {
+          try {
+            const params = new URLSearchParams({ q: q.trim(), limit: '5' });
+            const res = await this.fetchFn(`https://api.deezer.com/search?${params}`, {
+              signal: AbortSignal.timeout(EXTERNAL_TIMEOUT_MS),
+            });
+            if (!res.ok) continue;
+            const body = (await res.json()) as { data?: DeezerSearchItem[] };
+            const items = Array.isArray(body.data) ? body.data : [];
+            const match =
+              (searchTitle
+                ? items.find(
+                    (item) =>
+                      artistsMatch([candidate], item.artist?.name ?? '') &&
+                      titlesLooselyMatch(searchTitle, item.title ?? ''),
+                  )
+                : undefined) ?? items.find((item) => artistsMatch([candidate], item.artist?.name ?? ''));
+            if (!match) continue;
+            const verdict =
+              typeof match.explicit_lyrics === 'boolean'
+                ? match.explicit_lyrics
+                : match.explicit_content_lyrics === 1 || match.explicit_content_lyrics === 4
+                  ? true
+                  : match.explicit_content_lyrics === 0 || match.explicit_content_lyrics === 3
+                    ? false
+                    : undefined;
+            if (verdict !== undefined) {
+              resolved = { explicit: verdict, source: 'deezer' };
+              break outerDeezer;
+            }
+          } catch (err) {
+            this.log(
+              `[classifier] falha ao detectar explícito na Deezer para "${q}": ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+      }
+    }
+
+    // 3. iTunes
+    if (!resolved && this.externalLookup && artistCandidates.length > 0) {
+      for (const candidate of artistCandidates.slice(0, 3)) {
+        const term = [candidate, searchTitle].filter(Boolean).join(' ').trim();
+        if (!term) continue;
+        try {
+          const params = new URLSearchParams({
+            term,
+            media: 'music',
+            entity: 'song',
+            country: 'BR',
+            limit: '5',
+          });
+          const res = await this.fetchFn(`https://itunes.apple.com/search?${params}`, {
+            signal: AbortSignal.timeout(EXTERNAL_TIMEOUT_MS),
+          });
+          if (!res.ok) continue;
+          const body = (await res.json()) as { results?: ItunesSearchItem[] };
+          const items = Array.isArray(body.results) ? body.results : [];
+          const best =
+            (searchTitle
+              ? items.find(
+                  (item) =>
+                    artistsMatch([candidate], item.artistName ?? '') &&
+                    titlesLooselyMatch(searchTitle, item.trackName ?? ''),
+                )
+              : undefined) ?? items.find((item) => artistsMatch([candidate], item.artistName ?? ''));
+          if (!best?.trackExplicitness) continue;
+          const rawExp = best.trackExplicitness.toLowerCase();
+          if (rawExp === 'explicit') {
+            resolved = { explicit: true, source: 'itunes' };
+            break;
+          }
+          if (rawExp === 'cleaned' || rawExp === 'notexplicit') {
+            resolved = { explicit: false, source: 'itunes' };
+            break;
+          }
+        } catch (err) {
+          this.log(
+            `[classifier] falha ao detectar explícito no iTunes para "${term}": ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
+
+    // 4. YouTube title marker fallback (if still present in title)
+    if (!resolved && track.source === 'youtube') {
+      const titleVerdict = detectExplicitTitleMarker(track.title);
+      if (titleVerdict !== undefined) {
+        resolved = { explicit: titleVerdict, source: 'youtube' };
+      }
+    }
+
+    const finalExplicit = resolved?.explicit ?? false;
+    const finalSource: ExplicitSource = resolved?.source ?? 'unknown';
+    const changed = track.explicit !== finalExplicit || track.explicitSource !== finalSource;
+    if (changed) {
+      this.tracks.update(track.id, {
+        explicit: finalExplicit,
+        explicitSource: finalSource,
+      });
+    }
+
+    return {
+      updated: changed,
+      explicit: finalExplicit,
+      source: finalSource,
+    };
+  }
+
+  /** Batch backfill for explicit-content detection across tracks without `explicit_source` (or all non-manual if `force`). */
+  async detectExplicitLibrary(options: { force?: boolean; respectBudget?: boolean } = {}): Promise<ExplicitDetectSummary> {
+    const force = options.force === true;
+    const { candidates, skippedManual } = this.tracks.listTracksForExplicitDetection({ force });
+    let markedExplicit = 0;
+    let markedClean = 0;
+    let unknown = 0;
+    const bySource: Partial<Record<ExplicitSource, number>> = {};
+
+    for (const track of candidates) {
+      try {
+        const res = await this.detectExplicitForTrack(track, {
+          force,
+          respectBudget: options.respectBudget,
+        });
+        const src = res.source ?? 'unknown';
+        bySource[src] = (bySource[src] ?? 0) + 1;
+        if (src === 'unknown') {
+          unknown += 1;
+        } else if (res.explicit) {
+          markedExplicit += 1;
+        } else {
+          markedClean += 1;
+        }
+      } catch (err) {
+        this.log(
+          `[classifier] erro ao detectar explícito para "${track.title}": ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    return {
+      processed: candidates.length,
+      markedExplicit,
+      markedClean,
+      unknown,
+      skippedManual,
+      bySource,
     };
   }
 }

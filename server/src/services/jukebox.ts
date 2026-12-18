@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { KioskControl } from '../lib/kioskControl.js';
 import {
+  type ExplicitFilterPatch,
+  mergeExplicitFilter,
+  normalizeExplicitFilter,
+} from '../lib/explicit.js';
+import {
   type GuestLimitsConfig,
   type GuestLimitsPatch,
   mergeGuestLimits,
@@ -32,6 +37,8 @@ import type {
   CoverReviewRequest,
   CoverReviewResult,
   CoverReviewScope,
+  ExplicitFilterConfig,
+  ExplicitLibraryStats,
   PlaybackOutput,
   PlaylistImportResult,
   PlaylistSummary,
@@ -94,6 +101,8 @@ export interface EnqueueRequest {
   playNext?: boolean;
   /** True when the caller is authenticated as Host (bypasses guest request limits). */
   bypassGuestLimits?: boolean;
+  /** True when the Host explicitly confirms overriding playback/content blocks. */
+  force?: boolean;
 }
 
 export interface JukeboxEvents {
@@ -105,6 +114,7 @@ export interface JukeboxEvents {
   kiosk_control: [control: KioskControl];
   kiosk_settings: [settings: KioskSettings];
   guest_limits: [limits: GuestLimitsConfig];
+  explicit_filter: [filter: ExplicitFilterConfig];
   smart_shuffle: [state: SmartShuffleState];
   library_deleted: [trackIds: string[]];
   standby: [standby: boolean];
@@ -303,6 +313,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private _playbackOutput: PlaybackOutput;
   private _kioskSettings: KioskSettings;
   private _guestLimits: GuestLimitsConfig;
+  private _explicitFilter: ExplicitFilterConfig;
   private _standby: boolean;
   private autoStandbyTimer: NodeJS.Timeout | null = null;
   private standbyEnteredAtMs = 0;
@@ -370,6 +381,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     );
     this._kioskSettings = normalizeKioskSettings(this.settings?.get<unknown>('kiosk_settings'));
     this._guestLimits = normalizeGuestLimits(this.settings?.get<unknown>('guest_limits'));
+    this._explicitFilter = normalizeExplicitFilter(this.settings?.get<unknown>('explicit_filter'));
     this._standby = this.settings?.get<boolean>('kiosk_standby') === true;
     if (this._standby) {
       this.standbyEnteredAtMs = Date.now();
@@ -697,6 +709,121 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     const snapshot = this.guestLimits;
     this.emit('guest_limits', snapshot);
     return snapshot;
+  }
+
+  get explicitFilter(): ExplicitFilterConfig {
+    return { ...this._explicitFilter };
+  }
+
+  updateExplicitFilter(patch: ExplicitFilterPatch): {
+    explicitFilter: ExplicitFilterConfig;
+    removedFromQueue: number;
+    skippedCurrent: boolean;
+  } {
+    const prevBlock = this._explicitFilter.blockExplicit;
+    this._explicitFilter = mergeExplicitFilter(this._explicitFilter, patch);
+    this.settings?.set('explicit_filter', this._explicitFilter);
+    this.pendingAutoDjTrackId = null;
+
+    let removedFromQueue = 0;
+    let skippedCurrent = false;
+    if (this._explicitFilter.blockExplicit) {
+      const shouldRemoveQueued =
+        patch.removeQueued === true ||
+        (!prevBlock && this._explicitFilter.autoRemoveQueuedOnBlock);
+      const shouldSkipCurrent = patch.skipCurrentIfExplicit === true;
+      if (shouldRemoveQueued || shouldSkipCurrent) {
+        const cleared = this.clearExplicitFromQueue({
+          skipCurrent: shouldSkipCurrent,
+          keepQueued: !shouldRemoveQueued,
+        });
+        removedFromQueue = cleared.removedFromQueue;
+        skippedCurrent = cleared.skippedCurrent;
+      }
+    }
+
+    const snapshot = this.explicitFilter;
+    this.emit('explicit_filter', snapshot);
+    this.queue.emit('change');
+    return { explicitFilter: snapshot, removedFromQueue, skippedCurrent };
+  }
+
+  clearExplicitFromQueue(options: { skipCurrent?: boolean; keepQueued?: boolean } = {}): {
+    removedFromQueue: number;
+    skippedCurrent: boolean;
+  } {
+    const state = this.queue.state();
+    let removedFromQueue = 0;
+    if (!options.keepQueued) {
+      for (const item of state.queue) {
+        if (item.track.explicit) {
+          this.queue.remove(item.id, 'host', true);
+          removedFromQueue += 1;
+        }
+      }
+    }
+    let skippedCurrent = false;
+    if (options.skipCurrent && state.nowPlaying?.item.track.explicit) {
+      this.queue.skip();
+      skippedCurrent = true;
+    }
+    return { removedFromQueue, skippedCurrent };
+  }
+
+  markTrackExplicit(
+    trackId: string,
+    options: { explicit: boolean; skipIfPlaying?: boolean; removeFromQueue?: boolean },
+  ): { track: Track; removedFromQueue: number; skippedCurrent: boolean } {
+    const track = this.tracks.get(trackId);
+    if (!track) throw new QueueError('Faixa não encontrada', 404);
+    this.tracks.update(track.id, {
+      explicit: options.explicit,
+      explicitManual: true,
+      explicitSource: 'manual',
+    });
+
+    let removedFromQueue = 0;
+    let skippedCurrent = false;
+    if (options.explicit && (options.removeFromQueue || options.skipIfPlaying)) {
+      const state = this.queue.state();
+      if (options.removeFromQueue) {
+        for (const item of state.queue) {
+          if (item.trackId === track.id) {
+            this.queue.remove(item.id, 'host', true);
+            removedFromQueue += 1;
+          }
+        }
+      }
+      if (options.skipIfPlaying && state.nowPlaying?.item.trackId === track.id) {
+        this.queue.skip();
+        skippedCurrent = true;
+      }
+    }
+
+    this.pendingAutoDjTrackId = null;
+    this.queue.emit('change');
+    return { track: this.tracks.get(track.id)!, removedFromQueue, skippedCurrent };
+  }
+
+  async detectExplicitForTrack(trackId: string, options: { force?: boolean } = {}) {
+    const track = this.tracks.get(trackId);
+    if (!track) throw new QueueError('Faixa não encontrada', 404);
+    if (!this.classifier) throw new QueueError('Classificador indisponível', 500);
+    const res = await this.classifier.detectExplicitForTrack(track, { force: options.force === true });
+    if (res.updated && this.hasActiveTrack(new Set([trackId]))) {
+      this.queue.emit('change');
+    }
+    return { ...res, track: this.tracks.get(trackId)! };
+  }
+
+  async detectExplicitLibrary(options: { force?: boolean; respectBudget?: boolean } = {}) {
+    if (!this.classifier) throw new QueueError('Classificador indisponível', 500);
+    const summary = await this.classifier.detectExplicitLibrary(options);
+    return { ...summary, stats: this.tracks.getExplicitStats() };
+  }
+
+  getExplicitStats(): ExplicitLibraryStats {
+    return this.tracks.getExplicitStats();
   }
 
   setSpotifyPollIntervalMs(ms: number): void {
@@ -1577,7 +1704,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
     if (this.pendingAutoDjTrackId) {
       const existing = cached.find((t) => t.id === this.pendingAutoDjTrackId);
-      if (existing) return existing;
+      if (existing && !(this._explicitFilter.blockExplicit && existing.explicit)) return existing;
       this.pendingAutoDjTrackId = null;
     }
 
@@ -1594,6 +1721,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       category: this._autoDjCategory,
       subgenre: this._autoDjSubgenre,
       playlistTrackIds,
+      excludeExplicit: this._explicitFilter.blockExplicit,
     });
     this.pendingAutoDjTrackId = picked?.id ?? null;
     return picked;
@@ -1933,6 +2061,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       while (this._smartShuffleEnabled && gen === this.smartShuffleGen && currentNeeded() > 0) {
         const pool = this.tracks.listCached().filter((t) => {
           if (activeTrackIds.has(t.id)) return false;
+          if (this._explicitFilter.blockExplicit && t.explicit) return false;
           if (this._playbackOutput.type === 'spotify' && this.spotifyUnavailableTrackIds.has(t.id)) return false;
           const norm = normalizeTrackDedupeKey(t.artist, t.title);
           if (norm !== '::' && activeNormKeys.has(norm)) return false;
@@ -1944,6 +2073,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
           recentWindow: DEFAULT_AUTO_DJ_RECENT_WINDOW,
           mode: 'vibe',
           lastTrack: referenceSeed,
+          excludeExplicit: this._explicitFilter.blockExplicit,
         });
         if (!picked) break;
         if (isGospelSession ? !isGospelGenre(picked.genre) : isGospelGenre(picked.genre)) {
@@ -1993,12 +2123,23 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     const inFlight = this.classifyingPromises.get(trackId);
     if (inFlight) return inFlight;
     const track = this.tracks.get(trackId);
-    if (!track || track.genreManual) return;
-    if (isCanonicalCategory(track.genre) && track.subgenre?.trim()) return;
+    if (!track) return;
+    const needsGenre = !track.genreManual && !(isCanonicalCategory(track.genre) && track.subgenre?.trim());
+    const needsExplicit = !track.explicitManual && track.explicitSource === null;
+    if (!needsGenre && !needsExplicit) return;
     const task = (async () => {
       try {
-        const res = await this.classifier!.classifyTrack(track);
-        if (res.updated && this.hasActiveTrack(new Set([trackId]))) {
+        let updated = false;
+        if (needsGenre) {
+          const res = await this.classifier!.classifyTrack(track);
+          if (res.updated) updated = true;
+        }
+        if (needsExplicit) {
+          const freshTrack = this.tracks.get(trackId) ?? track;
+          const expRes = await this.classifier!.detectExplicitForTrack(freshTrack, { respectBudget: true });
+          if (expRes.updated) updated = true;
+        }
+        if (updated && this.hasActiveTrack(new Set([trackId]))) {
           this.queue.emit('change');
         }
       } catch (err) {
@@ -2087,9 +2228,13 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       this._autoDjMode === 'playlist' && this._autoDjPlaylistId && this.playlists
         ? this.playlists.getTrackIds(this._autoDjPlaylistId)
         : undefined;
-    const preselected =
+    const preselectedCandidate =
       !random && this.pendingAutoDjTrackId
         ? cached.find((t) => t.id === this.pendingAutoDjTrackId) ?? null
+        : null;
+    const preselected =
+      preselectedCandidate && !(this._explicitFilter.blockExplicit && preselectedCandidate.explicit)
+        ? preselectedCandidate
         : null;
     const picked =
       preselected ??
@@ -2101,6 +2246,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         category: this._autoDjCategory,
         subgenre: this._autoDjSubgenre,
         playlistTrackIds,
+        excludeExplicit: this._explicitFilter.blockExplicit,
       });
     this.pendingAutoDjTrackId = null;
     if (!picked) {
@@ -2157,6 +2303,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         trackNumber: track.trackNumber ?? r.trackNumber ?? null,
         trackId: track.id,
         cached: this.tracks.isCached(track),
+        explicit: track.explicit,
       };
     });
   }
@@ -2181,6 +2328,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       spotifyUri: t.spotifyUri,
       trackId: t.id,
       cached: this.tracks.isCached(t),
+      explicit: t.explicit,
       ...this.playableField(t),
     };
   }
@@ -2297,6 +2445,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     syncSpotify = true,
     playNext = false,
     bypassGuestLimits = false,
+    force = false,
   }: EnqueueRequest) {
     const result = sanitizeResult(input);
     if (!result) throw new QueueError('Faixa inválida');
@@ -2311,6 +2460,22 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       requesterId === SMART_SHUFFLE_REQUESTER_ID ||
       requesterId === 'spotify' ||
       requesterId === 'spotify-follow';
+
+    const isExplicit = existingTrack ? existingTrack.explicit : result.explicit === true;
+    const explicitSource = existingTrack ? existingTrack.explicitSource : result.explicit === true ? result.source : null;
+    if (this._explicitFilter.blockExplicit && isExplicit && !isSystemRequester) {
+      if (!bypassGuestLimits) {
+        throw new QueueError('Conteúdo explícito desativado pelo Host.', 422, 'explicit_blocked');
+      }
+      if (!force) {
+        throw new QueueError(
+          'Esta música está marcada como explícita e o filtro está ativo. Deseja tocar mesmo assim?',
+          409,
+          'explicit_blocked_host_confirm',
+          { explicit: true, explicitSource },
+        );
+      }
+    }
 
     if (!bypassGuestLimits && !playNext && !isSystemRequester) {
       const alreadyQueued = existingTrack ? this.queue.isTrackQueued(existingTrack.id) : false;
@@ -2644,14 +2809,21 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
     let enqueued = 0;
     let duplicates = 0;
+    let skippedExplicit = 0;
     const queuedItems: QueueEntryView[] = [];
     const tracksToSync: Track[] = [];
     for (const entry of selected) {
+      if (this._explicitFilter.blockExplicit && entry.track.explicit) {
+        skippedExplicit += 1;
+        continue;
+      }
       const outcome = this.enqueue({
         result: this.trackToResult(entry.track),
         requesterId,
         requesterName,
         syncSpotify: false,
+        bypassGuestLimits: true,
+        force: true,
       });
       if (outcome.duplicate) duplicates += 1;
       else {
@@ -2672,6 +2844,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       total: selected.length,
       enqueued,
       duplicates,
+      skippedExplicit,
       items: queuedItems,
     };
   }

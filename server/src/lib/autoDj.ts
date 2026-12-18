@@ -6,6 +6,7 @@ export interface AutoDjTrack {
   id: string;
   genre?: string | null;
   subgenre?: string | null;
+  explicit?: boolean;
 }
 
 export interface AutoDjOptions {
@@ -16,6 +17,7 @@ export interface AutoDjOptions {
   category?: string | null;
   subgenre?: string | null;
   playlistTrackIds?: ReadonlySet<string> | readonly string[];
+  excludeExplicit?: boolean;
 }
 
 /**
@@ -111,14 +113,15 @@ export function pickAutoDjTrack<T extends AutoDjTrack>(
   recentPlayedTrackIds: readonly string[],
   options: AutoDjOptions = {},
 ): T | null {
-  if (cached.length === 0) return null;
+  const pool = options.excludeExplicit ? cached.filter((t) => !t.explicit) : cached;
+  if (pool.length === 0) return null;
 
   const recentWindow = Math.max(0, options.recentWindow ?? DEFAULT_AUTO_DJ_RECENT_WINDOW);
   const random = options.random ?? Math.random;
   const mode: AutoDjMode = options.mode ?? 'vibe';
 
   if (mode === 'random') {
-    return pickAvoidingRecent(cached, recentPlayedTrackIds, recentWindow, random);
+    return pickAvoidingRecent(pool, recentPlayedTrackIds, recentWindow, random);
   }
 
   if (mode === 'playlist') {
@@ -127,7 +130,7 @@ export function pickAutoDjTrack<T extends AutoDjTrack>(
         ? options.playlistTrackIds
         : new Set(options.playlistTrackIds ?? []);
     if (allowedIds.size === 0) return null;
-    const playlistPool = cached.filter((t) => allowedIds.has(t.id));
+    const playlistPool = pool.filter((t) => allowedIds.has(t.id));
     if (playlistPool.length === 0) return null;
     return pickAvoidingRecent(playlistPool, recentPlayedTrackIds, recentWindow, random);
   }
@@ -135,7 +138,7 @@ export function pickAutoDjTrack<T extends AutoDjTrack>(
   if (mode === 'category') {
     const targetCategory = normText(options.category);
     if (!targetCategory) return null;
-    const catPool = cached.filter((t) => normText(t.genre) === targetCategory);
+    const catPool = pool.filter((t) => normText(t.genre) === targetCategory);
     if (catPool.length === 0) return null;
 
     const targetSub = normText(options.subgenre);
@@ -152,7 +155,7 @@ export function pickAutoDjTrack<T extends AutoDjTrack>(
   const lastTrack = options.lastTrack ?? null;
 
   if (lastTrack && isGospelGenre(lastTrack.genre)) {
-    const gospelPool = cached.filter((t) => isGospelGenre(t.genre));
+    const gospelPool = pool.filter((t) => isGospelGenre(t.genre));
     if (gospelPool.length === 0) return null;
 
     const excluded = buildExcludedSet(gospelPool, recentPlayedTrackIds, recentWindow);
@@ -168,7 +171,7 @@ export function pickAutoDjTrack<T extends AutoDjTrack>(
   }
 
   // Non-Gospel vibe: never mix Gospel tracks in.
-  const nonGospelPool = cached.filter((t) => !isGospelGenre(t.genre));
+  const nonGospelPool = pool.filter((t) => !isGospelGenre(t.genre));
   if (nonGospelPool.length === 0) return null;
 
   const lastGenre = normText(lastTrack?.genre);
