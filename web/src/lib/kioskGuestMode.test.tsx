@@ -160,6 +160,6 @@ describe('Renderização SSR de Remote e KioskGuestOverlay sem desmontar o Kiosk
     expect(standaloneLoopbackHtml).toContain('w-full');
     expect(standaloneLoopbackHtml).toContain('sm:w-auto');
     expect(standaloneLoopbackHtml).toContain('max-w-3xl');
-    expect(standaloneLoopbackHtml).toContain('lg:max-w-4xl');
+    expect(standaloneLoopbackHtml).toContain('lg:max-w-7xl');
   });
 });

@@ -332,7 +332,7 @@ function DiscoveryModalContent({
               </p>
             </div>
           ) : (
-            <ul className="flex flex-col gap-2">
+            <ul className="flex flex-col divide-y divide-[color:var(--jk-hairline)]">
               {suggestions.map((item) => {
                 const key = trackKey(item);
                 const checked = selectedKeys.has(key);
@@ -344,16 +344,18 @@ function DiscoveryModalContent({
                       aria-checked={checked}
                       disabled={submitting}
                       onClick={() => toggleTrack(item)}
-                      className={`flex w-full items-center gap-2.5 rounded-xl border p-2 text-left transition ${
+                      className={`flex min-h-11 w-full items-center gap-2.5 px-1.5 py-2.5 text-left transition ${
                         checked
-                          ? 'border-accent/60 bg-accent/15 text-white'
-                          : 'border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10'
+                          ? 'bg-[color:var(--jk-amber)]/10 text-white'
+                          : 'text-zinc-400 hover:bg-white/[0.04]'
                       } disabled:opacity-50`}
                     >
                       <span
                         aria-hidden="true"
                         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-xs font-bold ${
-                          checked ? 'border-accent bg-accent text-white' : 'border-white/25 bg-black/30 text-transparent'
+                          checked
+                            ? 'border-[color:var(--jk-amber)] bg-[color:var(--jk-amber)] text-[color:var(--jk-amber-ink)]'
+                            : 'border-white/25 bg-black/30 text-transparent'
                         }`}
                       >
                         <CheckIcon className="h-3.5 w-3.5" />

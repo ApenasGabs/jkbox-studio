@@ -38,8 +38,9 @@ export function LyricsView({
   className = '',
 }: LyricsViewProps) {
   const isKiosk = variant === 'kiosk';
+  const isRemote = variant === 'remote';
   const isImmersiveKiosk = isKiosk && immersive;
-  const containerSurfaceClass = isImmersiveKiosk ? 'bg-black/25' : 'glass';
+  const containerSurfaceClass = isImmersiveKiosk ? 'bg-black/25' : isRemote ? 'bg-transparent' : 'glass';
   const containerRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<(HTMLParagraphElement | null)[]>([]);
   const pauseTimerRef = useRef<number | null>(null);
@@ -209,10 +210,10 @@ export function LyricsView({
                               ? 'text-xl font-semibold leading-snug text-white/30 sm:text-2xl lg:text-3xl'
                               : 'text-xl font-semibold leading-snug text-white/55 sm:text-2xl lg:text-3xl'
                           : isActive
-                            ? 'text-lg font-bold leading-snug text-white drop-shadow-[0_0_14px_rgba(168,85,247,0.4)] sm:text-xl'
+                            ? 'jk-font-display text-xl font-bold leading-snug text-white drop-shadow-[0_0_18px_rgba(245,165,36,0.35)] sm:text-2xl'
                             : isPast
                               ? 'text-base font-medium leading-snug text-white/35'
-                              : 'text-base font-medium leading-snug text-white/60'
+                              : 'text-base font-medium leading-snug text-white/65'
                     }`}
                   >
                     {line.text}
@@ -304,7 +305,7 @@ export function LyricsView({
               ? `absolute bottom-40 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-3 rounded-full border border-white/15 bg-black/70 px-4 py-1.5 text-xs text-zinc-300 shadow-xl backdrop-blur-md transition-opacity duration-300 ${
                   controlsHidden ? 'pointer-events-none opacity-0' : 'opacity-100'
                 }`
-              : 'flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-black/25 px-3 py-2 text-xs text-zinc-400 sm:px-4'
+              : 'flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--jk-hairline)] px-2 py-2 text-xs text-zinc-400 sm:px-3'
           }
         >
           <span className="uppercase tracking-wider">

@@ -416,20 +416,20 @@ export function QueueList({
             ) : null;
 
           const surfaceStyle = isDragging
-            ? 'z-10 bg-accent/20 ring-2 ring-accent shadow-lg shadow-black/40'
+            ? 'z-10 rounded-xl bg-[color:var(--jk-amber)]/15 ring-2 ring-[color:var(--jk-amber)] shadow-lg shadow-black/40 px-2'
             : entry.pinnedByHost
-              ? 'border border-amber-300/20 bg-white/[0.07]'
+              ? 'border-b border-[color:var(--jk-hairline)] bg-[color:var(--jk-amber)]/[0.04] px-1'
               : isSmartShuffle
-                ? 'border border-emerald-400/20 bg-emerald-500/[0.07]'
+                ? 'border-b border-[color:var(--jk-hairline)] bg-[color:var(--jk-emerald)]/[0.04] px-1'
                 : isOwn
-                  ? 'border border-accent/40 bg-accent/[0.08]'
-                  : 'bg-white/5';
+                  ? 'border-b border-[color:var(--jk-hairline)] bg-white/[0.03] px-1'
+                  : 'border-b border-[color:var(--jk-hairline)] px-1';
 
           const itemCardClasses = canReorder
-            ? `flex flex-col gap-2 rounded-xl p-2.5 transition ${
-                compact ? '' : 'sm:flex-row sm:items-center sm:gap-3 sm:p-2'
+            ? `flex flex-col gap-2 py-3 transition ${
+                compact ? '' : 'sm:flex-row sm:items-center sm:gap-3 sm:py-2.5'
               } ${surfaceStyle}`
-            : `flex items-center gap-2.5 rounded-xl p-2 sm:gap-3 ${surfaceStyle}`;
+            : `flex items-center gap-2.5 py-3 sm:gap-3 ${surfaceStyle}`;
 
           return (
             <li
