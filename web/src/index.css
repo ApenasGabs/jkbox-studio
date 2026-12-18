@@ -5,6 +5,42 @@
   --color-panel: #151522;
   --color-accent: #9333ea;
   --color-accent-2: #22d3ee;
+
+  /* Palco Vivo v2 tokens (ADR-0001 dark-only) */
+  --color-jk-ink: #07080c;
+  --color-jk-vinyl: #050506;
+  --color-jk-elevated: #0e1017;
+  --color-jk-raised: #151822;
+  --color-jk-amber: #f5a524;
+  --color-jk-amber-ink: #050506;
+  --color-jk-emerald: #22c55e;
+
+  --font-display: 'Space Grotesk', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    sans-serif;
+  --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --jk-ink: #07080c;
+  --jk-vinyl: #050506;
+  --jk-surface-elevated: #0e1017;
+  --jk-surface-raised: #151822;
+  --jk-glass-bg: rgba(14, 16, 23, 0.78);
+  --jk-glass-blur: 20px;
+  --jk-hairline: rgba(255, 255, 255, 0.08);
+  --jk-amber: #f5a524;
+  --jk-amber-ink: #050506;
+  --jk-emerald: #22c55e;
+  --jk-text-primary: #f4f4f5;
+  --jk-text-secondary: #a1a1aa;
+  --jk-font-display: 'Space Grotesk', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    sans-serif;
+  --jk-font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    sans-serif;
+  --jk-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {
@@ -17,12 +53,28 @@
 html,
 body {
   background: var(--color-ink);
-  color: #f4f4f5;
+  color: var(--jk-text-primary);
+  font-family: var(--jk-font-sans);
   -webkit-tap-highlight-color: transparent;
 }
 
 .glass {
   @apply rounded-2xl border border-white/10 bg-white/5 backdrop-blur;
+}
+
+.jk-glass {
+  background: var(--jk-glass-bg);
+  backdrop-filter: blur(var(--jk-glass-blur));
+  -webkit-backdrop-filter: blur(var(--jk-glass-blur));
+  border: 1px solid var(--jk-hairline);
+}
+
+.jk-font-display {
+  font-family: var(--jk-font-display);
+}
+
+.jk-font-mono {
+  font-family: var(--jk-font-mono);
 }
 
 [data-kiosk-focused='true'] {
