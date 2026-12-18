@@ -549,7 +549,9 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
         api
           .explicitLibraryStats()
           .then(setExplicitStats)
-          .catch(() => {});
+          .catch((err) => {
+            console.warn('[HostControls] Falha ao atualizar estatísticas de conteúdo explícito:', err);
+          });
         return `Explícito: ${res.markedExplicit} explícita(s), ${res.markedClean} limpa(s), ${res.unknown} sem registro`;
       },
     ).finally(() => setDetectingExplicit(false));

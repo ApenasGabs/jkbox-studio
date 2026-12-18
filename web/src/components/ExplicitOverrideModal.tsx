@@ -45,7 +45,7 @@ export function ExplicitOverrideModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
@@ -57,7 +57,7 @@ export function ExplicitOverrideModal({
         aria-labelledby="explicit-override-modal-title"
         data-testid="explicit-override-modal"
         tabIndex={-1}
-        className="jk-glass w-full max-w-md rounded-t-3xl p-5 text-white shadow-2xl sm:rounded-2xl"
+        className="jk-glass w-full max-w-md rounded-t-3xl p-5 text-white sm:rounded-2xl"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
