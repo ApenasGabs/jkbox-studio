@@ -193,6 +193,7 @@ export function Kiosk() {
     smartShuffle,
     setSmartShuffle,
     kioskSettings: liveKioskSettings,
+    explicitFilter: liveExplicitFilter,
     standby,
     setStandby,
     debugMode: wsDebugMode,
@@ -211,6 +212,7 @@ export function Kiosk() {
     subscribeKioskControl,
   } = useJukebox();
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const effectiveExplicitFilter = liveExplicitFilter ?? config?.explicitFilter ?? null;
   const effectiveDebugMode = wsDebugMode ?? Boolean(config?.debugMode);
   const debugModeRef = useRef(effectiveDebugMode);
   debugModeRef.current = effectiveDebugMode;
@@ -2142,6 +2144,7 @@ export function Kiosk() {
                 playing={effectivePlaying}
                 lyrics={lyrics}
                 currentTimeSec={effectiveCurrentSec}
+                explicitFilterBlockActive={Boolean(effectiveExplicitFilter?.blockExplicit)}
               />
             ) : effectiveStageMode === 'lyrics' ? (
               <>
@@ -3386,6 +3389,7 @@ export function HostPanel({
       onToggleSmartShuffle={onToggleSmartShuffle}
       kioskSettings={kioskSettings}
       onUpdateKioskSettings={onUpdateKioskSettings}
+      currentTrackExplicit={Boolean(currentTrack?.explicit)}
       defaultView={defaultView}
       onDefaultViewChange={onDefaultViewChange}
       reactionsEnabled={reactionsEnabled}

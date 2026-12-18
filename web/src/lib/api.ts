@@ -38,6 +38,11 @@ import type {
   HostPinStatus,
   GuestLimitsConfig,
   GuestLimitsPatch,
+  ExplicitDetectSummary,
+  ExplicitFilterConfig,
+  ExplicitFilterPatch,
+  ExplicitLibraryStats,
+  ExplicitSource,
   KioskControl,
   KioskPowerStatus,
   KioskSettings,
@@ -81,6 +86,7 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly code?: string,
+    readonly details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -93,7 +99,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, { ...init, headers: { ...headers, ...(init.headers as Record<string, string>) } });
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(body.error ?? `Erro ${res.status}`, res.status, body.code);
+  if (!res.ok) throw new ApiError(body.error ?? `Erro ${res.status}`, res.status, body.code, body);
   return body as T;
 }
 
@@ -283,6 +289,35 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
+  updateContentFilter: (patch: ExplicitFilterPatch) =>
+    request<{ explicitFilter: ExplicitFilterConfig; removedFromQueue: number; skippedCurrent: boolean }>(
+      '/api/content-filter',
+      { method: 'PATCH', body: JSON.stringify(patch) },
+    ),
+  clearExplicitQueue: (options?: { skipCurrent?: boolean }) =>
+    post<{ removedFromQueue: number; skippedCurrent: boolean }>(
+      '/api/queue/clear-explicit',
+      options?.skipCurrent !== undefined ? { skipCurrent: options.skipCurrent } : {},
+    ),
+  markTrackExplicit: (
+    trackId: string,
+    options: { explicit: boolean; skipIfPlaying?: boolean; removeFromQueue?: boolean },
+  ) =>
+    post<{ track: Track; removedFromQueue: number; skippedCurrent: boolean }>(
+      `/api/tracks/${encodeURIComponent(trackId)}/mark-explicit`,
+      options,
+    ),
+  detectTrackExplicit: (trackId: string, options?: { force?: boolean }) =>
+    post<{ track: Track; detected: boolean; source: ExplicitSource | null }>(
+      `/api/tracks/${encodeURIComponent(trackId)}/detect-explicit`,
+      options?.force ? { force: true } : {},
+    ),
+  explicitLibraryStats: () => request<ExplicitLibraryStats>('/api/library/explicit-stats'),
+  detectLibraryExplicit: (options?: { force?: boolean }) =>
+    post<ExplicitDetectSummary>(
+      '/api/library/detect-explicit',
+      options?.force ? { force: true } : {},
+    ),
   updateHostSettings: (settings: { autoDjEnabled?: boolean; debugMode?: boolean }) =>
     request<{ autoDjEnabled: boolean; debugMode: boolean; debugModeSource: 'env' | 'settings' }>('/api/host/settings', {
       method: 'PATCH',

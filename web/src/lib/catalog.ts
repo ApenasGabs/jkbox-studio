@@ -5,6 +5,7 @@ import type {
   DiscoveryMode,
   DiscoveryTarget,
   DownloadTrackOutcome,
+  ExplicitSource,
   SearchResult,
   Track,
   TrackMetadataPatch,
@@ -83,6 +84,9 @@ export interface EditableTrack {
   year: number | null;
   trackNumber: number | null;
   thumbnail: string | null;
+  explicit?: boolean;
+  explicitManual?: boolean;
+  explicitSource?: ExplicitSource | null;
 }
 
 export interface MetadataFormValues {
@@ -93,6 +97,7 @@ export interface MetadataFormValues {
   subgenre: string;
   year: string;
   trackNumber: string;
+  explicit?: boolean;
 }
 
 export interface CategoryTheme {
@@ -231,6 +236,9 @@ export function editableFromTrack(track: Track): EditableTrack {
     year: track.year ?? null,
     trackNumber: track.trackNumber ?? null,
     thumbnail: track.thumbnail,
+    explicit: track.explicit,
+    explicitManual: track.explicitManual,
+    explicitSource: track.explicitSource ?? null,
   };
 }
 
@@ -246,6 +254,7 @@ export function editableFromResult(result: SearchResult): EditableTrack | null {
     year: result.year ?? null,
     trackNumber: result.trackNumber ?? null,
     thumbnail: result.thumbnail ?? null,
+    explicit: result.explicit,
   };
 }
 
@@ -300,6 +309,7 @@ export function buildMetadataPatch(
       subgenre: subgenre || null,
       year,
       trackNumber,
+      ...(values.explicit !== undefined ? { explicit: values.explicit } : {}),
     },
   };
 }

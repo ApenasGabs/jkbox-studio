@@ -15,6 +15,7 @@ import type {
   CatalogArtist,
   CatalogCategory,
   CoverReviewRequest,
+  ExplicitLibraryStats,
   GuestLimitsConfig,
   GuestLimitsPatch,
   KioskControl,
@@ -523,6 +524,38 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
       return `Letras: ${found} encontrada(s), ${empty} instrumental/sem letra, ${transient} falha(s) de rede`;
     }).finally(() => setPrefetchingLyrics(false));
   };
+  const [explicitStats, setExplicitStats] = useState<ExplicitLibraryStats | null>(null);
+  const [detectingExplicit, setDetectingExplicit] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api
+      .explicitLibraryStats()
+      .then((stats) => {
+        if (active) setExplicitStats(stats);
+      })
+      .catch(() => {
+        // ignore stats fetch failure when offline or unmounted
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const detectLibraryExplicit = () => {
+    setDetectingExplicit(true);
+    void run(
+      () => api.detectLibraryExplicit(),
+      (res) => {
+        onCatalogChanged();
+        api
+          .explicitLibraryStats()
+          .then(setExplicitStats)
+          .catch((err) => {
+            console.warn('[HostControls] Falha ao atualizar estatísticas de conteúdo explícito:', err);
+          });
+        return `Explícito: ${res.markedExplicit} explícita(s), ${res.markedClean} limpa(s), ${res.unknown} sem registro`;
+      },
+    ).finally(() => setDetectingExplicit(false));
+  };
   const [reviewingCovers, setReviewingCovers] = useState(false);
   const [coverScope, setCoverScope] = useState<'library' | 'playlist' | 'category' | 'artist' | 'album'>('library');
   const [coverForce, setCoverForce] = useState(false);
@@ -683,6 +716,28 @@ export function LibraryMaintenancePanel({ onCatalogChanged, onOpenCatalog, onDis
             <MicIcon className="h-4 w-4" />
             <span>{prefetchingLyrics ? 'Baixando letras…' : 'Baixar letras faltantes do acervo'}</span>
           </button>
+          <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-zinc-200">Classificar conteúdo explícito nas bases</p>
+                {explicitStats && (
+                  <p data-testid="explicit-library-stats" className="mt-0.5 text-[11px] text-zinc-400">
+                    {explicitStats.total - explicitStats.pending} classificadas · {explicitStats.explicit} explícitas ·{' '}
+                    {explicitStats.unknown + explicitStats.pending} sem registro · {explicitStats.manual} manuais
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={detectingExplicit}
+                data-testid="detect-library-explicit-btn"
+                onClick={detectLibraryExplicit}
+                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 disabled:opacity-50"
+              >
+                <span>{detectingExplicit ? 'Analisando…' : 'Analisar agora'}</span>
+              </button>
+            </div>
+          </div>
           <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
           <ImageIcon className="h-4 w-4 text-accent-2" />

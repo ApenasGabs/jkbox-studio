@@ -4,6 +4,8 @@ import type { LegacyHostTab } from '../lib/remoteRole';
 import type {
   AppConfig,
   DownloadQueueEntry,
+  ExplicitFilterConfig,
+  ExplicitFilterPatch,
   GuestLimitsConfig,
   GuestLimitsPatch,
   KioskControl,
@@ -37,6 +39,11 @@ export interface RemoteHostPanelProps {
   onUpdateKioskSettings?: (patch: KioskSettingsPatch) => Promise<unknown>;
   guestLimits?: GuestLimitsConfig | null;
   onUpdateGuestLimits?: (patch: GuestLimitsPatch) => Promise<unknown>;
+  explicitFilter?: ExplicitFilterConfig | null;
+  onUpdateExplicitFilter?: (patch: ExplicitFilterPatch) => Promise<unknown>;
+  explicitQueuedCount?: number;
+  currentTrackExplicit?: boolean;
+  onClearExplicitQueue?: (options?: { skipCurrent?: boolean }) => Promise<unknown>;
   network?: NetworkInfo | null;
   downloadsActive?: number;
   /** Bumped by the `download_queue` WebSocket signal (#101). */

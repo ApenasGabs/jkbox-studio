@@ -5,6 +5,14 @@ import { CatalogBrowser, type DiscoverSimilarRequest } from '../components/Catal
 import { Cover } from '../components/Cover';
 import { DeleteTracksConfirmModal, type DeleteTracksTarget } from '../components/DeleteTracksConfirmModal';
 import { DiscoveryModal, type DiscoveryRequestContext } from '../components/DiscoveryModal';
+import { ExplicitBadge } from '../components/ExplicitBadge';
+import {
+  filterResultsByExplicit,
+  GuestExplicitBanner,
+  HostExplicitFilterBar,
+  type HostExplicitFilter,
+} from '../components/ExplicitFilterBanner';
+import { ExplicitOverrideModal, type ExplicitOverrideTarget } from '../components/ExplicitOverrideModal';
 import { GenreBadges } from '../components/GenreBadges';
 import { persistGuestName, RemoteSettingsMenu } from '../components/RemoteSettingsMenu';
 import { formatPlaybackToggleLabel, toggleActivePlayback } from '../components/HostControls';
@@ -25,6 +33,7 @@ import {
   FlameIcon,
   HistoryIcon,
   LibraryIcon,
+  LockIcon,
   MicIcon,
   MonitorIcon,
   MoreHorizontalIcon,
@@ -245,6 +254,7 @@ export const Remote = ({
     setKioskSettings,
     guestLimits,
     setGuestLimits,
+    explicitFilter: liveExplicitFilter,
     standby,
     setStandby,
     debugMode: wsDebugMode,
@@ -291,6 +301,26 @@ export const Remote = ({
   const [addingToPlaylistKey, setAddingToPlaylistKey] = useState<string | null>(null);
   /** Result the active output can't play, waiting for the guest/Host to decide (#94). */
   const [unavailableConfirm, setUnavailableConfirm] = useState<{ result: SearchResult; playNext: boolean } | null>(null);
+  const [explicitOverrideTarget, setExplicitOverrideTarget] = useState<ExplicitOverrideTarget | null>(null);
+  const [explicitOverrideBusy, setExplicitOverrideBusy] = useState(false);
+  const [clearExplicitBusy, setClearExplicitBusy] = useState(false);
+  const [markExplicitBusy, setMarkExplicitBusy] = useState(false);
+  const [hostExplicitFilter, setHostExplicitFilter] = useState<HostExplicitFilter>('all');
+  const [hideExplicitLocal, setHideExplicitLocal] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage?.getItem('jkbox.hideExplicitLocal') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleHideExplicitLocal = useCallback((hide: boolean) => {
+    setHideExplicitLocal(hide);
+    try {
+      window.localStorage?.setItem('jkbox.hideExplicitLocal', hide ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [history, setHistory] = useState<QueueEntry[]>(initialHistory);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -841,6 +871,9 @@ export const Remote = ({
     return true;
   };
 
+  const isExplicitHostConfirmError = (err: unknown) =>
+    err instanceof ApiError && err.status === 409 && err.code === 'explicit_blocked_host_confirm';
+
   const executeAdd = async (result: SearchResult, force = false) => {
     if (needsUnavailableConfirm(result, false, force)) return;
     const key = `${result.source}:${result.sourceId}`;
@@ -851,7 +884,7 @@ export const Remote = ({
         outcome.duplicate
           ? 'Essa já está na fila — seu pedido contou como voto'
           : force
-            ? 'Adicionada mesmo sem match no Spotify — será pulada se a saída continuar no Spotify.'
+            ? 'Adicionada mesmo assim.'
             : outcome.cached
             ? 'Adicionada! Já está no acervo, pronta para tocar'
             : playbackOutput.type === 'spotify'
@@ -859,7 +892,14 @@ export const Remote = ({
               : 'Adicionada! Baixando em segundo plano…',
       );
     } catch (err) {
-      if (isUnavailableError(err)) {
+      if (isExplicitHostConfirmError(err)) {
+        const apiErr = err as ApiError;
+        setExplicitOverrideTarget({
+          result,
+          playNext: false,
+          explicitSource: (apiErr.details?.explicitSource as SearchResult['explicitSource']) ?? result.explicitSource ?? null,
+        });
+      } else if (isUnavailableError(err)) {
         markUnavailable(result);
         setUnavailableConfirm({ result, playNext: false });
       } else {
@@ -895,7 +935,14 @@ export const Remote = ({
               : 'Marcada para tocar a seguir! Baixando em segundo plano…',
       );
     } catch (err) {
-      if (isUnavailableError(err)) {
+      if (isExplicitHostConfirmError(err)) {
+        const apiErr = err as ApiError;
+        setExplicitOverrideTarget({
+          result,
+          playNext: true,
+          explicitSource: (apiErr.details?.explicitSource as SearchResult['explicitSource']) ?? result.explicitSource ?? null,
+        });
+      } else if (isUnavailableError(err)) {
         markUnavailable(result);
         setUnavailableConfirm({ result, playNext: true });
       } else {
@@ -903,6 +950,83 @@ export const Remote = ({
       }
     } finally {
       setAddingNext(null);
+    }
+  };
+
+  const handleConfirmExplicitOverride = async (target: ExplicitOverrideTarget) => {
+    setExplicitOverrideBusy(true);
+    try {
+      setExplicitOverrideTarget(null);
+      if (target.playNext) {
+        await addPlayNext(target.result, true);
+      } else {
+        await executeAdd(target.result, true);
+      }
+    } finally {
+      setExplicitOverrideBusy(false);
+    }
+  };
+
+  const handleUnmarkExplicitOverride = async (trackId: string, target: ExplicitOverrideTarget) => {
+    setExplicitOverrideBusy(true);
+    try {
+      await api.markTrackExplicit(trackId, { explicit: false });
+      setResults((prev) =>
+        prev.map((item) =>
+          item.trackId === trackId ? { ...item, explicit: false, explicitSource: 'manual' } : item,
+        ),
+      );
+      setCatalogReloadKey((k) => k + 1);
+      setExplicitOverrideTarget(null);
+      toast.show('Marcação explícita removida.');
+      if (target.playNext) {
+        await addPlayNext({ ...target.result, explicit: false }, false);
+      } else {
+        await executeAdd({ ...target.result, explicit: false }, false);
+      }
+    } catch (err) {
+      toast.show(formatUserError(err, 'Não foi possível atualizar a faixa.'), true);
+    } finally {
+      setExplicitOverrideBusy(false);
+    }
+  };
+
+  const handleClearExplicitQueue = async () => {
+    setClearExplicitBusy(true);
+    try {
+      const outcome = await api.clearExplicitQueue();
+      toast.show(
+        outcome.removedFromQueue > 0
+          ? `${outcome.removedFromQueue} música(s) explícita(s) removida(s) da fila.`
+          : 'Nenhuma música explícita pendente na fila.',
+      );
+    } catch (err) {
+      toast.show(formatUserError(err, 'Não foi possível limpar explícitas da fila.'), true);
+    } finally {
+      setClearExplicitBusy(false);
+    }
+  };
+
+  const handleMarkTrackExplicit = async (
+    trackId: string,
+    explicit: boolean,
+    options?: { skipIfPlaying?: boolean; removeFromQueue?: boolean },
+  ) => {
+    setMarkExplicitBusy(true);
+    try {
+      const outcome = await api.markTrackExplicit(trackId, { explicit, ...options });
+      setCatalogReloadKey((k) => k + 1);
+      if (outcome.skippedCurrent) {
+        toast.show('Marcada como explícita e pulada.');
+      } else if (outcome.removedFromQueue > 0) {
+        toast.show('Marcada como explícita e removida da fila.');
+      } else {
+        toast.show(explicit ? 'Marcada como explícita (E).' : 'Marcação explícita removida.');
+      }
+    } catch (err) {
+      toast.show(formatUserError(err, 'Não foi possível atualizar a marcação explícita.'), true);
+    } finally {
+      setMarkExplicitBusy(false);
     }
   };
 
@@ -1146,17 +1270,19 @@ export const Remote = ({
       setSource('all');
     }
   }, [canEditMetadata, source]);
+  const effectiveExplicitFilter = liveExplicitFilter ?? config?.explicitFilter ?? null;
   const getGuestBlockReason = useCallback(
     (result: SearchResult) =>
       evaluateGuestLimit(result, {
         isHost: canEditMetadata,
         guestLimits: effectiveGuestLimits,
+        explicitFilter: effectiveExplicitFilter,
         clientId: me,
         nowPlaying: state.nowPlaying,
         queue: state.queue,
         history,
       }),
-    [canEditMetadata, effectiveGuestLimits, me, state.nowPlaying, state.queue, history],
+    [canEditMetadata, effectiveGuestLimits, effectiveExplicitFilter, me, state.nowPlaying, state.queue, history],
   );
   const canInstallPwa = canOfferPwaInstall({ hasHostAccess: canEditMetadata, embedded });
   const handleInstallPwaFromMenu = useCallback(
@@ -1372,9 +1498,14 @@ export const Remote = ({
                     <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--jk-emerald)]" />
                     <span>{activePosition.paused ? 'Pausado no palco' : 'Tocando na TV'}</span>
                   </div>
-                  <h2 className="jk-font-display mt-1 line-clamp-2 text-lg font-bold leading-snug text-white">
-                    {currentDisplay.title}
-                  </h2>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    {current.track.explicit && (
+                      <ExplicitBadge variant={effectiveExplicitFilter?.blockExplicit ? 'blocked' : 'default'} />
+                    )}
+                    <h2 className="jk-font-display line-clamp-2 text-lg font-bold leading-snug text-white">
+                      {currentDisplay.title}
+                    </h2>
+                  </div>
                   <p className="truncate text-sm text-zinc-300">{currentDisplay.artist || '—'}</p>
                   {!canEditMetadata && (playbackOutput.type === 'spotify' || playbackOutput.type === 'spotify_follow') && (
                     <p className="mt-1 flex items-center gap-1 truncate text-xs font-medium text-emerald-300">
@@ -1509,6 +1640,47 @@ export const Remote = ({
                       </button>
                     )}
                   </div>
+
+                  {!isSpotifyFollow && (
+                    <div
+                      data-testid="desktop-host-explicit-actions"
+                      className="flex flex-wrap items-center gap-2 border-t border-[color:var(--jk-hairline)] pt-2.5"
+                    >
+                      {!current.track.explicit &&
+                        (current.track.explicitSource == null || current.track.explicitSource === 'unknown') && (
+                          <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-zinc-300">
+                            Sem tag nas bases
+                          </span>
+                        )}
+                      <button
+                        type="button"
+                        disabled={markExplicitBusy}
+                        data-testid="host-mark-explicit-btn"
+                        onClick={() =>
+                          void handleMarkTrackExplicit(current.track.id, !current.track.explicit, {
+                            skipIfPlaying: false,
+                          })
+                        }
+                        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-50"
+                      >
+                        <span>{current.track.explicit ? 'Remover E' : 'Marcar explícita'}</span>
+                      </button>
+                      {!current.track.explicit && (
+                        <button
+                          type="button"
+                          disabled={markExplicitBusy}
+                          data-testid="host-mark-explicit-skip-btn"
+                          onClick={() =>
+                            void handleMarkTrackExplicit(current.track.id, true, { skipIfPlaying: true })
+                          }
+                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-red-400/35 bg-red-500/15 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 disabled:opacity-50"
+                        >
+                          <SkipIcon className="h-3.5 w-3.5" />
+                          <span>Explícita e pular</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between gap-2 border-t border-[color:var(--jk-hairline)] pt-2.5">
                     {!isSpotifyFollow && (
@@ -1817,6 +1989,11 @@ export const Remote = ({
               onCategoriesLoaded={(cats) => setCategorySuggestions(mergeCategorySuggestions(cats))}
               onPlaylistsChanged={() => setCatalogReloadKey((k) => k + 1)}
               onToast={toast.show}
+              explicitFilter={effectiveExplicitFilter}
+              hideExplicitLocal={hideExplicitLocal}
+              onToggleHideExplicitLocal={toggleHideExplicitLocal}
+              hostExplicitFilter={hostExplicitFilter}
+              onHostExplicitFilterChange={setHostExplicitFilter}
             />
           ) : (
             <>
@@ -1848,82 +2025,123 @@ export const Remote = ({
                 </div>
               )}
 
-              <ul className="flex flex-col">
-                {results.map((result) => {
-                  const key = `${result.source}:${result.sourceId}`;
-                  const busy = adding === key || addingNext === key;
-                  const libraryBusy = downloadingToLibraryKey === key || addingToPlaylistKey === key;
-                  const cachedInLibrary = isResultCached(result);
-                  const editable = canEditMetadata ? editableFromResult(result) : null;
-                  const canDownloadToLibrary = canEditMetadata && !cachedInLibrary;
-                  const canAddToPlaylist = canEditMetadata;
-                  const hasCardMenu = Boolean(editable || canDownloadToLibrary || canAddToPlaylist);
-                  const display = splitDisplayTrackTitle(result.title, result.artist);
-                  const block = getGuestBlockReason(result);
-                  return (
-                    <li
-                      key={key}
-                      className={
-                        canEditMetadata
-                          ? 'flex flex-col gap-2 border-b border-[color:var(--jk-hairline)] px-1 py-3 transition hover:bg-white/[0.03] sm:flex-row sm:items-center sm:gap-3'
-                          : 'flex items-center gap-3 border-b border-[color:var(--jk-hairline)] px-1 py-3 transition hover:bg-white/[0.03]'
-                      }
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <Cover src={result.thumbnail} alt={display.title} className="h-14 w-14 shrink-0 rounded-lg" />
-                        <div className="min-w-0 flex-1">
-                          <p className="line-clamp-2 font-medium leading-snug">{display.title}</p>
-                          <p className="truncate text-xs text-zinc-400">
-                            {display.artist || '—'} · {formatTime(result.durationSec)}
-                          </p>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            {canEditMetadata && (
-                              <SourceBadge
-                                source={result.source}
-                                sources={result.availableSources}
-                                cached={result.cached}
-                                unavailable={result.playable === false}
-                              />
-                            )}
-                            {cachedInLibrary && (
-                              <span className="whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                                toca na hora
-                              </span>
-                            )}
-                            <GenreBadges genre={result.genre} subgenre={canEditMetadata ? result.subgenre : null} />
-                          </div>
-                        </div>
-                      </div>
-                      <div className="relative flex shrink-0 flex-wrap items-center justify-end gap-2">
-                        {canEditMetadata && (
-                          <button
-                            type="button"
-                            onClick={() => void addPlayNext(result)}
-                            disabled={busy}
-                            title="Tocar a seguir"
-                            aria-label={`Tocar a seguir ${display.title}`}
-                            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
+              {(() => {
+                const { visible: visibleSearchResults, hiddenExplicitCount } = filterResultsByExplicit(results, {
+                  isHost: canEditMetadata,
+                  explicitFilter: effectiveExplicitFilter,
+                  hideExplicitLocal,
+                  hostExplicitFilter,
+                });
+                return (
+                  <>
+                    {results.length > 0 &&
+                      (canEditMetadata ? (
+                        <HostExplicitFilterBar value={hostExplicitFilter} onChange={setHostExplicitFilter} />
+                      ) : (
+                        <GuestExplicitBanner
+                          explicitFilter={effectiveExplicitFilter}
+                          hideExplicitLocal={hideExplicitLocal}
+                          onToggleHideLocal={toggleHideExplicitLocal}
+                          hiddenCount={hiddenExplicitCount}
+                        />
+                      ))}
+                    <ul className="flex flex-col">
+                      {visibleSearchResults.map((result) => {
+                        const key = `${result.source}:${result.sourceId}`;
+                        const busy = adding === key || addingNext === key;
+                        const libraryBusy = downloadingToLibraryKey === key || addingToPlaylistKey === key;
+                        const cachedInLibrary = isResultCached(result);
+                        const editable = canEditMetadata ? editableFromResult(result) : null;
+                        const canDownloadToLibrary = canEditMetadata && !cachedInLibrary;
+                        const canAddToPlaylist = canEditMetadata;
+                        const hasCardMenu = Boolean(editable || canDownloadToLibrary || canAddToPlaylist);
+                        const display = splitDisplayTrackTitle(result.title, result.artist);
+                        const block = getGuestBlockReason(result);
+                        const explicitBlocked = block?.reason === 'explicit_blocked';
+                        return (
+                          <li
+                            key={key}
+                            className={`${
+                              canEditMetadata
+                                ? 'flex flex-col gap-2 border-b border-[color:var(--jk-hairline)] px-1 py-3 transition hover:bg-white/[0.03] sm:flex-row sm:items-center sm:gap-3'
+                                : 'flex items-center gap-3 border-b border-[color:var(--jk-hairline)] px-1 py-3 transition hover:bg-white/[0.03]'
+                            }${explicitBlocked ? ' opacity-60' : ''}`}
                           >
-                            {addingNext === key ? (
-                              '…'
-                            ) : (
-                              <>
-                                <SkipIcon className="h-3.5 w-3.5" />
-                                <span>A seguir</span>
-                              </>
-                            )}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void add(result)}
-                          disabled={busy || Boolean(block)}
-                          title={block?.title}
-                          aria-label={block ? `${display.title} indisponível: ${block.title}` : undefined}
-                          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-zinc-400"
-                        >
-                          {adding === key ? '…' : block ? block.buttonLabel : '+ Fila'}
-                        </button>
+                            <div className="flex min-w-0 flex-1 items-center gap-3">
+                              <Cover src={result.thumbnail} alt={display.title} className="h-14 w-14 shrink-0 rounded-lg" />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  {result.explicit && (
+                                    <ExplicitBadge variant={explicitBlocked ? 'blocked' : 'default'} size="xs" />
+                                  )}
+                                  <p className="line-clamp-2 font-medium leading-snug">{display.title}</p>
+                                </div>
+                                <p className="truncate text-xs text-zinc-400">
+                                  {display.artist || '—'} · {formatTime(result.durationSec)}
+                                </p>
+                                {explicitBlocked && (
+                                  <p className="mt-0.5 text-[11px] font-medium text-red-300/90">Bloqueada pelo Host</p>
+                                )}
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                  {canEditMetadata && (
+                                    <SourceBadge
+                                      source={result.source}
+                                      sources={result.availableSources}
+                                      cached={result.cached}
+                                      unavailable={result.playable === false}
+                                    />
+                                  )}
+                                  {cachedInLibrary && (
+                                    <span className="whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                                      toca na hora
+                                    </span>
+                                  )}
+                                  <GenreBadges genre={result.genre} subgenre={canEditMetadata ? result.subgenre : null} />
+                                </div>
+                              </div>
+                            </div>
+                            <div className="relative flex shrink-0 flex-wrap items-center justify-end gap-2">
+                              {canEditMetadata && (
+                                <button
+                                  type="button"
+                                  onClick={() => void addPlayNext(result)}
+                                  disabled={busy}
+                                  title="Tocar a seguir"
+                                  aria-label={`Tocar a seguir ${display.title}`}
+                                  className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/35 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25 disabled:opacity-50"
+                                >
+                                  {addingNext === key ? (
+                                    '…'
+                                  ) : (
+                                    <>
+                                      <SkipIcon className="h-3.5 w-3.5" />
+                                      <span>A seguir</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              {explicitBlocked ? (
+                                <button
+                                  type="button"
+                                  disabled
+                                  title={block.title}
+                                  aria-label={`${display.title} bloqueada pelo Host`}
+                                  className="inline-flex min-h-11 min-w-11 shrink-0 cursor-not-allowed items-center justify-center rounded-xl border border-red-400/25 bg-red-500/10 text-red-300/80"
+                                >
+                                  <LockIcon className="h-4 w-4" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void add(result)}
+                                  disabled={busy || Boolean(block)}
+                                  title={block?.title}
+                                  aria-label={block ? `${display.title} indisponível: ${block.title}` : undefined}
+                                  className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-zinc-900 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-zinc-400"
+                                >
+                                  {adding === key ? '…' : block ? block.buttonLabel : '+ Fila'}
+                                </button>
+                              )}
                         {hasCardMenu && (
                           <div className="relative">
                             <button
@@ -2005,7 +2223,10 @@ export const Remote = ({
                     </li>
                   );
                 })}
-              </ul>
+                    </ul>
+                  </>
+                );
+              })()}
             </>
           )}
         </section>
@@ -2222,6 +2443,15 @@ export const Remote = ({
             drag={canEditMetadata ? queueReorder.dragProps : undefined}
             isSpotifyOutput={isSpotifyOutput}
             emptyMessage={predictedUpNext ? null : 'A fila está vazia. Peça uma música!'}
+            explicitFilterBlockActive={Boolean(effectiveExplicitFilter?.blockExplicit)}
+            onClearExplicitQueue={canEditMetadata ? handleClearExplicitQueue : undefined}
+            clearExplicitBusy={clearExplicitBusy}
+            onMarkExplicit={
+              canEditMetadata
+                ? (entry, explicit, removeFromQueue) =>
+                    handleMarkTrackExplicit(entry.trackId, explicit, { removeFromQueue })
+                : undefined
+            }
           />
           {predictedUpNext && (
             <div
@@ -2271,9 +2501,17 @@ export const Remote = ({
                     className="h-14 w-14 shrink-0 rounded-2xl border border-white/10 shadow-lg"
                   />
                   <div className="min-w-0 flex-1">
-                    <h2 className="jk-font-display line-clamp-1 text-base font-bold text-white">
-                      {currentDisplay.title}
-                    </h2>
+                    <div className="flex items-center gap-1.5">
+                      {current.track.explicit && (
+                        <ExplicitBadge
+                          variant={effectiveExplicitFilter?.blockExplicit ? 'blocked' : 'default'}
+                          size="xs"
+                        />
+                      )}
+                      <h2 className="jk-font-display line-clamp-1 text-base font-bold text-white">
+                        {currentDisplay.title}
+                      </h2>
+                    </div>
                     <p className="truncate text-xs text-zinc-300">{currentDisplay.artist || '—'}</p>
                     <div className="mt-1.5 flex items-center gap-2">
                       <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
@@ -2310,6 +2548,44 @@ export const Remote = ({
                     </div>
                   )}
                 </div>
+                {canEditMetadata && !isSpotifyFollow && (
+                  <div
+                    data-testid="mobile-host-explicit-actions"
+                    className="flex flex-wrap items-center gap-2 pt-0.5"
+                  >
+                    {!current.track.explicit &&
+                      (current.track.explicitSource == null || current.track.explicitSource === 'unknown') && (
+                        <span className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-zinc-300">
+                          Sem tag nas bases
+                        </span>
+                      )}
+                    <button
+                      type="button"
+                      disabled={markExplicitBusy}
+                      onClick={() =>
+                        void handleMarkTrackExplicit(current.track.id, !current.track.explicit, {
+                          skipIfPlaying: false,
+                        })
+                      }
+                      className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-50"
+                    >
+                      <span>{current.track.explicit ? 'Remover E' : 'Marcar explícita'}</span>
+                    </button>
+                    {!current.track.explicit && (
+                      <button
+                        type="button"
+                        disabled={markExplicitBusy}
+                        onClick={() =>
+                          void handleMarkTrackExplicit(current.track.id, true, { skipIfPlaying: true })
+                        }
+                        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-red-400/35 bg-red-500/15 px-3 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 disabled:opacity-50"
+                      >
+                        <SkipIcon className="h-3.5 w-3.5" />
+                        <span>Explícita e pular</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {canEditMetadata && (
@@ -2629,7 +2905,15 @@ export const Remote = ({
                 className="h-10 w-10 shrink-0 rounded-xl"
               />
               <div className="min-w-0 flex-1">
-                <p className="jk-font-display truncate text-sm font-semibold text-white">{currentDisplay.title}</p>
+                <div className="flex items-center gap-1.5">
+                  {current.track.explicit && (
+                    <ExplicitBadge
+                      variant={effectiveExplicitFilter?.blockExplicit ? 'blocked' : 'default'}
+                      size="xs"
+                    />
+                  )}
+                  <p className="jk-font-display truncate text-sm font-semibold text-white">{currentDisplay.title}</p>
+                </div>
                 <p className="truncate text-xs text-zinc-300">{currentDisplay.artist || '—'}</p>
               </div>
             </button>
@@ -2670,6 +2954,13 @@ export const Remote = ({
           }}
         />
       )}
+      <ExplicitOverrideModal
+        target={explicitOverrideTarget}
+        busy={explicitOverrideBusy}
+        onClose={() => setExplicitOverrideTarget(null)}
+        onConfirm={handleConfirmExplicitOverride}
+        onUnmarkExplicit={handleUnmarkExplicitOverride}
+      />
       <DeleteTracksConfirmModal
         target={deleteTarget}
         busy={deleteBusy}
@@ -2709,6 +3000,9 @@ export const Remote = ({
           onToggleStandby={toggleStandby}
           guestLimits={effectiveGuestLimits}
           onUpdateGuestLimits={updateGuestLimits}
+          explicitFilter={effectiveExplicitFilter}
+          explicitQueuedCount={listedQueue.filter((e) => e.track.explicit).length}
+          currentTrackExplicit={Boolean(current?.track.explicit)}
           network={network}
           downloadsActive={hostDownloadsActive}
           returnFocusTo={hostPanelTriggerRef.current}
