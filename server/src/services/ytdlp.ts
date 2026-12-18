@@ -55,6 +55,7 @@ interface YtEntry {
   track?: string;
   album?: string;
   duration?: number;
+  age_limit?: number | null;
   thumbnail?: string;
   thumbnails?: YtThumbnail[];
 }
@@ -80,12 +81,13 @@ function pickBestThumbnail(thumbnail?: string, thumbnails?: YtThumbnail[]): stri
 export function entryToResult(entry: YtEntry): SearchResult {
   const bestThumb =
     pickBestThumbnail(entry.thumbnail, entry.thumbnails) ?? `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`;
-  const { title, artist } = normalizeYoutubeMetadata({
+  const { title, artist, explicit: titleExplicit } = normalizeYoutubeMetadata({
     title: entry.title ?? entry.id,
     track: entry.track,
     artist: entry.artist,
     channel: entry.channel ?? entry.uploader,
   });
+  const explicit = typeof entry.age_limit === 'number' && entry.age_limit >= 18 ? true : titleExplicit;
   return {
     source: 'youtube',
     sourceId: entry.id,
@@ -94,6 +96,7 @@ export function entryToResult(entry: YtEntry): SearchResult {
     album: entry.album ?? null,
     durationSec: typeof entry.duration === 'number' ? Math.round(entry.duration) : null,
     thumbnail: bestThumb,
+    ...(explicit !== undefined ? { explicit } : {}),
   };
 }
 

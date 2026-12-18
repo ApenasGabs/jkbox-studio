@@ -31,6 +31,7 @@ interface SpotifyTrack {
   uri: string;
   name: string;
   duration_ms?: number | null;
+  explicit?: boolean;
   artists: { id?: string; name: string }[];
   album?: { name: string; release_date?: string; images?: { url: string; width?: number }[] };
   type?: string;
@@ -185,6 +186,7 @@ export function spotifyTrackToResult(track: SpotifyTrack): SearchResult {
     durationSec,
     thumbnail: [...images].sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]?.url ?? null,
     spotifyUri: track.uri,
+    ...(typeof track.explicit === 'boolean' ? { explicit: track.explicit } : {}),
   };
 }
 
@@ -451,18 +453,22 @@ export class SpotifyService {
   }
 
   /** Fetches Spotify artist genres (and album release year) for a track ID using app or user auth. */
-  async getTrackArtistGenres(id: string): Promise<{ genres: string[]; year: number | null; artistName?: string }> {
+  async getTrackArtistGenres(
+    id: string,
+  ): Promise<{ genres: string[]; year: number | null; artistName?: string; explicit?: boolean }> {
     this.requireConfigured();
     const track = await this.api<SpotifyTrack>(`/tracks/${encodeURIComponent(id)}`);
     const yearMatch = track.album?.release_date?.match(/^(\d{4})\b/);
     const year = yearMatch ? Number(yearMatch[1]) : null;
+    const explicitField = typeof track.explicit === 'boolean' ? { explicit: track.explicit } : {};
     const primaryArtist = track.artists?.[0];
-    if (!primaryArtist?.id) return { genres: [], year, artistName: primaryArtist?.name };
+    if (!primaryArtist?.id) return { genres: [], year, artistName: primaryArtist?.name, ...explicitField };
     const artist = await this.api<SpotifyArtist>(`/artists/${encodeURIComponent(primaryArtist.id)}`);
     return {
       genres: Array.isArray(artist.genres) ? artist.genres : [],
       year: year && year >= 1000 && year <= 2100 ? year : null,
       artistName: artist.name || primaryArtist.name,
+      ...explicitField,
     };
   }
 

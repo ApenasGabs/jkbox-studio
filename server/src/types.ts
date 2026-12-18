@@ -1,5 +1,33 @@
 export type TrackSource = 'youtube' | 'spotify' | 'local' | 'deezer';
 export type TrackStatus = 'pending' | 'downloading' | 'ready' | 'error';
+export type ExplicitSource = 'manual' | 'spotify' | 'deezer' | 'itunes' | 'youtube' | 'lyrics' | 'unknown';
+
+export interface ExplicitFilterConfig {
+  /** When true, disables explicit tracks for guests, playlists, and Auto-DJ. */
+  blockExplicit: boolean;
+  /** When true (with blockExplicit active), hides explicit tracks instead of showing them blocked with E badge. */
+  hideExplicitWhenBlocked: boolean;
+  /** When true, activating blockExplicit removes pending explicit tracks from the queue. */
+  autoRemoveQueuedOnBlock: boolean;
+}
+
+export interface ExplicitDetectSummary {
+  processed: number;
+  markedExplicit: number;
+  markedClean: number;
+  unknown: number;
+  skippedManual: number;
+  bySource: Partial<Record<ExplicitSource, number>>;
+}
+
+export interface ExplicitLibraryStats {
+  total: number;
+  explicit: number;
+  clean: number;
+  unknown: number;
+  pending: number;
+  manual: number;
+}
 
 /** Download scheduler levels, most urgent first (#101). */
 export const DOWNLOAD_PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const;
@@ -38,6 +66,9 @@ export interface Track {
   subgenre: string | null;
   /** True when the Host manually edited genre/subgenre (protected from auto-categorization). */
   genreManual: boolean;
+  explicit: boolean;
+  explicitManual: boolean;
+  explicitSource: ExplicitSource | null;
   year: number | null;
   trackNumber: number | null;
   durationSec: number | null;
@@ -79,6 +110,7 @@ export interface SearchResult {
   playable?: boolean;
   /** All available sources for this song when grouped in unified search (#95). */
   availableSources?: TrackSource[];
+  explicit?: boolean;
 }
 
 /** Editable catalog metadata of a track (PATCH /api/tracks/:id/metadata). */
@@ -90,6 +122,7 @@ export interface TrackMetadataPatch {
   subgenre?: string | null;
   year?: number | null;
   trackNumber?: number | null;
+  explicit?: boolean;
 }
 
 /** Payload for updating a track's YouTube video or Spotify track link (PATCH /api/tracks/:id/links). */

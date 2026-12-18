@@ -155,7 +155,10 @@ describe('migration v4', () => {
         .replace(/,\s*year INTEGER/, '')
         .replace(/,\s*track_number INTEGER/, '')
         .replace(/,\s*download_priority TEXT/, '')
-        .replace(/,\s*thumbnail_source TEXT/, '') + ';',
+        .replace(/,\s*thumbnail_source TEXT/, '')
+        .replace(/,\s*explicit INTEGER NOT NULL DEFAULT 0/, '')
+        .replace(/,\s*explicit_manual INTEGER NOT NULL DEFAULT 0/, '')
+        .replace(/,\s*explicit_source TEXT/, '') + ';',
     );
     raw.exec(`INSERT INTO tracks (id, source, source_id, title, created_at) VALUES ('t1', 'local', '/a.mp3', 'Old', 1)`);
     raw.exec('CREATE TABLE queue (id INTEGER PRIMARY KEY); CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);');
@@ -163,7 +166,7 @@ describe('migration v4', () => {
     raw.close();
 
     const db = openDb(file);
-    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(10);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(11);
     const cols = (db.prepare('PRAGMA table_info(tracks)').all() as { name: string }[]).map((c) => c.name);
     expect(cols).toEqual(
       expect.arrayContaining(['genre', 'subgenre', 'genre_manual', 'year', 'track_number', 'video_path', 'thumbnail_source']),

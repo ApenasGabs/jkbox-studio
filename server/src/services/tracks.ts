@@ -10,6 +10,8 @@ import type {
   CatalogArtistDetail,
   CatalogCategory,
   CatalogSubcategory,
+  ExplicitLibraryStats,
+  ExplicitSource,
   SearchResult,
   Track,
   TrackMetadataPatch,
@@ -25,6 +27,9 @@ export interface LocalTrackMeta {
   genre?: string | null;
   subgenre?: string | null;
   genreManual?: boolean;
+  explicit?: boolean;
+  explicitManual?: boolean;
+  explicitSource?: ExplicitSource | null;
   year?: number | null;
   trackNumber?: number | null;
   durationSec?: number | null;
@@ -56,6 +61,9 @@ interface TrackRow {
   genre: string | null;
   subgenre: string | null;
   genre_manual: number;
+  explicit: number;
+  explicit_manual: number;
+  explicit_source: ExplicitSource | null;
   year: number | null;
   track_number: number | null;
   duration_sec: number | null;
@@ -82,6 +90,9 @@ function toTrack(row: TrackRow): Track {
     genre: row.genre ?? null,
     subgenre: row.subgenre ?? null,
     genreManual: row.genre_manual === 1,
+    explicit: row.explicit === 1,
+    explicitManual: row.explicit_manual === 1,
+    explicitSource: row.explicit_source ?? null,
     year: row.year ?? null,
     trackNumber: row.track_number ?? null,
     durationSec: row.duration_sec,
@@ -176,15 +187,23 @@ export class TrackRepository {
     const normalized =
       result.source === 'youtube'
         ? normalizeYoutubeMetadata({ title: result.title, artist: result.artist })
-        : { title: result.title, artist: result.artist ?? '' };
+        : { title: result.title, artist: result.artist ?? '', explicit: undefined };
     const id = randomUUID();
     const initialThumb = result.thumbnail ?? null;
     const initialSource = initialThumb && /^https?:\/\//i.test(initialThumb) ? initialThumb : null;
+    const resolvedExplicit = result.explicit ?? normalized.explicit;
+    const explicitVal = resolvedExplicit ? 1 : 0;
+    const explicitSource: ExplicitSource | null =
+      resolvedExplicit === undefined
+        ? null
+        : result.source === 'spotify' || result.source === 'deezer' || result.source === 'youtube'
+          ? result.source
+          : null;
     this.db
       .prepare(
         `INSERT INTO tracks (id, source, source_id, title, artist, album, duration_sec, thumbnail, thumbnail_source,
-          youtube_id, spotify_uri, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+          youtube_id, spotify_uri, explicit, explicit_manual, explicit_source, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'pending', ?)`,
       )
       .run(
         id,
@@ -198,6 +217,8 @@ export class TrackRepository {
         initialSource,
         result.source === 'youtube' ? result.sourceId : null,
         result.spotifyUri ?? null,
+        explicitVal,
+        explicitSource,
         Date.now(),
       );
     return this.get(id)!;
@@ -225,9 +246,10 @@ export class TrackRepository {
     const id = randomUUID();
     this.db
       .prepare(
-        `INSERT INTO tracks (id, source, source_id, title, artist, album, genre, subgenre, genre_manual, year, track_number, duration_sec,
+        `INSERT INTO tracks (id, source, source_id, title, artist, album, genre, subgenre, genre_manual,
+          explicit, explicit_manual, explicit_source, year, track_number, duration_sec,
           file_path, status, progress, created_at)
-         VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', 1, ?)`,
+         VALUES (?, 'local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', 1, ?)`,
       )
       .run(
         id,
@@ -238,6 +260,9 @@ export class TrackRepository {
         meta.genre ?? null,
         meta.subgenre ?? null,
         meta.genreManual ? 1 : 0,
+        meta.explicit ? 1 : 0,
+        meta.explicitManual ? 1 : 0,
+        meta.explicitSource ?? null,
         meta.year ?? null,
         meta.trackNumber ?? null,
         meta.durationSec ?? null,
@@ -263,6 +288,8 @@ export class TrackRepository {
         | 'thumbnail'
         | 'thumbnailSource'
         | 'genreManual'
+        | 'explicitManual'
+        | 'explicitSource'
       >
     > &
       TrackMetadataPatch,
@@ -284,6 +311,9 @@ export class TrackRepository {
       genre: 'genre',
       subgenre: 'subgenre',
       genreManual: 'genre_manual',
+      explicit: 'explicit',
+      explicitManual: 'explicit_manual',
+      explicitSource: 'explicit_source',
       year: 'year',
       trackNumber: 'track_number',
     };
@@ -292,7 +322,7 @@ export class TrackRepository {
     const sql = `UPDATE tracks SET ${entries.map(([key]) => `${columns[key]} = ?`).join(', ')} WHERE id = ?`;
     this.db.prepare(sql).run(
       ...entries.map(([key, value]) => {
-        if (key === 'genreManual') return value ? 1 : 0;
+        if (key === 'genreManual' || key === 'explicit' || key === 'explicitManual') return value ? 1 : 0;
         return (value ?? null) as string | number | null;
       }),
       id,
@@ -649,6 +679,68 @@ export class TrackRepository {
       )
       .get() as { count: number };
     return { candidates: rows.map(toTrack), skippedManual: skippedRow.count };
+  }
+
+  /** Returns tracks eligible for automatic explicit-content detection (never overwrites `explicit_manual = 1`). */
+  listTracksForExplicitDetection(options: { force?: boolean } = {}): { candidates: Track[]; skippedManual: number } {
+    const scope = `(${READY} OR source = 'spotify')`;
+    const rows = options.force
+      ? (this.db
+          .prepare(
+            `SELECT * FROM tracks
+              WHERE ${scope}
+                AND explicit_manual = 0
+              ORDER BY created_at DESC`,
+          )
+          .all() as unknown as TrackRow[])
+      : (this.db
+          .prepare(
+            `SELECT * FROM tracks
+              WHERE ${scope}
+                AND explicit_manual = 0
+                AND explicit_source IS NULL
+              ORDER BY created_at DESC`,
+          )
+          .all() as unknown as TrackRow[]);
+    const skippedRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM tracks
+          WHERE ${scope} AND explicit_manual = 1`,
+      )
+      .get() as { count: number };
+    return { candidates: rows.map(toTrack), skippedManual: skippedRow.count };
+  }
+
+  /** Summary counts of explicit-content classification across playable/Spotify tracks. */
+  getExplicitStats(): ExplicitLibraryStats {
+    const row = this.db
+      .prepare(
+        `SELECT
+           COUNT(*) AS total,
+           SUM(CASE WHEN explicit = 1 THEN 1 ELSE 0 END) AS explicit,
+           SUM(CASE WHEN explicit = 0 AND explicit_source IS NOT NULL AND explicit_source != 'unknown' THEN 1 ELSE 0 END) AS clean,
+           SUM(CASE WHEN explicit_source = 'unknown' THEN 1 ELSE 0 END) AS unknown,
+           SUM(CASE WHEN explicit_source IS NULL THEN 1 ELSE 0 END) AS pending,
+           SUM(CASE WHEN explicit_manual = 1 THEN 1 ELSE 0 END) AS manual
+         FROM tracks
+         WHERE ${READY} OR source = 'spotify'`,
+      )
+      .get() as {
+      total: number;
+      explicit: number | null;
+      clean: number | null;
+      unknown: number | null;
+      pending: number | null;
+      manual: number | null;
+    };
+    return {
+      total: row.total ?? 0,
+      explicit: row.explicit ?? 0,
+      clean: row.clean ?? 0,
+      unknown: row.unknown ?? 0,
+      pending: row.pending ?? 0,
+      manual: row.manual ?? 0,
+    };
   }
 
   /** Albums grouped by (album, artist), optionally filtered by text, category or artist. */

@@ -51,5 +51,6 @@ export function sanitizeResult(input: unknown): SearchResult | null {
     spotifyUri,
   };
   if (typeof raw.trackId === 'string' && raw.trackId) result.trackId = raw.trackId.slice(0, 64);
+  if (typeof raw.explicit === 'boolean') result.explicit = raw.explicit;
   return result;
 }

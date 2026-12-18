@@ -131,6 +131,13 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE tracks ADD COLUMN thumbnail_source TEXT;
   `,
+  // v11 — explicit content flag, manual lock, and detection source (#208).
+  `
+  ALTER TABLE tracks ADD COLUMN explicit INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tracks ADD COLUMN explicit_manual INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tracks ADD COLUMN explicit_source TEXT;
+  CREATE INDEX IF NOT EXISTS idx_tracks_explicit ON tracks (explicit);
+  `,
 ];
 
 export function openDb(file: string): Db {

@@ -119,6 +119,7 @@ export function createJukebox(config: Config, overrides: ContainerOverrides = {}
     overrides.fetchFn,
     overrides.log,
     (queued) => jukebox!.syncQueuedBatch(queued),
+    () => jukebox!.explicitFilter.blockExplicit,
   );
   return jukebox;
 }

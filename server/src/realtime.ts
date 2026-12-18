@@ -17,6 +17,7 @@ import {
 } from './services/youtubeRemoteLogin.js';
 import {
   type AutoDjConfig,
+  type ExplicitFilterConfig,
   type PlaybackOutput,
   REACTION_EMOJIS,
   type ReactionEmoji,
@@ -63,6 +64,7 @@ export type ServerMessage =
       smartShuffle: SmartShuffleState;
       kioskSettings: KioskSettings;
       guestLimits: GuestLimitsConfig;
+      explicitFilter: ExplicitFilterConfig;
       standby: boolean;
     }
   | { type: 'standby'; standby: boolean }
@@ -71,6 +73,7 @@ export type ServerMessage =
   | { type: 'smart_shuffle'; smartShuffle: SmartShuffleState }
   | { type: 'kiosk_settings'; kioskSettings: KioskSettings }
   | { type: 'guest_limits'; guestLimits: GuestLimitsConfig }
+  | { type: 'explicit_filter'; explicitFilter: ExplicitFilterConfig }
   | { type: 'progress'; positionSec: number; paused: boolean }
   | { type: 'download'; trackId: string; status: string; progress: number; error: string | null }
   | { type: 'download_queue'; activeCount: number }
@@ -207,6 +210,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         smartShuffle: jukebox.smartShuffleState,
         kioskSettings: jukebox.kioskSettings,
         guestLimits: jukebox.guestLimits,
+        explicitFilter: jukebox.explicitFilter,
         standby: jukebox.standby,
       });
     });
@@ -229,6 +233,9 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
   jukebox.on('kiosk_settings', onKioskSettings);
   const onGuestLimits = (guestLimits: GuestLimitsConfig) => broadcast({ type: 'guest_limits', guestLimits });
   jukebox.on('guest_limits', onGuestLimits);
+  const onExplicitFilter = (explicitFilter: ExplicitFilterConfig) =>
+    broadcast({ type: 'explicit_filter', explicitFilter });
+  jukebox.on('explicit_filter', onExplicitFilter);
   const onSmartShuffle = (smartShuffle: SmartShuffleState) =>
     broadcast({ type: 'smart_shuffle', smartShuffle });
   jukebox.on('smart_shuffle', onSmartShuffle);
@@ -314,6 +321,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
         smartShuffle: jukebox.smartShuffleState,
         kioskSettings: jukebox.kioskSettings,
         guestLimits: jukebox.guestLimits,
+        explicitFilter: jukebox.explicitFilter,
         standby: jukebox.standby,
       } satisfies ServerMessage),
     );
@@ -522,6 +530,7 @@ export function attachRealtime(server: Server, jukebox: Jukebox, options: Realti
     jukebox.off('kiosk_control', onKioskControl);
     jukebox.off('kiosk_settings', onKioskSettings);
     jukebox.off('guest_limits', onGuestLimits);
+    jukebox.off('explicit_filter', onExplicitFilter);
     jukebox.off('smart_shuffle', onSmartShuffle);
     jukebox.off('library_deleted', onLibraryDeleted);
     jukebox.off('follow', onSpotifyFollow);
