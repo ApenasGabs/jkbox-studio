@@ -237,31 +237,14 @@ function errorDetail(err: unknown): string {
   return err instanceof YtdlpError ? `${err.kind}: ${err.detail}` : errorMessage(err);
 }
 
-function normalizePlaybackOutput(
-  raw: unknown,
-  spotifyConnected: boolean,
-  spotifyReadAuthorized = true,
-): PlaybackOutput {
-  if (!spotifyConnected || !raw || typeof raw !== 'object') return { type: 'local' };
-  const candidate = raw as { type?: unknown; deviceId?: unknown; deviceName?: unknown };
-  if (candidate.type === 'spotify' && typeof candidate.deviceId === 'string' && candidate.deviceId.trim()) {
-    return {
-      type: 'spotify',
-      deviceId: candidate.deviceId.trim(),
-      deviceName:
-        typeof candidate.deviceName === 'string' && candidate.deviceName.trim()
-          ? candidate.deviceName.trim()
-          : 'Spotify Connect',
-    };
-  }
-  if (candidate.type === 'spotify_follow' && spotifyReadAuthorized) {
-    return {
-      type: 'spotify_follow',
-      deviceName:
-        typeof candidate.deviceName === 'string' && candidate.deviceName.trim()
-          ? candidate.deviceName.trim()
-          : null,
-    };
+/**
+ * Resolves the boot-time playback output.
+ * Always defaults to `spotify_follow` whenever Spotify is connected with `user-read-playback-state`
+ * so the kiosk wakes up in "Aguardando Spotify" mode, regardless of the previous session's output.
+ */
+function resolveBootPlaybackOutput(spotifyConnected: boolean, spotifyReadAuthorized: boolean): PlaybackOutput {
+  if (spotifyConnected && spotifyReadAuthorized) {
+    return { type: 'spotify_follow', deviceName: null };
   }
   return { type: 'local' };
 }
@@ -317,11 +300,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private _standby: boolean;
   private autoStandbyTimer: NodeJS.Timeout | null = null;
   private standbyEnteredAtMs = 0;
+  private standbyFollowSuppressWakeUri: string | null = null;
   private standbyPowerMonitorTimer: NodeJS.Timeout | null = null;
   private standbyPowerCheckInFlight = false;
   public standbyTransitionGraceMs = 5_000;
   public standbyPowerPollMs = 3_000;
-  public standbySpotifyPollMs = 60_000;
+  public standbySpotifyPollMs = 15_000;
   public displayPower: DisplayPowerService = new DisplayPowerService();
   private autocategorizeInFlight: Promise<AutocategorizeSummary> | null = null;
   private autocategorizeInFlightForce = false;
@@ -374,8 +358,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       this.settings?.set('autoDjMode', 'vibe');
       this.settings?.set('autoDjPlaylistId', null);
     }
-    this._playbackOutput = normalizePlaybackOutput(
-      this.settings?.get<unknown>('playback_output'),
+    this._playbackOutput = resolveBootPlaybackOutput(
       spotify.connected,
       spotify.playbackReadAuthorized,
     );
@@ -560,6 +543,14 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
     if (on) {
       this.standbyEnteredAtMs = Date.now();
+      if (changed) {
+        const alreadyPlayingFollow =
+          this._playbackOutput.type === 'spotify_follow' &&
+          this.followNowPlayingUri !== null &&
+          !this.followPaused;
+        this.standbyFollowSuppressWakeUri =
+          reason !== 'auto_standby' && alreadyPlayingFollow ? this.followNowPlayingUri : null;
+      }
       const np = this.queue.state().nowPlaying;
       if (this._playbackOutput.type === 'local' && np && !np.paused) {
         this.queue.reportProgress(np.positionSec, true);
@@ -570,6 +561,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       void this.displayPower.setPower('off');
       this.startStandbyPowerMonitor();
     } else {
+      this.standbyFollowSuppressWakeUri = null;
       this.stopStandbyPowerMonitor();
       void this.displayPower.setPower('on');
     }
@@ -1600,7 +1592,11 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         if (hadState) {
           this.emit('follow', this.spotifyFollowState);
         }
-        nextDelayMs = this.followIdlePollMs;
+        if (this._standby) {
+          this.standbyFollowSuppressWakeUri = null;
+        }
+        this.refreshAutoStandbyTimer();
+        nextDelayMs = this._standby ? Math.max(this.followIdlePollMs, this.standbySpotifyPollMs) : this.followIdlePollMs;
         return;
       }
 
@@ -1643,6 +1639,19 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       } else {
         this.emit('follow_progress', this.followPositionSec, this.followPaused);
       }
+
+      if (this._standby) {
+        if (!playback.isPlaying) {
+          this.standbyFollowSuppressWakeUri = null;
+        } else if (this.standbyFollowSuppressWakeUri !== null && uri === this.standbyFollowSuppressWakeUri) {
+          // Manual standby started while this track was already playing: keep sleeping until pause/stop/track change.
+        } else {
+          this.standbyFollowSuppressWakeUri = null;
+          this.wakeFromStandby('spotify_follow_playback');
+        }
+      }
+
+      this.refreshAutoStandbyTimer();
 
       const baseDelayMs = playback.isPlaying ? this.spotifyPollIntervalMs : this.followIdlePollMs;
       nextDelayMs = this._standby ? Math.max(baseDelayMs, this.standbySpotifyPollMs) : baseDelayMs;

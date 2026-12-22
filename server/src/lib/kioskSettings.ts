@@ -62,7 +62,7 @@ export const DEFAULT_KIOSK_SETTINGS: KioskSettings = {
   videoLyricsOverlay: false,
   reactionsEnabled: true,
   qrAddressMode: null,
-  autoStandbyMinutes: 0,
+  autoStandbyMinutes: 10,
   localRadioMode: false,
   localRadioDelaySec: LOCAL_RADIO_DEFAULT_DELAY_SEC,
   gesture: { ...DEFAULT_KIOSK_GESTURE_SETTINGS },

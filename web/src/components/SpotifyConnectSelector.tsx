@@ -239,8 +239,8 @@ export function SpotifyConnectSelector({
                   ? 'Áudio e clipe direto neste equipamento'
                   : playbackOutput.type === 'spotify_follow'
                     ? playbackOutput.deviceName
-                      ? `Observando ${playbackOutput.deviceName} · sem interferir`
-                      : 'Observando dispositivo externo'
+                      ? `Observando ${playbackOutput.deviceName} · padrão ao ligar`
+                      : 'Aguardando Spotify (padrão ao ligar) · acorda a tela ao tocar'
                     : 'Spotify Connect'}
               </p>
             </div>
@@ -309,8 +309,8 @@ export function SpotifyConnectSelector({
                 <p className="truncate text-sm font-semibold">Acompanhar Spotify (Espelho)</p>
                 <p className="text-[11px] text-zinc-400">
                   {playbackOutput.type === 'spotify_follow' && playbackOutput.deviceName
-                    ? `Observando ${playbackOutput.deviceName} · baixa vídeo + áudio sem interferir`
-                    : 'Observa qualquer dispositivo, baixa vídeo + áudio e exibe clipes sem interferir'}
+                    ? `Observando ${playbackOutput.deviceName} · padrão ao ligar · baixa vídeo + áudio sem interferir`
+                    : 'Padrão ao ligar com Spotify conectado · observa, baixa vídeo + áudio e acorda a tela ao tocar'}
                 </p>
               </div>
             </div>

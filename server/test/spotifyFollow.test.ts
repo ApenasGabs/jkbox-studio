@@ -470,4 +470,155 @@ describe('Spotify Follow (passive companion mode)', () => {
 
     jukebox.stop();
   });
+
+  it('always boots into spotify_follow when Spotify is connected with read scope, regardless of saved local/spotify output, and falls back to local otherwise', async () => {
+    const fake = fakeSpotifyFollowApi({
+      tokenScope: READ_ONLY_SCOPE,
+      playback: null,
+    });
+    const { config, jukebox } = setup(SPOTIFY_ENV, fake.fetchFn);
+    // Disconnected at boot -> fallback to local
+    expect(jukebox.playbackOutput).toEqual({ type: 'local' });
+
+    const app = createApp({ config, jukebox });
+    await connectSpotify(app);
+
+    // Explicitly switch to local (persisted in SQLite) and stop
+    await request(app).post('/api/spotify/device').send({ deviceId: null }).expect(200);
+    expect(jukebox.playbackOutput).toEqual({ type: 'local' });
+    jukebox.stop();
+
+    // Reboot with Spotify connected + read scope -> must boot in spotify_follow without starting local queue/Auto-DJ
+    const rebooted = createJukebox(config, {
+      media: new FakeMedia(),
+      fetchFn: fake.fetchFn,
+      log: () => {},
+    });
+    expect(rebooted.playbackOutput).toEqual({ type: 'spotify_follow', deviceName: null });
+    rebooted.setAutoDjEnabled(true);
+    rebooted.syncStartupPlayback();
+    expect(rebooted.queue.state().nowPlaying).toBeNull();
+    expect(rebooted.queue.state().queue).toHaveLength(0);
+    rebooted.stop();
+
+    // Reboot without user-read-playback-state scope -> safe fallback to local
+    const noScope = fakeSpotifyFollowApi({
+      tokenScope: 'user-read-email',
+      playback: null,
+    });
+    const { config: noScopeCfg, jukebox: noScopeJb } = setup(SPOTIFY_ENV, noScope.fetchFn);
+    const noScopeApp = createApp({ config: noScopeCfg, jukebox: noScopeJb });
+    await connectSpotify(noScopeApp);
+    noScopeJb.stop();
+
+    const rebootedNoScope = createJukebox(noScopeCfg, {
+      media: new FakeMedia(),
+      fetchFn: noScope.fetchFn,
+      log: () => {},
+    });
+    expect(rebootedNoScope.playbackOutput).toEqual({ type: 'local' });
+    rebootedNoScope.stop();
+  });
+
+  it('triggers auto-standby when idle/paused in spotify_follow and auto-wakes on playback with manual standby loop protection', async () => {
+    const t1 = spTrack('sp-wake-1', 'Digital Love');
+    const t2 = spTrack('sp-wake-2', 'Harder Better');
+    const fake = fakeSpotifyFollowApi({
+      tokenScope: READ_ONLY_SCOPE,
+      playback: null,
+    });
+
+    const { config, jukebox } = setup(SPOTIFY_ENV, fake.fetchFn);
+    jukebox.setSpotifyFollowPollIntervals(60_000, 60_000, 60_000);
+    const app = createApp({ config, jukebox });
+    await connectSpotify(app);
+
+    vi.useFakeTimers();
+    jukebox.updateKioskSettings({ autoStandbyMinutes: 1 });
+    await jukebox.setSpotifyFollowMode();
+    await jukebox.pollSpotifyFollow();
+    expect(jukebox.standby).toBe(false);
+
+    // 1) Idle (204) for autoStandbyMinutes -> enters auto_standby
+    await vi.advanceTimersByTimeAsync(60_500);
+    expect(jukebox.standby).toBe(true);
+
+    // 2) Spotify starts playing while in auto_standby -> auto-wakes!
+    fake.setPlayback({
+      is_playing: true,
+      progress_ms: 5_000,
+      device: {
+        id: 'spk-1',
+        name: 'Sala',
+        type: 'Speaker',
+        is_active: true,
+        is_restricted: false,
+        volume_percent: 80,
+      },
+      item: t1,
+    });
+    await jukebox.pollSpotifyFollow();
+    expect(jukebox.standby).toBe(false);
+
+    // 3) Manual standby while t1 is ALREADY playing -> loop protection must NOT wake for continuous t1
+    jukebox.setStandby(true, 'manual');
+    expect(jukebox.standby).toBe(true);
+    await jukebox.pollSpotifyFollow();
+    expect(jukebox.standby).toBe(true);
+
+    // 4) Track changes to t2 while in manual standby -> wakes up!
+    fake.setPlayback({
+      is_playing: true,
+      progress_ms: 1_000,
+      device: {
+        id: 'spk-1',
+        name: 'Sala',
+        type: 'Speaker',
+        is_active: true,
+        is_restricted: false,
+        volume_percent: 80,
+      },
+      item: t2,
+    });
+    await jukebox.pollSpotifyFollow();
+    expect(jukebox.standby).toBe(false);
+
+    // 5) Manual standby while t2 is playing, then pause, then resume -> wakes up on resume!
+    jukebox.setStandby(true, 'manual');
+    expect(jukebox.standby).toBe(true);
+    fake.setPlayback({
+      is_playing: false,
+      progress_ms: 10_000,
+      device: {
+        id: 'spk-1',
+        name: 'Sala',
+        type: 'Speaker',
+        is_active: true,
+        is_restricted: false,
+        volume_percent: 80,
+      },
+      item: t2,
+    });
+    await jukebox.pollSpotifyFollow();
+    expect(jukebox.standby).toBe(true);
+
+    fake.setPlayback({
+      is_playing: true,
+      progress_ms: 11_000,
+      device: {
+        id: 'spk-1',
+        name: 'Sala',
+        type: 'Speaker',
+        is_active: true,
+        is_restricted: false,
+        volume_percent: 80,
+      },
+      item: t2,
+    });
+    await jukebox.pollSpotifyFollow();
+    expect(jukebox.standby).toBe(false);
+
+    vi.useRealTimers();
+    jukebox.stop();
+  });
 });
