@@ -9,7 +9,13 @@ import { api } from './api';
 import { activateHostPin, buildHostControllerUrl, takePinFromUrl } from './hostPin';
 import { REMOTE_HOST_TABS, resolveRemoteRole } from './remoteRole';
 import type { AppConfig, JukeboxState } from './types';
-import { handleModalKeyDown, resolveModalTabTarget } from './useModalDialog';
+import {
+  handleModalKeyDown,
+  isTopModalStackToken,
+  pushModalStackToken,
+  removeModalStackToken,
+  resolveModalTabTarget,
+} from './useModalDialog';
 
 function fakeEnv(href: string) {
   const replaceState = vi.fn();
@@ -314,6 +320,51 @@ describe('Host vs Convidado no /remote', () => {
     expect(handleModalKeyDown(tabAtEnd, { dialog, activeElement: last, onClose })).toBe(true);
     expect(tabAtEnd.preventDefault).toHaveBeenCalledTimes(1);
     expect((first as unknown as { focus: ReturnType<typeof vi.fn> }).focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('mantém pilha de modais para que Esc feche apenas o modal do topo', () => {
+    const settingsToken = pushModalStackToken();
+    const confirmToken = pushModalStackToken();
+
+    expect(isTopModalStackToken(settingsToken)).toBe(false);
+    expect(isTopModalStackToken(confirmToken)).toBe(true);
+
+    const closeSettings = vi.fn();
+    const closeConfirm = vi.fn();
+    const event = {
+      key: 'Escape',
+      shiftKey: false,
+      defaultPrevented: false,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    };
+
+    if (isTopModalStackToken(settingsToken)) {
+      handleModalKeyDown(event, { dialog: null, activeElement: null, onClose: closeSettings });
+    }
+    if (isTopModalStackToken(confirmToken)) {
+      handleModalKeyDown(event, { dialog: null, activeElement: null, onClose: closeConfirm });
+    }
+
+    expect(closeConfirm).toHaveBeenCalledTimes(1);
+    expect(closeSettings).not.toHaveBeenCalled();
+
+    removeModalStackToken(confirmToken);
+    expect(isTopModalStackToken(settingsToken)).toBe(true);
+
+    const nextEvent = {
+      key: 'Escape',
+      shiftKey: false,
+      defaultPrevented: false,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    };
+    if (isTopModalStackToken(settingsToken)) {
+      handleModalKeyDown(nextEvent, { dialog: null, activeElement: null, onClose: closeSettings });
+    }
+    expect(closeSettings).toHaveBeenCalledTimes(1);
+
+    removeModalStackToken(settingsToken);
   });
 
   it('expõe volume da saída ativa, atalho de saída e estado claro do ícone Host no player principal', () => {

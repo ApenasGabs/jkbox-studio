@@ -1,7 +1,13 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
+import { ClearQueueConfirmModal } from '../components/ClearQueueConfirmModal';
 import { DeleteTracksConfirmModal } from '../components/DeleteTracksConfirmModal';
+import { ExplicitOverrideModal } from '../components/ExplicitOverrideModal';
 import { QueueList } from '../components/QueueList';
+import { TrackMatchModal } from '../components/TrackMatchModal';
+import { TrackMetadataModal } from '../components/TrackMetadataModal';
+import { YoutubeRemoteLoginModal } from '../components/YoutubeRemoteLoginModal';
 import { Remote } from '../pages/Remote';
 import type { AppConfig, QueueEntry, SearchResult, Track } from './types';
 
@@ -178,5 +184,98 @@ describe('Track deletion UI (#150)', () => {
       />,
     );
     expect(guestHistoryHtml).not.toContain('Excluir do acervo');
+  });
+
+  it('garante hierarquia de z-index para modais destrutivos e sub-modais acima de Configurações', () => {
+    const deleteHtml = renderToStaticMarkup(
+      <DeleteTracksConfirmModal
+        target={{ trackIds: ['track-1'], label: 'Evidências' }}
+        busy={false}
+        onClose={() => {}}
+        onConfirm={() => {}}
+      />,
+    );
+    expect(deleteHtml).toContain('z-[70]');
+
+    const clearQueueHtml = renderToStaticMarkup(
+      <ClearQueueConfirmModal open={true} queueCount={3} busy={false} onClose={() => {}} onConfirm={() => {}} />,
+    );
+    expect(clearQueueHtml).toContain('z-[70]');
+
+    const explicitHtml = renderToStaticMarkup(
+      <ExplicitOverrideModal
+        target={{
+          result: {
+            source: 'local',
+            sourceId: 'local-1',
+            trackId: 'track-1',
+            title: 'Faixa Teste',
+            artist: 'Artista',
+            durationSec: 180,
+            thumbnail: null,
+            cached: true,
+            playable: true,
+            explicit: false,
+          },
+          playNext: false,
+        }}
+        busy={false}
+        onClose={() => {}}
+        onConfirm={() => {}}
+      />,
+    );
+    expect(explicitHtml).toContain('z-[60]');
+
+    const matchHtml = renderToStaticMarkup(
+      <TrackMatchModal
+        track={{
+          id: 'track-1',
+          title: 'Faixa Teste',
+          artist: 'Artista',
+          durationSec: 180,
+          thumbnail: null,
+        }}
+        spotifyConfigured={false}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    expect(matchHtml).toContain('z-[60]');
+
+    const metadataHtml = renderToStaticMarkup(
+      <TrackMetadataModal
+        track={{
+          id: 'track-1',
+          title: 'Faixa Teste',
+          artist: 'Artista',
+          album: null,
+          genre: null,
+          subgenre: null,
+          year: null,
+          trackNumber: null,
+          explicit: false,
+          thumbnail: null,
+        }}
+        categorySuggestions={[]}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    expect(metadataHtml).toContain('z-[60]');
+
+    const playlistHtml = renderToStaticMarkup(
+      <AddToPlaylistModal
+        track={{ id: 'track-1', title: 'Faixa Teste', artist: 'Artista', thumbnail: null }}
+        onClose={() => {}}
+        onChanged={() => {}}
+        onToast={() => {}}
+      />,
+    );
+    expect(playlistHtml).toContain('z-[60]');
+
+    const youtubeHtml = renderToStaticMarkup(
+      <YoutubeRemoteLoginModal open={true} onClose={() => {}} onCompleted={() => {}} onToast={() => {}} />,
+    );
+    expect(youtubeHtml).toContain('z-[60]');
   });
 });
