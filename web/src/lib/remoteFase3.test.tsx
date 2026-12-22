@@ -201,7 +201,11 @@ describe('Remote Fase 3 — Visão de convidado limpa e melhorias do Host (#144)
     );
     expect(spotifyHtml).toContain('data-testid="spotify-active-output"');
     expect(spotifyHtml).toContain('Sala');
-    expect(spotifyHtml).toContain('Trocar saída');
+    expect(spotifyHtml).toContain('Modo');
+    expect(spotifyHtml).toContain('Espelho');
+    expect(spotifyHtml).toContain('Local');
+    expect(spotifyHtml).toContain('Alto-falantes Spotify');
+    expect(spotifyHtml).not.toContain('Trocar saída');
   });
 
   it('positions ToastBanner at bottom so it never covers the header logo', () => {

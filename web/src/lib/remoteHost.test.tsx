@@ -461,10 +461,16 @@ describe('Host vs Convidado no /remote', () => {
     // Boxless First: zero cards .glass aninhados dentro do diálogo Host
     expect(playerHtml).not.toContain('class="glass');
 
-    // Onde tocar consolidado na aba Fontes (não duplicado em Palco & Festa)
-    expect(playerHtml).not.toContain('aria-label="Onde tocar"');
+    // Seletor Modo no topo de Palco & Festa (antes de pillar-stage-audio) e no topo de Fontes (acima de SpotifyAccountPanel)
+    expect(playerHtml).toContain('aria-label="Modo"');
+    expect(playerHtml.indexOf('data-testid="playback-mode-selector"')).toBeLessThan(
+      playerHtml.indexOf('id="pillar-stage-audio"'),
+    );
     const sourcesHtml = renderToStaticMarkup(<RemoteHostPanel {...baseProps} initialTab="sources" />);
-    expect(sourcesHtml).toContain('aria-label="Onde tocar"');
+    expect(sourcesHtml).toContain('aria-label="Modo"');
+    expect(sourcesHtml.indexOf('data-testid="playback-mode-selector"')).toBeLessThan(
+      sourcesHtml.indexOf('>Spotify</h3>'),
+    );
     expect(sourcesHtml).not.toContain('class="glass');
 
     // 4ª aba (Acesso & Sistema) com strip compacto QR+PIN, disclosures limpos e zero cards .glass aninhados
