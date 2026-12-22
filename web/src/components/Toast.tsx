@@ -215,7 +215,7 @@ export function ToastBanner({
             }
           : undefined
       }
-      className={`${onAction ? 'pointer-events-auto' : 'pointer-events-none'} fixed bottom-20 left-1/2 z-[60] flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-2xl px-4 py-2 text-center text-sm shadow-lg sm:bottom-6 ${
+      className={`${onAction ? 'pointer-events-auto' : 'pointer-events-none'} fixed bottom-20 left-1/2 z-[80] flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-2xl px-4 py-2 text-center text-sm shadow-lg sm:bottom-6 ${
         error ? 'bg-red-600 text-white' : 'bg-white text-zinc-900'
       }`}
     >

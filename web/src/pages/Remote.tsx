@@ -2954,21 +2954,6 @@ export const Remote = ({
           }}
         />
       )}
-      <ExplicitOverrideModal
-        target={explicitOverrideTarget}
-        busy={explicitOverrideBusy}
-        onClose={() => setExplicitOverrideTarget(null)}
-        onConfirm={handleConfirmExplicitOverride}
-        onUnmarkExplicit={handleUnmarkExplicitOverride}
-      />
-      <DeleteTracksConfirmModal
-        target={deleteTarget}
-        busy={deleteBusy}
-        onClose={() => {
-          if (!deleteBusy) setDeleteTarget(null);
-        }}
-        onConfirm={() => void handleConfirmDelete()}
-      />
       {hostPinOpen && (
         <HostPinDialog
           pinInput={pinInput}
@@ -3117,6 +3102,21 @@ export const Remote = ({
         onClose={() => setPlaylistPickerTrack(null)}
         onChanged={() => setCatalogReloadKey((k) => k + 1)}
         onToast={toast.show}
+      />
+      <ExplicitOverrideModal
+        target={explicitOverrideTarget}
+        busy={explicitOverrideBusy}
+        onClose={() => setExplicitOverrideTarget(null)}
+        onConfirm={handleConfirmExplicitOverride}
+        onUnmarkExplicit={handleUnmarkExplicitOverride}
+      />
+      <DeleteTracksConfirmModal
+        target={deleteTarget}
+        busy={deleteBusy}
+        onClose={() => {
+          if (!deleteBusy) setDeleteTarget(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
       />
       <DiscoveryModal
         context={discoveryContext}

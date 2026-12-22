@@ -80,6 +80,25 @@ export function handleModalKeyDown(
   return false;
 }
 
+const openModalStack: symbol[] = [];
+
+/** Registers a modal token at the top of the active modal stack. */
+export function pushModalStackToken(token: symbol = Symbol('modal-dialog')): symbol {
+  openModalStack.push(token);
+  return token;
+}
+
+/** Removes a modal token from the active modal stack. */
+export function removeModalStackToken(token: symbol): void {
+  const idx = openModalStack.lastIndexOf(token);
+  if (idx !== -1) openModalStack.splice(idx, 1);
+}
+
+/** Returns true when the given token is currently the topmost open modal. */
+export function isTopModalStackToken(token: symbol): boolean {
+  return openModalStack.length > 0 && openModalStack[openModalStack.length - 1] === token;
+}
+
 export interface UseModalDialogOptions {
   open: boolean;
   onClose: () => void;
@@ -90,6 +109,7 @@ export interface UseModalDialogOptions {
 /**
  * Provides Escape-to-close, Tab/Shift+Tab focus trapping, initial focus placement,
  * and focus restoration to the trigger element when a modal dialog closes.
+ * When multiple dialogs are stacked, only the topmost open dialog handles Escape/focus.
  */
 export function useModalDialog({
   open,
@@ -109,6 +129,8 @@ export function useModalDialog({
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
 
+    const modalToken = pushModalStackToken();
+
     const capturedTrigger =
       returnFocusToRef.current ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
 
@@ -122,6 +144,7 @@ export function useModalDialog({
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTopModalStackToken(modalToken)) return;
       const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       handleModalKeyDown(event, {
         dialog: dialogRef.current,
@@ -132,6 +155,7 @@ export function useModalDialog({
     };
 
     const onFocusIn = (event: FocusEvent) => {
+      if (!isTopModalStackToken(modalToken)) return;
       const currentDialog = dialogRef.current;
       if (!currentDialog) return;
       const target = event.target;
@@ -147,6 +171,7 @@ export function useModalDialog({
     document.addEventListener('focusin', onFocusIn);
 
     return () => {
+      removeModalStackToken(modalToken);
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('focusin', onFocusIn);
       if (capturedTrigger && capturedTrigger !== document.body && capturedTrigger.isConnected) {
