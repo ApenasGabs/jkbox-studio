@@ -71,8 +71,8 @@ describe('Spotify Follow UI helpers and components', () => {
     expect(kioskSpy).not.toHaveBeenCalled();
   });
 
-  it('renders Acompanhar Spotify (Espelho) option and active device state in SpotifyConnectSelector', () => {
-    const html = renderToStaticMarkup(
+  it('renders Modo (Espelho, Local, Alto-falantes Spotify) directly and hides speaker list/volume in Espelho and Local', () => {
+    const followHtml = renderToStaticMarkup(
       <SpotifyConnectSelector
         config={makeConfig()}
         playbackOutput={{ type: 'spotify_follow', deviceName: 'iPhone do Gabs' }}
@@ -81,12 +81,44 @@ describe('Spotify Follow UI helpers and components', () => {
       />,
     );
 
-    expect(html).toContain('data-testid="spotify-follow-button"');
-    expect(html).toContain('Acompanhar Spotify (Espelho)');
-    expect(html).toContain('Observando iPhone do Gabs');
-    expect(html).toContain('Ativo');
-    // Volume control must not appear in passive follow mode
-    expect(html).not.toContain('Volume do Spotify Connect');
+    expect(followHtml).toContain('data-testid="playback-mode-selector"');
+    expect(followHtml).toContain('data-testid="spotify-follow-button"');
+    expect(followHtml).toContain('data-testid="playback-mode-local-button"');
+    expect(followHtml).toContain('data-testid="playback-mode-spotify-button"');
+    expect(followHtml).toContain('Espelho');
+    expect(followHtml).toContain('Local');
+    expect(followHtml).toContain('Alto-falantes Spotify');
+    expect(followHtml).toContain('Observando iPhone do Gabs');
+    expect(followHtml).toContain('Ativo');
+    expect(followHtml).not.toContain('<details');
+    expect(followHtml).not.toContain('Trocar saída');
+    expect(followHtml).not.toContain('data-testid="spotify-speakers-panel"');
+    expect(followHtml).not.toContain('data-testid="spotify-refresh-devices-button"');
+    expect(followHtml).not.toContain('Volume do Spotify Connect');
+
+    const localHtml = renderToStaticMarkup(
+      <SpotifyConnectSelector
+        config={makeConfig()}
+        playbackOutput={{ type: 'local' }}
+        volume={80}
+        onVolumeChange={() => {}}
+      />,
+    );
+    expect(localHtml).not.toContain('data-testid="spotify-speakers-panel"');
+    expect(localHtml).not.toContain('data-testid="spotify-refresh-devices-button"');
+    expect(localHtml).not.toContain('Volume do Spotify Connect');
+
+    const spotifyHtml = renderToStaticMarkup(
+      <SpotifyConnectSelector
+        config={makeConfig()}
+        playbackOutput={{ type: 'spotify', deviceId: 'dev-1', deviceName: 'Sala' }}
+        volume={80}
+        onVolumeChange={() => {}}
+      />,
+    );
+    expect(spotifyHtml).toContain('data-testid="spotify-speakers-panel"');
+    expect(spotifyHtml).toContain('data-testid="spotify-refresh-devices-button"');
+    expect(spotifyHtml).toContain('Volume do Spotify Connect');
   });
 
   it('hides play/pause and skip controls in RemoteHostPanel while spotify_follow is active', () => {

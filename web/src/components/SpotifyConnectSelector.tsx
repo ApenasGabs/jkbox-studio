@@ -28,9 +28,11 @@ export function SpotifyConnectSelector({
   const [devices, setDevices] = useState<SpotifyDevice[]>([]);
   const [loading, setLoading] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [speakerPanelOpen, setSpeakerPanelOpen] = useState(playbackOutput.type === 'spotify');
   const [errorInfo, setErrorInfo] = useState<{ message: string; code?: string } | null>(null);
   const mountedRef = useRef(true);
   const loadSeqRef = useRef(0);
+  const prevOutputTypeRef = useRef(playbackOutput.type);
   const onVolumeChangeRef = useRef(onVolumeChange);
   onVolumeChangeRef.current = onVolumeChange;
 
@@ -47,6 +49,15 @@ export function SpotifyConnectSelector({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (playbackOutput.type === 'spotify') {
+      setSpeakerPanelOpen(true);
+    } else if (prevOutputTypeRef.current === 'spotify') {
+      setSpeakerPanelOpen(false);
+    }
+    prevOutputTypeRef.current = playbackOutput.type;
+  }, [playbackOutput.type]);
 
   const loadDevices = useCallback(async (forceRefresh = false) => {
     const reqSeq = ++loadSeqRef.current;
@@ -84,6 +95,9 @@ export function SpotifyConnectSelector({
   const selectDevice = async (deviceId: string | null, label: string) => {
     setSwitchingId(deviceId ?? 'local');
     setErrorInfo(null);
+    if (deviceId === null) {
+      setSpeakerPanelOpen(false);
+    }
     try {
       const res = await api.setSpotifyDevice(deviceId);
       const selected = deviceId ? devices.find((d) => d.id === deviceId) : null;
@@ -92,7 +106,7 @@ export function SpotifyConnectSelector({
       }
       onToast?.(
         res.playbackOutput.type === 'local'
-          ? 'Saída alterada para Player Local (Jukebox)'
+          ? 'Modo Local ativado — som e vídeo direto nesta tela'
           : `Tocando em ${label} via Spotify Connect`,
       );
       if (canQueryDevices) {
@@ -110,15 +124,23 @@ export function SpotifyConnectSelector({
   const selectFollowMode = async () => {
     setSwitchingId('spotify_follow');
     setErrorInfo(null);
+    setSpeakerPanelOpen(false);
     try {
       await api.setSpotifyFollow();
-      onToast?.('Modo Acompanhar Spotify ativado — exibindo vídeos e baixando sem interferir');
+      onToast?.('Modo Espelho ativado — exibindo vídeos e baixando sem interferir');
     } catch (err) {
       const info = describeSpotifyConnectError(err);
       setErrorInfo(info);
       onToast?.(info.message, true);
     } finally {
       setSwitchingId(null);
+    }
+  };
+
+  const openSpeakersPanel = () => {
+    setSpeakerPanelOpen(true);
+    if (canQueryDevices && !loading && devices.length === 0) {
+      void loadDevices();
     }
   };
 
@@ -133,25 +155,30 @@ export function SpotifyConnectSelector({
 
   const activeSpotifyDevice =
     playbackOutput.type === 'spotify' ? devices.find((d) => d.id === playbackOutput.deviceId) : undefined;
+  const activeSpotifyLabel =
+    playbackOutput.type === 'spotify'
+      ? activeSpotifyDevice
+        ? (() => {
+            const d = spotifyDeviceDisambiguator(activeSpotifyDevice, devices);
+            return d ? `${activeSpotifyDevice.name} (${d})` : activeSpotifyDevice.name;
+          })()
+        : playbackOutput.deviceName
+      : null;
+  const showSpeakersPanel = playbackOutput.type === 'spotify' || speakerPanelOpen;
 
   return (
-    <section className="flex flex-col gap-3 rounded-2xl bg-white/[0.04] p-4" aria-label="Onde tocar">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h3 className="font-semibold">Onde tocar</h3>
-          <p className="text-xs text-zinc-400">Escolha entre o Player Local ou uma caixa Spotify Connect.</p>
+    <section
+      className="flex flex-col gap-3 border-b border-[color:var(--jk-hairline)] pb-5"
+      aria-label="Modo"
+      data-testid="playback-mode-selector"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="jk-font-display text-base font-semibold tracking-tight text-zinc-100">Modo</h3>
+          <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">
+            Escolha se a jukebox espelha o Spotify, toca localmente ou envia o som para alto-falantes Spotify.
+          </p>
         </div>
-        {canQueryDevices && (
-          <button
-            type="button"
-            onClick={() => void loadDevices(true)}
-            disabled={loading}
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/20 disabled:opacity-50"
-          >
-            <RefreshIcon className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>{loading ? 'Atualizando…' : 'Atualizar'}</span>
-          </button>
-        )}
       </div>
 
       {spotify?.configured && rateLimitRemainingSec > 0 && (
@@ -166,7 +193,7 @@ export function SpotifyConnectSelector({
 
       {spotify?.configured && !spotify.connected && (
         <div className="flex flex-col gap-2 rounded-xl bg-white/[0.04] p-3 text-xs text-zinc-300">
-          <p>Conecte uma conta Spotify Premium para enviar o áudio para caixas Wi-Fi ou TVs.</p>
+          <p>Conecte uma conta Spotify Premium para usar o modo Espelho ou enviar o áudio para caixas Wi-Fi e TVs.</p>
           <a
             href={api.spotifyAuthUrl()}
             className="inline-flex min-h-11 items-center justify-center rounded-lg bg-green-500 px-3 py-2 text-center font-semibold text-black transition hover:brightness-105"
@@ -203,7 +230,7 @@ export function SpotifyConnectSelector({
           {errorInfo.code === 'INSUFFICIENT_SCOPE' && (
             <a
               href={api.spotifyAuthUrl()}
-              className="rounded-lg bg-amber-400 px-3 py-1.5 text-center font-semibold text-zinc-950"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-amber-400 px-3 py-2 text-center font-semibold text-zinc-950"
             >
               Reconectar Spotify
             </a>
@@ -211,205 +238,227 @@ export function SpotifyConnectSelector({
         </div>
       )}
 
-      <div className="rounded-xl bg-black/25 p-3" data-testid="spotify-active-output">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            {playbackOutput.type === 'local' ? (
-              <MonitorIcon className="h-5 w-5 shrink-0 text-purple-300" />
-            ) : playbackOutput.type === 'spotify_follow' ? (
-              <EyeIcon className="h-5 w-5 shrink-0 text-emerald-300" />
-            ) : (
-              <SpeakerIcon className="h-5 w-5 shrink-0 text-green-300" />
-            )}
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-white">
-                {playbackOutput.type === 'local'
-                  ? 'Player Local (Jukebox)'
-                  : playbackOutput.type === 'spotify_follow'
-                    ? 'Acompanhar Spotify (Espelho)'
-                    : activeSpotifyDevice
-                      ? (() => {
-                          const d = spotifyDeviceDisambiguator(activeSpotifyDevice, devices);
-                          return d ? `${activeSpotifyDevice.name} (${d})` : activeSpotifyDevice.name;
-                        })()
-                      : playbackOutput.deviceName}
-              </p>
-              <p className="truncate text-[11px] text-zinc-400">
-                {playbackOutput.type === 'local'
-                  ? 'Áudio e clipe direto neste equipamento'
-                  : playbackOutput.type === 'spotify_follow'
-                    ? playbackOutput.deviceName
-                      ? `Observando ${playbackOutput.deviceName} · padrão ao ligar`
-                      : 'Aguardando Spotify (padrão ao ligar) · acorda a tela ao tocar'
-                    : 'Spotify Connect'}
-              </p>
-            </div>
-          </div>
-          <span
-            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-              playbackOutput.type === 'local'
-                ? 'bg-accent text-white'
-                : playbackOutput.type === 'spotify_follow'
-                  ? 'bg-emerald-400 text-zinc-950'
-                  : 'bg-green-500 text-black'
-            }`}
-          >
-            Ativo
-          </span>
-        </div>
-      </div>
-
-      <details className="rounded-xl bg-black/20">
-        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-zinc-200 hover:text-white">
-          <span>Trocar saída</span>
-          <span className="text-[11px] font-normal text-zinc-400">
-            {canQueryDevices ? `${devices.length + (canFollowSpotify ? 2 : 1)} opções` : canFollowSpotify ? '2 opções' : '1 opção'}
-          </span>
-        </summary>
-        <div className="flex flex-col gap-2 border-t border-white/10 p-3">
+      <div className="flex flex-col gap-2" role="group" aria-label="Opções de modo de reprodução">
         <button
           type="button"
-          onClick={() => void selectDevice(null, 'Player Local')}
-          disabled={switchingId !== null}
-          className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
-            playbackOutput.type === 'local'
-              ? 'border-accent bg-accent/20 text-white'
-              : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10'
-          } disabled:opacity-50`}
+          data-testid="spotify-follow-button"
+          aria-pressed={playbackOutput.type === 'spotify_follow'}
+          onClick={() => void selectFollowMode()}
+          disabled={!canFollowSpotify || switchingId !== null}
+          className={`flex min-h-11 min-w-11 items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+            playbackOutput.type === 'spotify_follow'
+              ? 'border-emerald-400/70 bg-emerald-500/20 text-white'
+              : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
+          } disabled:cursor-not-allowed disabled:opacity-50`}
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <MonitorIcon className="h-5 w-5 text-zinc-200" />
+            <EyeIcon className="h-5 w-5 shrink-0 text-emerald-300" />
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">Player Local (Jukebox)</p>
-              <p className="text-[11px] text-zinc-400">Áudio e clipe direto neste equipamento</p>
+              <p className="truncate text-sm font-semibold">Espelho</p>
+              <p className="truncate text-[11px] text-zinc-400">
+                {!canFollowSpotify
+                  ? 'Conecte o Spotify para acompanhar sem interferir'
+                  : playbackOutput.type === 'spotify_follow' && playbackOutput.deviceName
+                    ? `Observando ${playbackOutput.deviceName} · padrão ao ligar`
+                    : 'Acompanha o Spotify, exibe clipes e acorda a tela ao tocar'}
+              </p>
             </div>
           </div>
-          {playbackOutput.type === 'local' && (
-            <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+          {playbackOutput.type === 'spotify_follow' && (
+            <span
+              data-testid="spotify-active-output"
+              className="shrink-0 rounded-full bg-emerald-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-zinc-950"
+            >
               Ativo
             </span>
           )}
         </button>
 
-        {canFollowSpotify && (
-          <button
-            type="button"
-            data-testid="spotify-follow-button"
-            onClick={() => void selectFollowMode()}
-            disabled={switchingId !== null}
-            className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
-              playbackOutput.type === 'spotify_follow'
-                ? 'border-emerald-400/70 bg-emerald-500/20 text-white'
-                : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10'
-            } disabled:opacity-50`}
-          >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <EyeIcon className="h-5 w-5 text-emerald-300" />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold">Acompanhar Spotify (Espelho)</p>
-                <p className="text-[11px] text-zinc-400">
-                  {playbackOutput.type === 'spotify_follow' && playbackOutput.deviceName
-                    ? `Observando ${playbackOutput.deviceName} · padrão ao ligar · baixa vídeo + áudio sem interferir`
-                    : 'Padrão ao ligar com Spotify conectado · observa, baixa vídeo + áudio e acorda a tela ao tocar'}
-                </p>
-              </div>
+        <button
+          type="button"
+          data-testid="playback-mode-local-button"
+          aria-pressed={playbackOutput.type === 'local'}
+          onClick={() => void selectDevice(null, 'Local')}
+          disabled={switchingId !== null}
+          className={`flex min-h-11 min-w-11 items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+            playbackOutput.type === 'local'
+              ? 'border-accent bg-accent/20 text-white'
+              : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
+          } disabled:cursor-not-allowed disabled:opacity-50`}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <MonitorIcon className="h-5 w-5 shrink-0 text-purple-300" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold">Local</p>
+              <p className="truncate text-[11px] text-zinc-400">Áudio e clipe direto neste equipamento</p>
             </div>
-            {playbackOutput.type === 'spotify_follow' && (
-              <span className="shrink-0 rounded-full bg-emerald-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-zinc-950">
-                Ativo
-              </span>
-            )}
-          </button>
-        )}
-
-        {canQueryDevices &&
-          devices.map((device) => {
-            const isSelected = playbackOutput.type === 'spotify' && playbackOutput.deviceId === device.id;
-            const disambiguator = spotifyDeviceDisambiguator(device, devices);
-            const displayName = disambiguator ? `${device.name} (${disambiguator})` : device.name;
-            return (
-              <button
-                key={device.id}
-                type="button"
-                disabled={device.isRestricted || switchingId !== null}
-                title={device.isRestricted ? 'Este dispositivo não permite controle remoto' : undefined}
-                onClick={() => void selectDevice(device.id, displayName)}
-                className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
-                  isSelected
-                    ? 'border-green-400/70 bg-green-500/20 text-white'
-                    : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10'
-                } disabled:cursor-not-allowed disabled:opacity-50`}
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <SpotifyDeviceIcon deviceType={device.type} className="h-5 w-5 text-green-300" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{displayName}</p>
-                    <p className="truncate text-[11px] text-zinc-400">
-                      {spotifyDeviceLabel(device.type)}
-                      {disambiguator ? ` · ID ${disambiguator}` : ''}
-                      {device.volumePercent != null ? ` · ${device.volumePercent}%` : ''}
-                      {device.isRestricted ? ' · Restrito' : ''}
-                    </p>
-                  </div>
-                </div>
-                {isSelected ? (
-                  <span className="shrink-0 rounded-full bg-green-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-black">
-                    Ativo
-                  </span>
-                ) : device.isActive ? (
-                  <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-medium text-zinc-200">
-                    Em uso
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-
-        {canQueryDevices && !loading && devices.length === 0 && !errorInfo && (
-          <p className="rounded-xl bg-white/[0.04] px-3 py-2.5 text-xs text-zinc-400">
-            Nenhuma caixa Spotify Connect disponível agora. Abra o app do Spotify no alto-falante ou TV e clique em Atualizar.
-          </p>
-        )}
-        </div>
-      </details>
-
-      {playbackOutput.type === 'spotify' && (
-        <div className="flex flex-col gap-2 rounded-xl bg-green-500/10 p-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-green-200">Volume · {playbackOutput.deviceName}</span>
-            <span className="tabular-nums text-zinc-300">{volume}%</span>
           </div>
-          {activeSpotifyDevice && !activeSpotifyDevice.supportsVolume ? (
-            <p className="text-[11px] text-zinc-400">Este dispositivo controla o volume apenas no aparelho físico.</p>
-          ) : (
-            <div className="flex items-center gap-2">
+          {playbackOutput.type === 'local' && (
+            <span
+              data-testid="spotify-active-output"
+              className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+            >
+              Ativo
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          data-testid="playback-mode-spotify-button"
+          aria-pressed={playbackOutput.type === 'spotify' || speakerPanelOpen}
+          aria-expanded={showSpeakersPanel}
+          onClick={openSpeakersPanel}
+          disabled={switchingId !== null}
+          className={`flex min-h-11 min-w-11 items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+            playbackOutput.type === 'spotify' || speakerPanelOpen
+              ? 'border-green-400/70 bg-green-500/20 text-white'
+              : 'border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]'
+          } disabled:cursor-not-allowed disabled:opacity-50`}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <SpeakerIcon className="h-5 w-5 shrink-0 text-green-300" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold">Alto-falantes Spotify</p>
+              <p className="truncate text-[11px] text-zinc-400">
+                {playbackOutput.type === 'spotify' && activeSpotifyLabel
+                  ? `Tocando em ${activeSpotifyLabel} · Spotify Connect`
+                  : canQueryDevices
+                    ? 'Enviar áudio para caixas Wi-Fi ou TVs via Spotify Connect'
+                    : 'Requer conta Spotify Premium conectada'}
+              </p>
+            </div>
+          </div>
+          {playbackOutput.type === 'spotify' ? (
+            <span
+              data-testid="spotify-active-output"
+              className="shrink-0 rounded-full bg-green-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-black"
+            >
+              Ativo
+            </span>
+          ) : speakerPanelOpen ? (
+            <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-200">
+              Escolher
+            </span>
+          ) : null}
+        </button>
+      </div>
+
+      {showSpeakersPanel && (
+        <div
+          data-testid="spotify-speakers-panel"
+          className="flex flex-col gap-2.5 rounded-xl border border-white/10 bg-black/20 p-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-zinc-200">Alto-falantes disponíveis</p>
+            {canQueryDevices && (
               <button
                 type="button"
-                onClick={() => applyVolume(volume - 10, true)}
-                aria-label="Diminuir volume do Spotify Connect"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-zinc-100 hover:bg-white/20"
+                data-testid="spotify-refresh-devices-button"
+                onClick={() => void loadDevices(true)}
+                disabled={loading}
+                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/20 disabled:opacity-50"
               >
-                <VolumeDownIcon className="h-4 w-4" />
+                <RefreshIcon className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>{loading ? 'Atualizando…' : 'Atualizar'}</span>
               </button>
-              <input
-                type="range"
-                data-kiosk-focus="skip"
-                min={0}
-                max={100}
-                step={5}
-                value={volume}
-                onChange={(e) => applyVolume(Number(e.target.value), false)}
-                aria-label="Volume do Spotify Connect"
-                className="min-h-11 min-w-0 flex-1 accent-green-400"
-              />
-              <button
-                type="button"
-                onClick={() => applyVolume(volume + 10, true)}
-                aria-label="Aumentar volume do Spotify Connect"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-zinc-100 hover:bg-white/20"
-              >
-                <VolumeUpIcon className="h-4 w-4" />
-              </button>
+            )}
+          </div>
+
+          {canQueryDevices &&
+            devices.map((device) => {
+              const isSelected = playbackOutput.type === 'spotify' && playbackOutput.deviceId === device.id;
+              const disambiguator = spotifyDeviceDisambiguator(device, devices);
+              const displayName = disambiguator ? `${device.name} (${disambiguator})` : device.name;
+              return (
+                <button
+                  key={device.id}
+                  type="button"
+                  disabled={device.isRestricted || switchingId !== null}
+                  title={device.isRestricted ? 'Este dispositivo não permite controle remoto' : undefined}
+                  onClick={() => void selectDevice(device.id, displayName)}
+                  className={`flex min-h-11 min-w-11 items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+                    isSelected
+                      ? 'border-green-400/70 bg-green-500/20 text-white'
+                      : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10'
+                  } disabled:cursor-not-allowed disabled:opacity-50`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <SpotifyDeviceIcon deviceType={device.type} className="h-5 w-5 shrink-0 text-green-300" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold">{displayName}</p>
+                      <p className="truncate text-[11px] text-zinc-400">
+                        {spotifyDeviceLabel(device.type)}
+                        {disambiguator ? ` · ID ${disambiguator}` : ''}
+                        {device.volumePercent != null ? ` · ${device.volumePercent}%` : ''}
+                        {device.isRestricted ? ' · Restrito' : ''}
+                      </p>
+                    </div>
+                  </div>
+                  {isSelected ? (
+                    <span className="shrink-0 rounded-full bg-green-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-black">
+                      Ativo
+                    </span>
+                  ) : device.isActive ? (
+                    <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-medium text-zinc-200">
+                      Em uso
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+
+          {canQueryDevices && !loading && devices.length === 0 && !errorInfo && (
+            <p className="rounded-xl bg-white/[0.04] px-3 py-2.5 text-xs text-zinc-400">
+              Nenhuma caixa Spotify Connect disponível agora. Abra o app do Spotify no alto-falante ou TV e clique em Atualizar.
+            </p>
+          )}
+
+          {!canQueryDevices && (
+            <p className="rounded-xl bg-white/[0.04] px-3 py-2.5 text-xs text-zinc-400">
+              Conecte ou reconecte uma conta Spotify Premium acima para listar os alto-falantes disponíveis.
+            </p>
+          )}
+
+          {playbackOutput.type === 'spotify' && (
+            <div className="flex flex-col gap-2 rounded-xl bg-green-500/10 p-3" data-testid="spotify-speaker-volume">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-green-200">Volume · {playbackOutput.deviceName}</span>
+                <span className="tabular-nums text-zinc-300">{volume}%</span>
+              </div>
+              {activeSpotifyDevice && !activeSpotifyDevice.supportsVolume ? (
+                <p className="text-[11px] text-zinc-400">Este dispositivo controla o volume apenas no aparelho físico.</p>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applyVolume(volume - 10, true)}
+                    aria-label="Diminuir volume do Spotify Connect"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-zinc-100 hover:bg-white/20"
+                  >
+                    <VolumeDownIcon className="h-4 w-4" />
+                  </button>
+                  <input
+                    type="range"
+                    data-kiosk-focus="skip"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={volume}
+                    onChange={(e) => applyVolume(Number(e.target.value), false)}
+                    aria-label="Volume do Spotify Connect"
+                    className="min-h-11 min-w-0 flex-1 accent-green-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => applyVolume(volume + 10, true)}
+                    aria-label="Aumentar volume do Spotify Connect"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-zinc-100 hover:bg-white/20"
+                  >
+                    <VolumeUpIcon className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

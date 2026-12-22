@@ -662,6 +662,13 @@ export function UnifiedHostSettings({
             {/* PILLAR 1: Palco & Festa */}
             {tab === 'stage' && (
               <div className="flex flex-col gap-6" data-testid="pillar-panel-stage">
+                <SpotifyConnectSelector
+                  config={config}
+                  playbackOutput={playbackOutput}
+                  volume={spotifyVolume}
+                  onVolumeChange={onSpotifyVolumeChange}
+                  onToast={onToast}
+                />
                 <div className="flex flex-col gap-4">
                   <SettingSectionHeader
                     id="pillar-stage-audio"
@@ -1165,7 +1172,6 @@ export function UnifiedHostSettings({
                       )
                     }
                   />
-                  <SpotifyAccountPanel spotify={config?.spotify} onChanged={onConfigChanged} run={run} />
                   <SpotifyConnectSelector
                     config={config}
                     playbackOutput={playbackOutput}
@@ -1173,6 +1179,7 @@ export function UnifiedHostSettings({
                     onVolumeChange={onSpotifyVolumeChange}
                     onToast={onToast}
                   />
+                  <SpotifyAccountPanel spotify={config?.spotify} onChanged={onConfigChanged} run={run} />
                 </div>
 
                 <div className="flex flex-col">

@@ -78,7 +78,8 @@ export const setName = (name: string) => localStorage.setItem(NAME_KEY, name);
 export const hasPromptedGuestName = () =>
   localStorage.getItem(NAME_PROMPTED_KEY) === '1' || Boolean(getName().trim());
 export const markGuestNamePrompted = () => localStorage.setItem(NAME_PROMPTED_KEY, '1');
-export const getHostPin = () => localStorage.getItem(PIN_KEY) ?? '';
+export const getHostPin = () =>
+  typeof localStorage === 'undefined' ? '' : (localStorage.getItem(PIN_KEY) ?? '');
 export const setHostPin = (pin: string) => localStorage.setItem(PIN_KEY, pin);
 
 export class ApiError extends Error {
