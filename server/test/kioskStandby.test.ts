@@ -59,7 +59,7 @@ describe('kioskStandby — parser, settings, power endpoints, wake rules & auto-
   });
 
   it('kioskSettings valida, normaliza e persiste autoStandbyMinutes (>= 0)', () => {
-    expect(DEFAULT_KIOSK_SETTINGS.autoStandbyMinutes).toBe(0);
+    expect(DEFAULT_KIOSK_SETTINGS.autoStandbyMinutes).toBe(10);
     expect(parseKioskSettingsPatch({ autoStandbyMinutes: -1 }).ok).toBe(false);
     expect(parseKioskSettingsPatch({ autoStandbyMinutes: '10' }).ok).toBe(false);
     expect(parseKioskSettingsPatch({ autoStandbyMinutes: Number.NaN }).ok).toBe(false);
@@ -71,7 +71,8 @@ describe('kioskStandby — parser, settings, power endpoints, wake rules & auto-
       expect(merged.autoStandbyMinutes).toBe(15);
     }
 
-    expect(normalizeKioskSettings({ autoStandbyMinutes: -5 }).autoStandbyMinutes).toBe(0);
+    expect(normalizeKioskSettings({ autoStandbyMinutes: -5 }).autoStandbyMinutes).toBe(10);
+    expect(normalizeKioskSettings({ autoStandbyMinutes: 0 }).autoStandbyMinutes).toBe(0);
     expect(normalizeKioskSettings({ autoStandbyMinutes: 20 }).autoStandbyMinutes).toBe(20);
   });
 
@@ -531,6 +532,12 @@ describe('kioskStandby — parser, settings, power endpoints, wake rules & auto-
     expect(jukebox.standby).toBe(false);
     expect(displayCalls).toContain('on');
 
+    jukebox.stop();
+  });
+
+  it('usa cadência de 15s (standbySpotifyPollMs = 15_000) para polling do Spotify em standby', () => {
+    const { jukebox } = makePowerSetup();
+    expect(jukebox.standbySpotifyPollMs).toBe(15_000);
     jukebox.stop();
   });
 });

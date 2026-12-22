@@ -76,7 +76,7 @@ export function KioskRemoteControls({
   const [reactions, setReactions] = useState(kioskSettings?.reactionsEnabled ?? true);
   const [videoLyricsOverlay, setVideoLyricsOverlay] = useState(kioskSettings?.videoLyricsOverlay ?? false);
   const [defaultView, setDefaultView] = useState<DefaultStageView>(kioskSettings?.defaultStageView ?? 'cover');
-  const [autoStandbyMinutes, setAutoStandbyMinutes] = useState<number>(kioskSettings?.autoStandbyMinutes ?? 0);
+  const [autoStandbyMinutes, setAutoStandbyMinutes] = useState<number>(kioskSettings?.autoStandbyMinutes ?? 10);
   const [localRadioMode, setLocalRadioMode] = useState<boolean>(kioskSettings?.localRadioMode ?? false);
   const [localRadioDelaySec, setLocalRadioDelaySec] = useState<number>(
     clampLocalRadioDelaySec(kioskSettings?.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC),
@@ -112,7 +112,7 @@ export function KioskRemoteControls({
     setReactions(kioskSettings.reactionsEnabled);
     setVideoLyricsOverlay(kioskSettings.videoLyricsOverlay);
     setDefaultView(kioskSettings.defaultStageView);
-    setAutoStandbyMinutes(kioskSettings.autoStandbyMinutes ?? 0);
+    setAutoStandbyMinutes(kioskSettings.autoStandbyMinutes ?? 10);
     setLocalRadioMode(Boolean(kioskSettings.localRadioMode));
     setLocalRadioDelaySec(
       clampLocalRadioDelaySec(kioskSettings.localRadioDelaySec ?? LOCAL_RADIO_DEFAULT_DELAY_SEC),
@@ -421,6 +421,9 @@ export function KioskRemoteControls({
             {autoStandbyMinutes === 0 ? 'Desligado' : `${autoStandbyMinutes} min sem tocar`}
           </span>
         </div>
+        <p className="text-[11px] text-zinc-400">
+          Atua quando sem tocar (inclusive em Acompanhar/Aguardando Spotify) e religa a tela ao ouvir música.
+        </p>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Standby automático da tela">
           {AUTO_STANDBY_OPTIONS.map((option) => {
             const active = autoStandbyMinutes === option.value;

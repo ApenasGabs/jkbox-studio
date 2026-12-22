@@ -299,9 +299,9 @@ describe('Spotify integration', () => {
     const sel1 = await request(app).post('/api/spotify/device').set('x-host-pin', '4321').send({ deviceId: 'spk-sala' }).expect(200);
     expect(sel1.body.playbackOutput).toEqual({ type: 'spotify', deviceId: 'spk-sala', deviceName: 'Caixa da Sala' });
 
-    // Verify persistence across restart on the same DB
+    // On reboot with Spotify connected + read scope, boot default always returns to spotify_follow
     const restarted = createJukebox(config, { media: new FakeMedia(), fetchFn: fake.fetchFn, log: () => {} });
-    expect(restarted.playbackOutput).toEqual({ type: 'spotify', deviceId: 'spk-sala', deviceName: 'Caixa da Sala' });
+    expect(restarted.playbackOutput).toEqual({ type: 'spotify_follow', deviceName: null });
     restarted.stop();
 
     // Transfer between two Spotify Connect devices while playing
