@@ -2988,6 +2988,9 @@ export const Remote = ({
           explicitFilter={effectiveExplicitFilter}
           explicitQueuedCount={listedQueue.filter((e) => e.track.explicit).length}
           currentTrackExplicit={Boolean(current?.track.explicit)}
+          queueCount={listedQueue.length}
+          onClearQueue={clearQueue}
+          clearQueueBusy={clearQueueBusy}
           network={network}
           downloadsActive={hostDownloadsActive}
           returnFocusTo={hostPanelTriggerRef.current}

@@ -2497,6 +2497,9 @@ export function Kiosk() {
               follow={followSidebarState}
               downloads={downloads}
               preservedQueueCount={listedQueue.length}
+              canClearQueue={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
+              onClearQueue={clearQueue}
+              clearQueueBusy={clearQueueBusy}
               onOpenSettings={() => setSettingsOpen(true)}
             />
           ) : (
@@ -2601,6 +2604,9 @@ export function Kiosk() {
                 follow={followSidebarState}
                 downloads={downloads}
                 preservedQueueCount={listedQueue.length}
+                canClearQueue={Boolean(config && (!config.hostPinRequired || kioskHostAuthorized))}
+                onClearQueue={clearQueue}
+                clearQueueBusy={clearQueueBusy}
                 onOpenSettings={() => {
                   setQueueDrawerOpen(false);
                   setSettingsOpen(true);
@@ -2696,6 +2702,9 @@ export function Kiosk() {
           smartShuffleEnabled={smartShuffleEnabled}
           smartShuffleBusy={smartShuffleBusy}
           onToggleSmartShuffle={toggleSmartShuffle}
+          queueCount={listedQueue.length}
+          onClearQueue={clearQueue}
+          clearQueueBusy={clearQueueBusy}
           gestureSettings={gestureSettings}
           gestureStatus={gestureWebcam.status}
           gestureFps={gestureWebcam.fps}
@@ -3258,6 +3267,9 @@ export interface HostPanelProps {
   smartShuffleEnabled: boolean;
   smartShuffleBusy: boolean;
   onToggleSmartShuffle: (enabled: boolean) => void | Promise<unknown>;
+  queueCount?: number;
+  onClearQueue?: () => void | Promise<unknown>;
+  clearQueueBusy?: boolean;
   gestureSettings: GestureSettings;
   gestureStatus: 'off' | 'loading' | 'ready' | 'error';
   gestureFps: number;
@@ -3306,6 +3318,9 @@ export function HostPanel({
   smartShuffleEnabled,
   smartShuffleBusy,
   onToggleSmartShuffle,
+  queueCount = 0,
+  onClearQueue,
+  clearQueueBusy = false,
   gestureSettings,
   gestureStatus,
   gestureFps,
@@ -3387,6 +3402,9 @@ export function HostPanel({
       smartShuffleEnabled={smartShuffleEnabled}
       smartShuffleBusy={smartShuffleBusy}
       onToggleSmartShuffle={onToggleSmartShuffle}
+      queueCount={queueCount}
+      onClearQueue={onClearQueue}
+      clearQueueBusy={clearQueueBusy}
       kioskSettings={kioskSettings}
       onUpdateKioskSettings={onUpdateKioskSettings}
       currentTrackExplicit={Boolean(currentTrack?.explicit)}

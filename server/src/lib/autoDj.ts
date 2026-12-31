@@ -1,6 +1,7 @@
 import type { AutoDjMode } from '../types.js';
 
 export const DEFAULT_AUTO_DJ_RECENT_WINDOW = 10;
+export const AUTO_DJ_REQUESTER_ID = 'auto-dj';
 
 export interface AutoDjTrack {
   id: string;
@@ -61,6 +62,38 @@ function getAffinitySet(genre: string | null | undefined): Set<string> {
   if (!norm || isGospelGenre(norm)) return new Set();
   const list = GENRE_AFFINITY[norm] ?? [];
   return new Set(list.map((g) => g.toLowerCase()));
+}
+
+/**
+ * Returns whether a candidate track fits the vibe of `anchor` (strict Gospel isolation +
+ * same genre or `GENRE_AFFINITY`). When `strictGenreOnly` is true, requires the exact same genre
+ * when both have a classified secular genre.
+ */
+export function isTrackCompatibleWithVibe(
+  candidate: Pick<AutoDjTrack, 'genre'>,
+  anchor: Pick<AutoDjTrack, 'genre'> | null | undefined,
+  options: { strictGenreOnly?: boolean } = {},
+): boolean {
+  if (!anchor) return true;
+  const anchorIsGospel = isGospelGenre(anchor.genre);
+  const candGenre = normText(candidate.genre);
+
+  if (anchorIsGospel) {
+    return Boolean(candGenre) && isGospelGenre(candGenre);
+  }
+  if (isGospelGenre(candGenre)) return false;
+
+  const anchorGenre = normText(anchor.genre);
+  if (!anchorGenre || !candGenre) return true;
+  if (candGenre === anchorGenre) return true;
+  if (options.strictGenreOnly) return false;
+  return getAffinitySet(anchorGenre).has(candGenre);
+}
+
+/** Picks the first track with a classified genre, falling back to the first candidate if none are classified. */
+export function pickVibeSeedTrack<T extends Pick<AutoDjTrack, 'genre'>>(candidates: readonly T[]): T | null {
+  if (candidates.length === 0) return null;
+  return candidates.find((track) => Boolean(track.genre?.trim())) ?? candidates[0] ?? null;
 }
 
 function buildExcludedSet<T extends { id: string }>(

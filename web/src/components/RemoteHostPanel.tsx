@@ -44,6 +44,9 @@ export interface RemoteHostPanelProps {
   explicitQueuedCount?: number;
   currentTrackExplicit?: boolean;
   onClearExplicitQueue?: (options?: { skipCurrent?: boolean }) => Promise<unknown>;
+  queueCount?: number;
+  onClearQueue?: () => void | Promise<unknown>;
+  clearQueueBusy?: boolean;
   network?: NetworkInfo | null;
   downloadsActive?: number;
   /** Bumped by the `download_queue` WebSocket signal (#101). */

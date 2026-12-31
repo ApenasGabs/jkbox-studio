@@ -568,4 +568,134 @@ describe('Smart Shuffle API, Discovery integration, Gospel isolation & WebSocket
     wss.close();
     jukebox.stop();
   });
+
+  it('purges stale unvoted Smart Shuffle items and updates discovery seeds when the party vibe shifts', async () => {
+    const config = tempConfig();
+    const media = new FakeMedia();
+    media.search = async () => [];
+    const queriedArtists: string[] = [];
+
+    const fetchFn: FetchFn = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://api.deezer.com/search/artist')) {
+        const q = new URL(url).searchParams.get('q') ?? '';
+        queriedArtists.push(q);
+        if (/legiao|legi[aã]o/i.test(q)) {
+          return json({ data: [{ id: 10, name: 'Legião Urbana' }] });
+        }
+        if (/exalta/i.test(q)) {
+          return json({ data: [{ id: 20, name: 'Exaltasamba' }] });
+        }
+      }
+      if (url.startsWith('https://api.deezer.com/artist/10/top')) {
+        return json({
+          data: [
+            {
+              id: 101,
+              title: 'Eduardo e Mônica',
+              duration: 270,
+              artist: { id: 10, name: 'Legião Urbana' },
+              album: { title: 'Dois', cover_medium: 'https://cdn.example/lu1.jpg' },
+            },
+            {
+              id: 102,
+              title: 'Pais e Filhos',
+              duration: 300,
+              artist: { id: 10, name: 'Legião Urbana' },
+              album: { title: 'As Quatro Estações', cover_medium: 'https://cdn.example/lu2.jpg' },
+            },
+          ],
+        });
+      }
+      if (url.startsWith('https://api.deezer.com/artist/20/top')) {
+        return json({
+          data: [
+            {
+              id: 201,
+              title: 'Tá Vendo Aquela Lua',
+              duration: 210,
+              artist: { id: 20, name: 'Exaltasamba' },
+              album: { title: '25 Anos', cover_medium: 'https://cdn.example/ex1.jpg' },
+            },
+          ],
+        });
+      }
+      return json({ data: [] });
+    };
+
+    const jukebox = createJukebox(config, {
+      media,
+      fetchFn,
+      log: () => {},
+      externalClassifierLookup: false,
+    });
+
+    const rockSeed = seedLocalTrack(jukebox, config.musicDir, {
+      title: 'Tempo Perdido',
+      artist: 'Legião Urbana',
+      genre: 'Rock',
+      subgenre: 'Rock Nacional',
+    });
+    const rockExtra = seedLocalTrack(jukebox, config.musicDir, {
+      title: 'Que País É Este',
+      artist: 'Legião Urbana',
+      genre: 'Rock',
+      subgenre: 'Rock Nacional',
+    });
+    const pagodeSeed = seedLocalTrack(jukebox, config.musicDir, {
+      title: 'Deixa Acontecer',
+      artist: 'Grupo Revelação',
+      genre: 'Samba & Pagode',
+      subgenre: 'Pagode',
+    });
+    const pagodeExtra = seedLocalTrack(jukebox, config.musicDir, {
+      title: 'Gamei',
+      artist: 'Exaltasamba',
+      genre: 'Samba & Pagode',
+      subgenre: 'Pagode 90',
+    });
+
+    // Enable Smart Shuffle while Rock is playing -> injects unvoted Rock suggestion(s)
+    jukebox.queue.enqueue(rockSeed.id, 'guest-1', 'Lucas');
+    jukebox.queue.enqueue(rockExtra.id, 'guest-1', 'Lucas');
+    jukebox.setSmartShuffleEnabled(true);
+    await jukebox.smartShuffleIdle();
+
+    const initialQueue = jukebox.queue.state().queue;
+    const initialSmart = initialQueue.filter((q) => q.requesterId === SMART_SHUFFLE_REQUESTER_ID);
+    expect(initialSmart.length).toBeGreaterThan(0);
+    expect(initialSmart.some((q) => q.track.artist === 'Legião Urbana')).toBe(true);
+    // Ensure the mock track is classified as Rock to simulate stale Rock item when party shifts to Pagode
+    for (const s of initialSmart) {
+      if (!s.track.genre) {
+        jukebox.tracks.update(s.trackId, { genre: 'Rock', subgenre: 'Rock Nacional' });
+      }
+    }
+
+    // Finish Rock tracks and shift the party vibe to Pagode
+    queriedArtists.length = 0;
+    jukebox.queue.enqueue(pagodeSeed.id, 'guest-2', 'Maria');
+    // Skip rockSeed -> rockExtra, then skip rockExtra -> pagodeSeed is nowPlaying
+    jukebox.queue.skip();
+    jukebox.queue.skip();
+    await jukebox.smartShuffleIdle();
+
+    expect(jukebox.queue.state().nowPlaying?.item.trackId).toBe(pagodeSeed.id);
+    const afterShiftQueue = jukebox.queue.state().queue;
+    // Unvoted old Rock suggestions must be gone, replaced by Samba & Pagode
+    expect(
+      afterShiftQueue.some((q) => q.requesterId === SMART_SHUFFLE_REQUESTER_ID && q.track.artist === 'Legião Urbana'),
+    ).toBe(false);
+    expect(
+      afterShiftQueue.some(
+        (q) =>
+          q.requesterId === SMART_SHUFFLE_REQUESTER_ID &&
+          (q.trackId === pagodeExtra.id || q.track.artist === 'Exaltasamba'),
+      ),
+    ).toBe(true);
+    // Discovery must not re-query Legião Urbana after shifting to Pagode
+    expect(queriedArtists.some((a) => /legiao|legi[aã]o/i.test(a))).toBe(false);
+
+    jukebox.stop();
+  });
 });

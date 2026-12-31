@@ -222,6 +222,16 @@ export class QueueService extends EventEmitter<QueueEvents> {
     return Number(result.changes);
   }
 
+  /** Marks specific queued IDs as `cleared` without opening an undo snapshot or emitting `change`. */
+  clearQueuedByIds(ids: readonly number[]): number {
+    if (ids.length === 0) return 0;
+    const placeholders = ids.map(() => '?').join(', ');
+    const result = this.db
+      .prepare(`UPDATE queue SET status = 'cleared', finished_at = ? WHERE status = 'queued' AND id IN (${placeholders})`)
+      .run(Date.now(), ...ids);
+    return Number(result.changes);
+  }
+
   /** Removes all queued items whose track download failed (`status = 'error'`). */
   clearFailed(): number {
     const result = this.db
@@ -491,6 +501,19 @@ export class QueueService extends EventEmitter<QueueEvents> {
       )
       .all(limit) as unknown as { track_id: string }[];
     return rows.map((r) => r.track_id);
+  }
+
+  /** Returns recently played/started-and-removed queue entries (most recent first). */
+  recentEntries(limit = 30): QueueEntryView[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM queue
+         WHERE status = 'played' OR (status = 'removed' AND started_at IS NOT NULL)
+         ORDER BY finished_at DESC, id DESC
+         LIMIT ?`,
+      )
+      .all(limit) as unknown as QueueRow[];
+    return rows.map((row) => this.view(row));
   }
 
   /** Returns recently played/started-and-removed Track objects (most recent first). */

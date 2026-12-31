@@ -36,6 +36,7 @@ import {
   SettingSectionHeader,
   StatusPill,
 } from './BoxlessPrimitives';
+import { ClearQueueActionButton } from './ClearQueueConfirmModal';
 import { DebugPanel } from './DebugPanel';
 import { DownloadQueuePanel } from './DownloadQueuePanel';
 import {
@@ -116,6 +117,9 @@ export interface UnifiedHostSettingsProps {
   explicitQueuedCount?: number;
   currentTrackExplicit?: boolean;
   onClearExplicitQueue?: (options?: { skipCurrent?: boolean }) => Promise<unknown>;
+  queueCount?: number;
+  onClearQueue?: () => void | Promise<unknown>;
+  clearQueueBusy?: boolean;
   network?: NetworkInfo | null;
   accessTargets: RemoteAccessTargets;
   publicUrlWarning?: string | null;
@@ -207,6 +211,9 @@ export function UnifiedHostSettings({
   explicitQueuedCount = 0,
   currentTrackExplicit = false,
   onClearExplicitQueue,
+  queueCount = 0,
+  onClearQueue,
+  clearQueueBusy = false,
   network,
   accessTargets,
   publicUrlWarning,
@@ -787,6 +794,30 @@ export function UnifiedHostSettings({
                       )
                     }
                   />
+
+                  {hostUnlocked && onClearQueue && (
+                    <div
+                      data-testid="settings-clear-queue-row"
+                      className="flex flex-wrap items-center justify-between gap-3 border-t border-[color:var(--jk-hairline)] pt-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-zinc-100">Fila de espera</p>
+                        <p className="text-xs text-zinc-400">
+                          {queueCount === 0
+                            ? 'Nenhuma música aguardando na fila.'
+                            : queueCount === 1
+                              ? '1 música aguardando na fila. A faixa atual continua tocando.'
+                              : `${queueCount} músicas aguardando na fila. A faixa atual continua tocando.`}
+                        </p>
+                      </div>
+                      <ClearQueueActionButton
+                        queueCount={queueCount}
+                        clearQueueBusy={clearQueueBusy}
+                        onClearQueue={onClearQueue}
+                        testId="settings-clear-queue-button"
+                      />
+                    </div>
+                  )}
 
                   {(() => {
                     const effectiveExplicitFilter: ExplicitFilterConfig = controlledExplicitFilter ??

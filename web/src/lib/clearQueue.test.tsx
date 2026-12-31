@@ -2,8 +2,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClearQueueConfirmModal } from '../components/ClearQueueConfirmModal';
 import { QueueList } from '../components/QueueList';
+import { SpotifyFollowSidebar } from '../components/SpotifyFollowSidebar';
 import { ToastBanner, createToastController, type ToastMessage } from '../components/Toast';
-import type { QueueEntry, Track } from './types';
+import { UnifiedHostSettings } from '../components/UnifiedHostSettings';
+import type { PlaybackOutput, QueueEntry, SpotifyFollowState, Track } from './types';
 import { executeClearQueue } from './useClearQueue';
 
 function makeTrack(id: string, title: string): Track {
@@ -228,5 +230,108 @@ describe('Clear Queue UI (#166 / #172)', () => {
     expect(busyModalHtml).toContain('disabled=""');
 
     ctrl.destroy();
+  });
+
+  it('exposes Limpar fila inside UnifiedHostSettings (Palco & Festa) and SpotifyFollowSidebar when authorized', () => {
+    const output: PlaybackOutput = { type: 'local' };
+    const accessTargets = {
+      qrUrl: 'http://localhost:3008/remote',
+      activeMode: 'ip' as const,
+      mdnsRemoteUrl: null,
+      ipRemoteUrl: 'http://localhost:3008/remote',
+      alternateUrl: null,
+      canToggleMode: false,
+    };
+    const settingsHtmlWithQueue = renderToStaticMarkup(
+      <UnifiedHostSettings
+        variant="remote"
+        config={null}
+        playbackOutput={output}
+        currentTitle="Evidências"
+        spotifyVolume={80}
+        onSpotifyVolumeChange={() => {}}
+        accessTargets={accessTargets}
+        onSelectQrMode={() => {}}
+        onToggleQrMode={() => {}}
+        playlists={[]}
+        reloadKey={0}
+        mdns={null}
+        onMdnsUpdated={() => {}}
+        onToast={() => {}}
+        onConfigChanged={() => {}}
+        onCatalogChanged={() => {}}
+        onPlaylistsChanged={() => {}}
+        onOpenPlaylistsTab={() => {}}
+        onDiscoverVibe={() => {}}
+        onClose={() => {}}
+        hostUnlocked
+        queueCount={3}
+        onClearQueue={() => {}}
+      />,
+    );
+    expect(settingsHtmlWithQueue).toContain('data-testid="settings-clear-queue-row"');
+    expect(settingsHtmlWithQueue).toContain('data-testid="settings-clear-queue-button"');
+    expect(settingsHtmlWithQueue).toContain('3 músicas aguardando na fila');
+    expect(settingsHtmlWithQueue).not.toContain('data-testid="settings-clear-queue-button" disabled=""');
+
+    const settingsHtmlEmpty = renderToStaticMarkup(
+      <UnifiedHostSettings
+        variant="remote"
+        config={null}
+        playbackOutput={output}
+        currentTitle={null}
+        spotifyVolume={80}
+        onSpotifyVolumeChange={() => {}}
+        accessTargets={accessTargets}
+        onSelectQrMode={() => {}}
+        onToggleQrMode={() => {}}
+        playlists={[]}
+        reloadKey={0}
+        mdns={null}
+        onMdnsUpdated={() => {}}
+        onToast={() => {}}
+        onConfigChanged={() => {}}
+        onCatalogChanged={() => {}}
+        onPlaylistsChanged={() => {}}
+        onOpenPlaylistsTab={() => {}}
+        onDiscoverVibe={() => {}}
+        onClose={() => {}}
+        hostUnlocked
+        queueCount={0}
+        onClearQueue={() => {}}
+      />,
+    );
+    expect(settingsHtmlEmpty).toContain('data-testid="settings-clear-queue-button"');
+    expect(settingsHtmlEmpty).toContain('disabled=""');
+
+    const follow: SpotifyFollowState = {
+      active: true,
+      deviceName: 'Echo Sala',
+      nowPlaying: null,
+      upNext: [],
+    };
+    const followHtmlHost = renderToStaticMarkup(
+      <SpotifyFollowSidebar
+        follow={follow}
+        downloads={{}}
+        preservedQueueCount={2}
+        canClearQueue
+        onClearQueue={() => {}}
+        onOpenSettings={() => {}}
+      />,
+    );
+    expect(followHtmlHost).toContain('data-testid="spotify-follow-clear-queue-button"');
+
+    const followHtmlGuest = renderToStaticMarkup(
+      <SpotifyFollowSidebar
+        follow={follow}
+        downloads={{}}
+        preservedQueueCount={2}
+        canClearQueue={false}
+        onClearQueue={() => {}}
+        onOpenSettings={() => {}}
+      />,
+    );
+    expect(followHtmlGuest).not.toContain('data-testid="spotify-follow-clear-queue-button"');
   });
 });
