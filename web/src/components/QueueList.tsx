@@ -5,7 +5,7 @@ import { formatTime, splitDisplayTrackTitle } from '../lib/format';
 import { moveQueueItem, type QueueListDragProps } from '../lib/queueReorder';
 import { SMART_SHUFFLE_REQUESTER_ID, type QueueEntry } from '../lib/types';
 import type { DownloadInfo } from '../lib/useJukebox';
-import { ClearQueueConfirmModal } from './ClearQueueConfirmModal';
+import { ClearQueueActionButton } from './ClearQueueConfirmModal';
 import { Cover } from './Cover';
 import { ExplicitBadge } from './ExplicitBadge';
 import { AlertIcon, ChevronDownIcon, ChevronUpIcon, GripIcon, HeartIcon, MoreHorizontalIcon, RefreshIcon, SkipIcon, TrashIcon, VideoIcon } from './Icons';
@@ -239,43 +239,6 @@ function QueueEntryMenu({
         </div>
       )}
     </div>
-  );
-}
-
-function ClearQueueActionButton({
-  queueCount,
-  clearQueueBusy,
-  onClearQueue,
-}: {
-  queueCount: number;
-  clearQueueBusy: boolean;
-  onClearQueue: () => void | Promise<unknown>;
-}) {
-  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
-
-  return (
-    <>
-      <button
-        type="button"
-        data-testid="clear-queue-button"
-        onClick={() => setConfirmClearOpen(true)}
-        disabled={clearQueueBusy}
-        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-200 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <TrashIcon className="h-3.5 w-3.5" />
-        <span>{clearQueueBusy ? 'Limpando…' : 'Limpar fila'}</span>
-      </button>
-      <ClearQueueConfirmModal
-        open={confirmClearOpen}
-        queueCount={queueCount}
-        busy={clearQueueBusy}
-        onClose={() => setConfirmClearOpen(false)}
-        onConfirm={async () => {
-          await onClearQueue();
-          setConfirmClearOpen(false);
-        }}
-      />
-    </>
   );
 }
 

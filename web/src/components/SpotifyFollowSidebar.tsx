@@ -1,5 +1,6 @@
 import type { DownloadInfo } from '../lib/useJukebox';
 import type { SpotifyFollowState, Track } from '../lib/types';
+import { ClearQueueActionButton } from './ClearQueueConfirmModal';
 import { Cover } from './Cover';
 import { DownloadIcon, EyeIcon, MusicNoteIcon, VideoIcon } from './Icons';
 
@@ -7,6 +8,9 @@ interface SpotifyFollowSidebarProps {
   follow: SpotifyFollowState;
   downloads: Record<string, DownloadInfo>;
   preservedQueueCount: number;
+  canClearQueue?: boolean;
+  onClearQueue?: () => void | Promise<unknown>;
+  clearQueueBusy?: boolean;
   onOpenSettings: () => void;
 }
 
@@ -58,6 +62,9 @@ export function SpotifyFollowSidebar({
   follow,
   downloads,
   preservedQueueCount,
+  canClearQueue = false,
+  onClearQueue,
+  clearQueueBusy = false,
   onOpenSettings,
 }: SpotifyFollowSidebarProps) {
   const currentTrack = follow.nowPlaying?.track ?? null;
@@ -146,9 +153,22 @@ export function SpotifyFollowSidebar({
       </div>
 
       {preservedQueueCount > 0 && (
-        <p className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-zinc-400">
-          Sua fila da Jukebox ({preservedQueueCount} {preservedQueueCount === 1 ? 'faixa' : 'faixas'}) continua salva e intacta.
-        </p>
+        <div
+          data-testid="spotify-follow-preserved-queue"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-zinc-400"
+        >
+          <p className="min-w-0 flex-1">
+            Sua fila da Jukebox ({preservedQueueCount} {preservedQueueCount === 1 ? 'faixa' : 'faixas'}) continua salva e intacta.
+          </p>
+          {canClearQueue && onClearQueue && (
+            <ClearQueueActionButton
+              queueCount={preservedQueueCount}
+              clearQueueBusy={clearQueueBusy}
+              onClearQueue={onClearQueue}
+              testId="spotify-follow-clear-queue-button"
+            />
+          )}
+        </div>
       )}
     </div>
   );

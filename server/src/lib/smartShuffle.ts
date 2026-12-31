@@ -1,4 +1,4 @@
-import { isGospelGenre } from './autoDj.js';
+import { AUTO_DJ_REQUESTER_ID, isGospelGenre } from './autoDj.js';
 
 export const SMART_SHUFFLE_REQUESTER_ID = 'smart-shuffle';
 export const SMART_SHUFFLE_REQUESTER_NAME = '✨ Mistura IA';
@@ -30,6 +30,21 @@ export function shouldPurgeOnDisable(item: SmartShuffleQueueCandidate): boolean 
 
 export function isAdoptedSmartShuffleItem(item: SmartShuffleQueueCandidate): boolean {
   return isSmartShuffleItem(item) && item.votes > 0;
+}
+
+/**
+ * Returns true for entries representing an active human/adopted party choice
+ * (non-automatic requesters, or Smart Shuffle tracks voted or Host-pinned).
+ */
+export function isHumanOrAdoptedQueueEntry(entry: {
+  requesterId: string;
+  votes: number;
+  pinnedByHost?: boolean;
+}): boolean {
+  return (
+    entry.requesterId !== AUTO_DJ_REQUESTER_ID &&
+    (!isSmartShuffleItem(entry) || entry.votes > 0 || entry.pinnedByHost === true)
+  );
 }
 
 /**

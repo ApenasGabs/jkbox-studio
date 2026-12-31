@@ -1,4 +1,5 @@
-import { isGospelGenre } from '../lib/autoDj.js';
+import { isGospelGenre, isTrackCompatibleWithVibe, pickVibeSeedTrack } from '../lib/autoDj.js';
+import { isHumanOrAdoptedQueueEntry } from '../lib/smartShuffle.js';
 import { sanitizeResult } from '../lib/validate.js';
 import type {
   DiscoveryMode,
@@ -473,27 +474,50 @@ export class DiscoveryService {
       };
     }
 
-    // `vibe` mode: derive from nowPlaying + queue + recently played history
+    // `vibe` mode: derive from active human/adopted requests first, then compatible recent history
     const state = this.queue.state();
-    const rawSeeds: Track[] = [
-      ...(state.nowPlaying ? [state.nowPlaying.item.track] : []),
-      ...state.queue.map((q) => q.track),
-      ...this.queue.recentTracks(10),
+    const humanQueueTracks = state.queue
+      .filter((q) => isHumanOrAdoptedQueueEntry(q))
+      .map((q) => q.track)
+      .reverse();
+    const nowPlayingIsHuman = Boolean(state.nowPlaying && isHumanOrAdoptedQueueEntry(state.nowPlaying.item));
+    const activeHumanSeeds: Track[] = [
+      ...humanQueueTracks,
+      ...(nowPlayingIsHuman && state.nowPlaying ? [state.nowPlaying.item.track] : []),
     ];
+    const recentEntries = this.queue.recentEntries(10);
+    const humanRecentTracks = recentEntries.filter((e) => isHumanOrAdoptedQueueEntry(e)).map((e) => e.track);
+    const recentTracks = recentEntries.map((e) => e.track);
+    const orderedCandidates: Track[] =
+      activeHumanSeeds.length > 0
+        ? [...activeHumanSeeds, ...humanRecentTracks, ...recentTracks]
+        : [
+            ...(state.nowPlaying ? [state.nowPlaying.item.track] : []),
+            ...state.queue.map((q) => q.track),
+            ...humanRecentTracks,
+            ...recentTracks,
+          ];
     const seenIds = new Set<string>();
-    const uniqueSeeds = rawSeeds.filter((t) => {
+    const uniqueSeeds = orderedCandidates.filter((t) => {
       if (seenIds.has(t.id)) return false;
       seenIds.add(t.id);
       return true;
     });
     const fallbackSeeds = uniqueSeeds.length > 0 ? uniqueSeeds : this.tracks.listCached().slice(0, 5);
-    const firstCategorized = fallbackSeeds.find((t) => Boolean(t.genre?.trim())) ?? fallbackSeeds[0];
-    const isGospelSeed = Boolean(firstCategorized && isGospelGenre(firstCategorized.genre));
-    const filteredSeeds = fallbackSeeds.filter((t) =>
-      isGospelSeed ? isGospelGenre(t.genre) : !isGospelGenre(t.genre),
+    const anchor = pickVibeSeedTrack(fallbackSeeds);
+    const isGospelSeed = Boolean(anchor && isGospelGenre(anchor.genre));
+    const compatibleSeeds = fallbackSeeds.filter((t) =>
+      anchor?.genre?.trim()
+        ? isTrackCompatibleWithVibe(t, anchor)
+        : isGospelSeed
+          ? isGospelGenre(t.genre)
+          : !isGospelGenre(t.genre),
     );
-    const seedTracks = filteredSeeds.length > 0 ? filteredSeeds : fallbackSeeds;
-    const queryParts = [seedTracks[0]?.subgenre, seedTracks[0]?.genre].filter((v): v is string => Boolean(v?.trim()));
+    const seedTracks = compatibleSeeds.length > 0 ? compatibleSeeds : fallbackSeeds;
+    const primaryCategorized = pickVibeSeedTrack(seedTracks) ?? seedTracks[0];
+    const queryParts = [primaryCategorized?.subgenre, primaryCategorized?.genre].filter((v): v is string =>
+      Boolean(v?.trim()),
+    );
     return {
       seedTracks,
       isGospelSeed,
