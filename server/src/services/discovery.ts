@@ -1,5 +1,5 @@
-import { AUTO_DJ_REQUESTER_ID, isGospelGenre, isTrackCompatibleWithVibe, pickVibeSeedTrack } from '../lib/autoDj.js';
-import { SMART_SHUFFLE_REQUESTER_ID } from '../lib/smartShuffle.js';
+import { isGospelGenre, isTrackCompatibleWithVibe, pickVibeSeedTrack } from '../lib/autoDj.js';
+import { isHumanOrAdoptedQueueEntry } from '../lib/smartShuffle.js';
 import { sanitizeResult } from '../lib/validate.js';
 import type {
   DiscoveryMode,
@@ -476,25 +476,25 @@ export class DiscoveryService {
 
     // `vibe` mode: derive from active human/adopted requests first, then compatible recent history
     const state = this.queue.state();
-    const isHumanOrAdopted = (entry: { requesterId: string; votes: number }) =>
-      (entry.requesterId !== SMART_SHUFFLE_REQUESTER_ID && entry.requesterId !== AUTO_DJ_REQUESTER_ID) ||
-      entry.votes > 0;
     const humanQueueTracks = state.queue
-      .filter((q) => isHumanOrAdopted(q))
+      .filter((q) => isHumanOrAdoptedQueueEntry(q))
       .map((q) => q.track)
       .reverse();
-    const nowPlayingIsHuman = Boolean(state.nowPlaying && isHumanOrAdopted(state.nowPlaying.item));
+    const nowPlayingIsHuman = Boolean(state.nowPlaying && isHumanOrAdoptedQueueEntry(state.nowPlaying.item));
     const activeHumanSeeds: Track[] = [
       ...humanQueueTracks,
       ...(nowPlayingIsHuman && state.nowPlaying ? [state.nowPlaying.item.track] : []),
     ];
-    const recentTracks = this.queue.recentTracks(10);
+    const recentEntries = this.queue.recentEntries(10);
+    const humanRecentTracks = recentEntries.filter((e) => isHumanOrAdoptedQueueEntry(e)).map((e) => e.track);
+    const recentTracks = recentEntries.map((e) => e.track);
     const orderedCandidates: Track[] =
       activeHumanSeeds.length > 0
-        ? [...activeHumanSeeds, ...recentTracks]
+        ? [...activeHumanSeeds, ...humanRecentTracks, ...recentTracks]
         : [
             ...(state.nowPlaying ? [state.nowPlaying.item.track] : []),
             ...state.queue.map((q) => q.track),
+            ...humanRecentTracks,
             ...recentTracks,
           ];
     const seenIds = new Set<string>();

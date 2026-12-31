@@ -155,7 +155,7 @@ export function SpotifyFollowSidebar({
       {preservedQueueCount > 0 && (
         <div
           data-testid="spotify-follow-preserved-queue"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-zinc-400"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-zinc-400"
         >
           <p className="min-w-0 flex-1">
             Sua fila da Jukebox ({preservedQueueCount} {preservedQueueCount === 1 ? 'faixa' : 'faixas'}) continua salva e intacta.

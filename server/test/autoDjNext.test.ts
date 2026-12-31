@@ -119,6 +119,7 @@ describe('Auto-DJ nextTrack preview & requester history (#144)', () => {
     expect(jukebox.queue.state().nowPlaying?.item.trackId).toBe(pagode2.id);
 
     // 4. Clearing an idle queue (e.g. pending non-playable track) must NOT immediately refill via Auto-DJ
+    //    even if a background download completes during the undo window.
     const pendingTrack = jukebox.tracks.upsertFromResult({
       source: 'youtube',
       sourceId: 'pending-yt-1',
@@ -135,18 +136,29 @@ describe('Auto-DJ nextTrack preview & requester history (#144)', () => {
     expect(cleared.removed).toBe(1);
     expect(jukebox.queue.state().nowPlaying).toBeNull();
     expect(jukebox.queue.state().queue).toHaveLength(0);
+
+    // Simulate background download completion while undo window is still active
+    jukebox.downloads.emit('ready', pendingTrack);
+    expect(jukebox.queue.state().nowPlaying).toBeNull();
+    expect(jukebox.queue.state().queue).toHaveLength(0);
   });
 
   it('ignores unclassified recent track gaps and prioritizes queued human vibe over skipped Auto-DJ tracks', () => {
     const { config, jukebox } = setup();
     fs.writeFileSync(path.join(config.musicDir, 'Rock A.mp3'), Buffer.alloc(128, 1));
-    fs.writeFileSync(path.join(config.musicDir, 'Pagode A.mp3'), Buffer.alloc(128, 2));
-    fs.writeFileSync(path.join(config.musicDir, 'Pagode B.mp3'), Buffer.alloc(128, 3));
-    fs.writeFileSync(path.join(config.musicDir, 'Sem Genero.mp3'), Buffer.alloc(128, 4));
+    fs.writeFileSync(path.join(config.musicDir, 'Rock B.mp3'), Buffer.alloc(128, 2));
+    fs.writeFileSync(path.join(config.musicDir, 'Pagode A.mp3'), Buffer.alloc(128, 3));
+    fs.writeFileSync(path.join(config.musicDir, 'Pagode B.mp3'), Buffer.alloc(128, 4));
+    fs.writeFileSync(path.join(config.musicDir, 'Sem Genero.mp3'), Buffer.alloc(128, 5));
 
-    jukebox.tracks.insertLocal(path.join(config.musicDir, 'Rock A.mp3'), {
+    const rockA = jukebox.tracks.insertLocal(path.join(config.musicDir, 'Rock A.mp3'), {
       title: 'Rock A',
       artist: 'Banda A',
+      genre: 'Rock',
+    });
+    jukebox.tracks.insertLocal(path.join(config.musicDir, 'Rock B.mp3'), {
+      title: 'Rock B',
+      artist: 'Banda B',
       genre: 'Rock',
     });
     const pagodeA = jukebox.tracks.insertLocal(path.join(config.musicDir, 'Pagode A.mp3'), {
@@ -170,6 +182,11 @@ describe('Auto-DJ nextTrack preview & requester history (#144)', () => {
     jukebox.queue.enqueue(noGenre.id, 'guest-1', 'Ana');
     jukebox.queue.ended(jukebox.queue.state().nowPlaying!.item.id);
     jukebox.queue.ended(jukebox.queue.state().nowPlaying!.item.id);
+
+    // Suppose an old Auto-DJ Rock track was skipped while a human Pagode track is absent/pending:
+    // skipped Auto-DJ must NOT override the most recent human Pagode anchor.
+    jukebox.queue.enqueue(rockA.id, 'auto-dj', 'Auto-DJ');
+    jukebox.queue.skip();
 
     jukebox.setAutoDjEnabled(true);
     expect(jukebox.queue.state().nowPlaying?.item.trackId).toBe(pagodeB.id);

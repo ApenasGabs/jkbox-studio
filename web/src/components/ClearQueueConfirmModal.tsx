@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useModalDialog } from '../lib/useModalDialog';
 import { CloseIcon, TrashIcon } from './Icons';
 
@@ -12,14 +12,15 @@ interface ClearQueueConfirmModalProps {
 
 /** Confirmation dialog before clearing all waiting items from the queue (current track keeps playing). */
 export function ClearQueueConfirmModal({ open, queueCount, busy, onClose, onConfirm }: ClearQueueConfirmModalProps) {
+  const isEffectiveOpen = open && queueCount > 0;
   const dialogRef = useModalDialog({
-    open,
+    open: isEffectiveOpen,
     onClose: () => {
       if (!busy) onClose();
     },
   });
 
-  if (!open || queueCount <= 0) return null;
+  if (!isEffectiveOpen) return null;
 
   const countLabel = queueCount === 1 ? '1 música' : `${queueCount} músicas`;
 
@@ -106,6 +107,10 @@ export function ClearQueueActionButton({
 }: ClearQueueActionButtonProps) {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const disabled = clearQueueBusy || queueCount <= 0;
+
+  useEffect(() => {
+    if (queueCount <= 0) setConfirmClearOpen(false);
+  }, [queueCount]);
 
   return (
     <>

@@ -22,7 +22,6 @@ import {
 import type { Settings } from '../db.js';
 import type { DebugLogger } from './debugLogger.js';
 import {
-  AUTO_DJ_REQUESTER_ID,
   DEFAULT_AUTO_DJ_RECENT_WINDOW,
   isGospelGenre,
   isTrackCompatibleWithVibe,
@@ -34,6 +33,7 @@ import {
   SMART_SHUFFLE_REQUESTER_ID,
   SMART_SHUFFLE_REQUESTER_NAME,
   computeSmartShuffleNeeded,
+  isHumanOrAdoptedQueueEntry,
   isSmartShuffleItem,
   resolveSessionGospelScope,
 } from '../lib/smartShuffle.js';
@@ -383,7 +383,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     downloads.on('ready', (track) => {
       if (this._playbackOutput.type !== 'spotify_follow') {
         const advanced = queue.advanceIfIdle();
-        if (!advanced && queue.isIdleWithoutPlayable()) {
+        if (!advanced && queue.isIdleWithoutPlayable() && !this.queue.hasActiveClearUndo()) {
           this.maybeEnqueueAutoDj();
         } else if (!advanced && this.hasActiveTrack(new Set([track.id]))) {
           this.scheduleUrgentPromotion();
@@ -409,7 +409,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         title: track.title,
         error: track.error ?? 'Erro desconhecido no download',
       });
-      if (this._playbackOutput.type !== 'spotify_follow' && this.hasActiveTrack(new Set([track.id])) && queue.isIdleWithoutPlayable()) {
+      if (
+        this._playbackOutput.type !== 'spotify_follow' &&
+        this.hasActiveTrack(new Set([track.id])) &&
+        queue.isIdleWithoutPlayable() &&
+        !this.queue.hasActiveClearUndo()
+      ) {
         this.maybeEnqueueAutoDj();
       }
       if (this.isFollowTrackedId(track.id)) {
@@ -736,7 +741,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     const prevBlock = this._explicitFilter.blockExplicit;
     this._explicitFilter = mergeExplicitFilter(this._explicitFilter, patch);
     this.settings?.set('explicit_filter', this._explicitFilter);
-    this.pendingAutoDjTrackId = null;
+    this.clearPendingAutoDj();
 
     let removedFromQueue = 0;
     let skippedCurrent = false;
@@ -813,7 +818,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       }
     }
 
-    this.pendingAutoDjTrackId = null;
+    this.clearPendingAutoDj();
     this.queue.emit('change');
     return { track: this.tracks.get(track.id)!, removedFromQueue, skippedCurrent };
   }
@@ -1710,11 +1715,9 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     return this._autoDjPlaylistId;
   }
 
-  private isHumanOrAdoptedEntry(entry: Pick<QueueEntryView, 'requesterId' | 'votes'>): boolean {
-    return (
-      entry.requesterId !== AUTO_DJ_REQUESTER_ID &&
-      (!isSmartShuffleItem(entry) || entry.votes > 0)
-    );
+  private clearPendingAutoDj(): void {
+    this.pendingAutoDjTrackId = null;
+    this.pendingAutoDjSeedSignature = null;
   }
 
   private resolveAutoDjVibeSeed(
@@ -1722,11 +1725,11 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     queued: readonly QueueEntryView[],
     recentEntries: readonly QueueEntryView[],
   ): Track | null {
-    const humanQueuedReversed = queued.filter((e) => this.isHumanOrAdoptedEntry(e)).reverse();
-    const humanRecent = recentEntries.filter((e) => this.isHumanOrAdoptedEntry(e));
+    const humanQueuedReversed = queued.filter((e) => isHumanOrAdoptedQueueEntry(e)).reverse();
+    const humanRecent = recentEntries.filter((e) => isHumanOrAdoptedQueueEntry(e));
     const humanCandidates: Track[] = [
       ...humanQueuedReversed.map((e) => e.track),
-      ...(nowPlaying && this.isHumanOrAdoptedEntry(nowPlaying) ? [nowPlaying.track] : []),
+      ...(nowPlaying && isHumanOrAdoptedQueueEntry(nowPlaying) ? [nowPlaying.track] : []),
       ...humanRecent.map((e) => e.track),
     ];
     const fallbackCandidates: Track[] = [
@@ -1740,10 +1743,12 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   private computeAutoDjSeedSignature(
     seedTrack: Track | null,
     queued: readonly QueueEntryView[],
+    recentIds: readonly string[],
   ): string {
     const queuedKey = queued
       .map((e) => `${e.trackId}:${e.track.genre ?? ''}:${e.track.subgenre ?? ''}`)
       .join(',');
+    const recentWindowKey = recentIds.slice(0, DEFAULT_AUTO_DJ_RECENT_WINDOW).join(',');
     return [
       this._autoDjMode,
       this._autoDjCategory ?? '',
@@ -1754,6 +1759,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       seedTrack?.genre ?? '',
       seedTrack?.subgenre ?? '',
       queuedKey,
+      recentWindowKey,
     ].join('|');
   }
 
@@ -1761,7 +1767,10 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     if (!this._autoDjEnabled) return null;
     if (this._playbackOutput.type === 'spotify_follow') return null;
     if (this._playbackOutput.type === 'spotify' && this.consecutiveSpotifyMisses >= 5) return null;
-    if (this.queue.hasPlayableQueued()) return null;
+    if (this.queue.hasPlayableQueued()) {
+      this.clearPendingAutoDj();
+      return null;
+    }
 
     const { nowPlaying, queue: queued } = this.queue.state();
     const excludeIds = new Set(queued.map((entry) => entry.trackId));
@@ -1775,22 +1784,20 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
           (this._playbackOutput.type !== 'spotify' || !this.spotifyUnavailableTrackIds.has(t.id)),
       );
     if (cached.length === 0) {
-      this.pendingAutoDjTrackId = null;
-      this.pendingAutoDjSeedSignature = null;
+      this.clearPendingAutoDj();
       return null;
     }
 
     const recentEntries = this.queue.recentEntries(DEFAULT_AUTO_DJ_RECENT_WINDOW * 3);
     const recentIds = recentEntries.map((e) => e.trackId);
     const seedTrack = this.resolveAutoDjVibeSeed(nowPlaying?.item ?? null, queued, recentEntries);
-    const seedSignature = this.computeAutoDjSeedSignature(seedTrack, queued);
+    const seedSignature = this.computeAutoDjSeedSignature(seedTrack, queued, recentIds);
 
     if (this.pendingAutoDjTrackId && this.pendingAutoDjSeedSignature === seedSignature) {
       const existing = cached.find((t) => t.id === this.pendingAutoDjTrackId);
       if (existing && !(this._explicitFilter.blockExplicit && existing.explicit)) return existing;
     }
-    this.pendingAutoDjTrackId = null;
-    this.pendingAutoDjSeedSignature = null;
+    this.clearPendingAutoDj();
 
     const playlistTrackIds =
       this._autoDjMode === 'playlist' && this._autoDjPlaylistId && this.playlists
@@ -1823,7 +1830,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
   setAutoDjEnabled(enabled: boolean): boolean {
     const changed = this._autoDjEnabled !== enabled;
     this._autoDjEnabled = enabled;
-    if (changed) this.pendingAutoDjTrackId = null;
+    if (changed) this.clearPendingAutoDj();
     this.settings?.set('autoDjEnabled', enabled);
     if (enabled && this._playbackOutput.type === 'local') {
       this.wakeFromStandby('auto_dj');
@@ -1878,7 +1885,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       prev.category !== next.category ||
       prev.subgenre !== next.subgenre ||
       prev.playlistId !== next.playlistId;
-    if (changed) this.pendingAutoDjTrackId = null;
+    if (changed) this.clearPendingAutoDj();
     if (patch.enabled === true && this._playbackOutput.type === 'local') {
       this.wakeFromStandby('auto_dj');
     }
@@ -1893,7 +1900,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
   clearAutoDjPlaylistIfMatches(playlistId: string): void {
     if (this._autoDjPlaylistId !== playlistId) return;
-    this.pendingAutoDjTrackId = null;
+    this.clearPendingAutoDj();
     this._autoDjPlaylistId = null;
     this.settings?.set('autoDjPlaylistId', null);
     if (this._autoDjMode === 'playlist') {
@@ -1924,6 +1931,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     let removed = 0;
     if (!enabled) {
       this.smartShuffleNeedsRecheck = false;
+      this.lastSmartShuffleVibeKey = null;
       removed = this.queue.purgeUnvotedByRequester(SMART_SHUFFLE_REQUESTER_ID);
     } else {
       this.smartShuffleCooldownUntil = 0;
@@ -2005,8 +2013,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
 
     const gen = this.smartShuffleGen;
     const snapshot = this.queue.state();
-    const humanQueuedSnapshot = snapshot.queue.filter((item) => this.isHumanOrAdoptedEntry(item));
-    const nowPlayingIsHuman = Boolean(snapshot.nowPlaying && this.isHumanOrAdoptedEntry(snapshot.nowPlaying.item));
+    const humanQueuedSnapshot = snapshot.queue.filter((item) => isHumanOrAdoptedQueueEntry(item));
+    const nowPlayingIsHuman = Boolean(snapshot.nowPlaying && isHumanOrAdoptedQueueEntry(snapshot.nowPlaying.item));
     const hasActiveSession = nowPlayingIsHuman || humanQueuedSnapshot.length > 0;
     if (!hasActiveSession) return [];
 
@@ -2028,8 +2036,8 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     }
 
     const afterClassify = this.queue.state();
-    const humanQueued = afterClassify.queue.filter((item) => this.isHumanOrAdoptedEntry(item));
-    const nowPlayingHuman = afterClassify.nowPlaying && this.isHumanOrAdoptedEntry(afterClassify.nowPlaying.item)
+    const humanQueued = afterClassify.queue.filter((item) => isHumanOrAdoptedQueueEntry(item));
+    const nowPlayingHuman = afterClassify.nowPlaying && isHumanOrAdoptedQueueEntry(afterClassify.nowPlaying.item)
       ? afterClassify.nowPlaying.item
       : null;
     const humanAnchors: Track[] = [
@@ -2048,15 +2056,16 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       this.lastSmartShuffleVibeKey !== currentVibeKey &&
       !this.lastSmartShuffleVibeKey!.endsWith(':');
 
-    // Purge unvoted Smart Shuffle tracks that conflict with the current vibe (e.g. Gospel/Secular switch or genre shift).
+    // Purge unvoted, unpinned Smart Shuffle tracks that conflict with the current vibe.
     const staleSmartIds = afterClassify.queue
       .filter((item) => {
-        if (!isSmartShuffleItem(item) || item.votes > 0) return false;
+        if (!isSmartShuffleItem(item) || item.votes > 0 || item.pinnedByHost) return false;
         if (isGospelSession) {
           return !isGospelGenre(item.track.genre);
         }
         if (isGospelGenre(item.track.genre)) return true;
         if (!anchorGenreNorm) return false;
+        if (vibeShiftedBetweenGenres && !item.track.genre?.trim()) return true;
         return !isTrackCompatibleWithVibe(item.track, referenceSeed, {
           strictGenreOnly: vibeShiftedBetweenGenres,
         });
@@ -2079,7 +2088,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
       return [];
     }
 
-    const postPurgeHuman = postPurgeState.queue.filter((item) => this.isHumanOrAdoptedEntry(item));
+    const postPurgeHuman = postPurgeState.queue.filter((item) => isHumanOrAdoptedQueueEntry(item));
     const seedSignature = `${postPurgeState.nowPlaying?.item.trackId ?? 'none'}|${currentVibeKey}|${postPurgeHuman
       .map((q) => `${q.trackId}:${q.track.genre ?? ''}`)
       .join(',')}`;
@@ -2352,7 +2361,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
     const recentEntries = this.queue.recentEntries(DEFAULT_AUTO_DJ_RECENT_WINDOW * 3);
     const recentIds = recentEntries.map((e) => e.trackId);
     const seedTrack = this.resolveAutoDjVibeSeed(null, queued, recentEntries);
-    const seedSignature = this.computeAutoDjSeedSignature(seedTrack, queued);
+    const seedSignature = this.computeAutoDjSeedSignature(seedTrack, queued, recentIds);
     const playlistTrackIds =
       this._autoDjMode === 'playlist' && this._autoDjPlaylistId && this.playlists
         ? this.playlists.getTrackIds(this._autoDjPlaylistId)
@@ -2377,8 +2386,7 @@ export class Jukebox extends EventEmitter<JukeboxEvents> {
         playlistTrackIds,
         excludeExplicit: this._explicitFilter.blockExplicit,
       });
-    this.pendingAutoDjTrackId = null;
-    this.pendingAutoDjSeedSignature = null;
+    this.clearPendingAutoDj();
     if (!picked) {
       this.notifyNoAutoDjCandidate();
       return null;

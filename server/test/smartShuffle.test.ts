@@ -696,6 +696,19 @@ describe('Smart Shuffle API, Discovery integration, Gospel isolation & WebSocket
     // Discovery must not re-query Legião Urbana after shifting to Pagode
     expect(queriedArtists.some((a) => /legiao|legi[aã]o/i.test(a))).toBe(false);
 
+    // Host-pinned Smart Shuffle item must be preserved even if the vibe shifts again
+    const pagodeSmart = afterShiftQueue.find((q) => q.requesterId === SMART_SHUFFLE_REQUESTER_ID)!;
+    jukebox.queue.playNext(pagodeSmart.id);
+    const rockBack = seedLocalTrack(jukebox, config.musicDir, {
+      title: 'Será',
+      artist: 'Legião Urbana',
+      genre: 'Rock',
+      subgenre: 'Rock Nacional',
+    });
+    jukebox.queue.enqueue(rockBack.id, 'guest-3', 'Pedro');
+    await jukebox.smartShuffleIdle();
+    expect(jukebox.queue.state().queue.some((q) => q.id === pagodeSmart.id)).toBe(true);
+
     jukebox.stop();
   });
 });
